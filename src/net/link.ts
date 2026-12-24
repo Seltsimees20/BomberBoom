@@ -33,6 +33,8 @@ function iceServers(): RTCIceServer[] {
 }
 
 const CONNECT_TIME = 20_000;
+/** How long to collect what the other side needs, so that it fits in one or two letters. */
+const COLLECT = 300;
 const PING_EVERY = 2000;
 const SILENCE = 12_000;
 
@@ -45,9 +47,10 @@ export class Link<In, Out> {
   private opened = false;
   private closed = false;
   private heard = performance.now();
-  private ice: RTCIceCandidateInit[] = [];
+  /** What the other side needs, waiting to be sent in one go. */
+  private outbox: Signal = {};
+  private outboxTimer: ReturnType<typeof setTimeout> | undefined;
   private early: RTCIceCandidateInit[] = [];
-  private iceTimer: ReturnType<typeof setTimeout> | undefined;
   private pulse: ReturnType<typeof setInterval>;
   private troubleSince: number | null = null;
   private queue: Promise<void> = Promise.resolve();
@@ -64,12 +67,10 @@ export class Link<In, Out> {
     this.fast.binaryType = 'arraybuffer';
 
     this.pc.onicecandidate = ({ candidate }) => {
-      if (!candidate) return;
-      this.ice.push(candidate.toJSON());
-      this.iceTimer ??= setTimeout(() => {
-        this.iceTimer = undefined;
-        if (!this.closed) events.onSignal({ ice: this.ice.splice(0) });
-      }, 60);
+      if (candidate) this.post({ ice: [candidate.toJSON()] });
+    };
+    this.pc.onicegatheringstatechange = () => {
+      if (this.pc.iceGatheringState === 'complete') this.flush();
     };
 
     const ready = () => {
@@ -99,8 +100,22 @@ export class Link<In, Out> {
   private call(restart: boolean) {
     this.run(async () => {
       await this.pc.setLocalDescription(await this.pc.createOffer({ iceRestart: restart }));
-      this.events.onSignal({ sdp: this.pc.localDescription!.toJSON() });
+      this.post({ sdp: this.pc.localDescription!.toJSON() });
     });
+  }
+
+  private post(part: Signal) {
+    if (part.sdp) this.outbox.sdp = part.sdp;
+    if (part.ice) this.outbox.ice = [...(this.outbox.ice ?? []), ...part.ice];
+    this.outboxTimer ??= setTimeout(() => this.flush(), COLLECT);
+  }
+
+  private flush() {
+    clearTimeout(this.outboxTimer);
+    this.outboxTimer = undefined;
+    const signal = this.outbox;
+    this.outbox = {};
+    if (!this.closed && (signal.sdp || signal.ice)) this.events.onSignal(signal);
   }
 
   /** One step at a time: WebRTC does not like being asked two things at once. */
@@ -117,7 +132,7 @@ export class Link<In, Out> {
         await this.pc.setRemoteDescription(signal.sdp);
         if (signal.sdp.type === 'offer') {
           await this.pc.setLocalDescription(await this.pc.createAnswer());
-          this.events.onSignal({ sdp: this.pc.localDescription!.toJSON() });
+          this.post({ sdp: this.pc.localDescription!.toJSON() });
         }
         for (const c of this.early.splice(0)) await this.pc.addIceCandidate(c);
       }
@@ -182,7 +197,7 @@ export class Link<In, Out> {
   close() {
     this.closed = true;
     clearInterval(this.pulse);
-    clearTimeout(this.iceTimer);
+    clearTimeout(this.outboxTimer);
     // Let a goodbye message still go out.
     setTimeout(() => this.pc.close(), 100);
   }

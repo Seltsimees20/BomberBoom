@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_CONTROLS, isOrder, keyAt, rebind, settings } from '../src/app/settings';
-import { BTN_FIRE, BTN_NEXT, BTN_PREV } from '../src/game/types';
+import { DEFAULT_CONTROLS, allSlots, isOrder, keyAt, readControls, rebind, settings } from '../src/app/settings';
+import { BTN_FIRE, BTN_NEXT, BTN_PREV, btnWeapon } from '../src/game/types';
 import { Keyboard, keyName } from '../src/input/keyboard';
 import { addressOf, isValidName } from '../src/net/mailbox';
 import { DOWN, LEFT, RIGHT, UP } from './helpers';
@@ -39,6 +39,20 @@ describe('keyboard', () => {
     expect(k.sample([p1])).toBe(BTN_FIRE);
   });
 
+  it('goes straight to a weapon, one change per tick, and fires with it', () => {
+    const k = new Keyboard();
+    const weapons = DEFAULT_CONTROLS.weapons.map((key) => [key]);
+    for (const code of ['Digit3', 'Space', 'KeyE', 'Digit0']) k.down(code);
+    expect(k.sample([p1], weapons)).toBe(BTN_FIRE | BTN_NEXT);
+    expect(k.sample([p1], weapons)).toBe(btnWeapon(2));
+    expect(k.sample([p1], weapons)).toBe(btnWeapon(9));
+    expect(k.sample([p1], weapons)).toBe(0);
+    k.tap('Digit1');
+    expect(k.sample([p1])).toBe(0); // another player's turn: the press is not theirs
+    expect(k.sample([p1], weapons)).toBe(btnWeapon(0));
+    expect(btnWeapon(9) | BTN_FIRE | 7).toBeLessThan(256); // still fits in a byte
+  });
+
   it('works for four players at once, number pad included', () => {
     const k = new Keyboard();
     for (const code of ['KeyS', 'ArrowUp', 'KeyJ', 'Numpad6', 'Numpad0', 'KeyY']) k.down(code);
@@ -64,6 +78,32 @@ describe('settings', () => {
     const { controls } = settings.get();
     expect(keyAt(controls, { player: 0, action: 'action' })).toBe('Enter');
     expect(keyAt(controls, { player: 1, action: 'action' })).toBe('Space');
+  });
+
+  it('can change weapon keys, also to and from other actions', () => {
+    rebind({ weapon: 0 }, 'KeyF');
+    rebind({ weapon: 1 }, 'KeyP');
+    const { controls } = settings.get();
+    expect(keyAt(controls, { weapon: 0 })).toBe('KeyF');
+    expect(keyAt(controls, { weapon: 1 })).toBe('KeyP');
+    expect(controls.pause).toBe('Digit2');
+  });
+
+  it('gives every action its own key from the start', () => {
+    const codes = allSlots(DEFAULT_CONTROLS).map((slot) => keyAt(DEFAULT_CONTROLS, slot));
+    expect(new Set(codes).size).toBe(codes.length);
+  });
+
+  it('moves pause and sound off the number keys in settings saved by the first version', () => {
+    const { players } = DEFAULT_CONTROLS;
+    const old = { players, pause: 'Digit1', mute: 'Digit2' };
+    expect(readControls(old)).toEqual(DEFAULT_CONTROLS);
+    // Keys someone chose themselves stay, and win over the new weapon keys.
+    const own = [{ ...players[0], action: 'Digit5' }, ...players.slice(1)];
+    const read = readControls({ players: own, pause: 'KeyX', mute: 'Digit2' });
+    expect([read.players[0].action, read.pause, read.mute]).toEqual(['Digit5', 'KeyX', 'KeyM']);
+    expect(read.weapons).toEqual(['Digit1', 'Digit2', 'Digit3', 'Digit4', '', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0']);
+    expect(readControls({ pause: 5 } as never)).toEqual(DEFAULT_CONTROLS);
   });
 
   it('only accepts complete weapon orders', () => {

@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { WEAPON } from '../src/game/constants';
 import { MAPS, isBorder } from '../src/game/maps';
-import { BTN_FIRE, BTN_NEXT, FLOOR, ShotKind, WALL, brick, type GameEvent } from '../src/game/types';
+import { BTN_FIRE, BTN_NEXT, FLOOR, ShotKind, WALL, brick, btnWeapon, type GameEvent } from '../src/game/types';
 import { decodeKeys, decodeSnapshot, encodeKeys, encodeSnapshot } from '../src/net/packets';
 import { GuestSession } from '../src/play/guest';
 import { HostSession } from '../src/play/host';
@@ -33,7 +33,7 @@ function player(seed: number, fire = 0.03) {
       dir = Math.floor(rnd() * 5);
       left = 5 + Math.floor(rnd() * 40);
     }
-    return dir | (rnd() < fire ? BTN_FIRE : 0) | (rnd() < fire / 2 ? BTN_NEXT : 0);
+    return dir | (rnd() < fire ? BTN_FIRE : 0) | (rnd() < fire / 2 ? (rnd() < 0.5 ? BTN_NEXT : btnWeapon(Math.floor(rnd() * 10))) : 0);
   };
 }
 

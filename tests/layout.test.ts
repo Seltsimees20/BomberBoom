@@ -1,0 +1,47 @@
+import { describe, expect, it } from 'vitest';
+import { GRID_H, GRID_W } from '../src/game/constants';
+import { arrange, type Situation } from '../src/ui/layout';
+
+const on = (width: number, height: number, more: Partial<Situation> = {}) =>
+  arrange({ width, height, locals: 1, rivals: 3, touch: false, density: 1, ...more });
+const share = (s: { tile: number }, width: number, height: number) => (s.tile ** 2 * GRID_W * GRID_H) / (width * height);
+
+describe('fitting the game to the screen', () => {
+  it.each([
+    [1280, 640], [1366, 650], [1440, 780], [1512, 860], [1728, 1000], [1920, 970], [2560, 1300], [3440, 1300], [1024, 700],
+  ])('fills most of a %i x %i window', (width, height) => {
+    const layout = on(width, height);
+    // As good as it gets: the board touches the top and bottom, or leaves just the width of a column.
+    const tallest = (height - 24) / GRID_H;
+    expect(layout.tile).toBeGreaterThan(Math.min(tallest - 1.01, (width - 24 - 150 * layout.scale) / GRID_W - 1.01));
+    expect(layout.tile * GRID_H + 24).toBeLessThanOrEqual(height);
+    expect(layout.tile * GRID_W + 24).toBeLessThanOrEqual(width);
+  });
+
+  it('is far better than leaving the sides empty', () => {
+    expect(share(on(1512, 860), 1512, 860)).toBeGreaterThan(0.8);
+    expect(share(on(1920, 970), 1920, 970)).toBeGreaterThan(0.75);
+  });
+
+  it('has room for four players at one keyboard, and for seven others', () => {
+    for (const [locals, rivals] of [[4, 0], [4, 4], [3, 5], [2, 6], [1, 7], [0, 8]]) {
+      expect(on(1512, 860, { locals, rivals }).tile, `${locals} + ${rivals}`).toBeGreaterThan(34);
+    }
+  });
+
+  it('puts the thumbs beside the board on a phone held sideways, and below it when upright', () => {
+    const sideways = on(844, 340, { touch: true, density: 3 });
+    expect(sideways.kind).toBe('thumbs');
+    expect(share(sideways, 844, 340)).toBeGreaterThan(0.4);
+    const upright = on(390, 664, { touch: true, density: 3 });
+    expect(upright.kind).toBe('stack');
+    expect(upright.tile * GRID_W).toBeGreaterThan(355);
+  });
+
+  it('makes tiles a whole number of screen pixels, so that edges stay sharp', () => {
+    for (const density of [1, 1.25, 1.5, 2, 3]) {
+      const { tile } = on(1300, 777, { density });
+      expect(tile * density).toBeCloseTo(Math.round(tile * density), 6);
+    }
+  });
+});

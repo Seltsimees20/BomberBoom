@@ -182,6 +182,9 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
     for (const i of tiles) damage.set(i, (damage.get(i) ?? 0) + amount);
   };
 
+  /** With one player left the round is decided, and whatever explodes after that does not count. */
+  const decided = () => w.players.length > 1 && w.players.filter((p) => p.alive).length < 2;
+
   const kill = (p: Player, by: number, cause: DeathCause) => {
     if (!p.alive || w.winner !== null) return;
     p.alive = false;
@@ -195,7 +198,7 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
   const blast = (kind: BlastKind, tiles: number[], by: number) => {
     events.push(['blast', kind, tiles, by]);
     const set = new Set(tiles);
-    w.hazards.push({ tick: w.tick, tiles: set, by, cause: kind });
+    if (!decided()) w.hazards.push({ tick: w.tick, tiles: set, by, cause: kind });
     if (kind !== 'air') hurt(tiles, EXPLOSION_DAMAGE);
     const chains = { bomb: CHAIN_REACTION.bomb, rocket: CHAIN_REACTION.rocket, air: CHAIN_REACTION.airstrike };
     if (!chains[kind]) return;
@@ -265,14 +268,22 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
       const p = clashing[a];
       const q = clashing[b];
       if (p.hp <= 0 || q.hp <= 0) continue;
-      // Your own shots flying the same way never collide, so you can fire on the run.
-      if (p.owner === q.owner && p.dir === q.dir) continue;
+      // Shots of the same kind that you fire in a row never collide, so you can fire on the run.
+      if (p.kind === q.kind && p.owner === q.owner && p.dir === q.dir) continue;
       const dx = p.x - q.x;
       const dy = p.y - q.y;
       if (dx * dx + dy * dy >= HIT_DISTANCE * HIT_DISTANCE) continue;
-      const bothRockets = p.kind === ShotKind.Rocket && q.kind === ShotKind.Rocket;
-      p.hp -= bothRockets ? p.hp : 1;
-      q.hp -= bothRockets ? q.hp : 1;
+      if (p.kind === q.kind) p.hp = q.hp = 0;
+      else {
+        const [rocket, bullet] = p.kind === ShotKind.Rocket ? [p, q] : [q, p];
+        const chasing = bullet.dir === rocket.dir;
+        const lead = (rocket.x - bullet.x) * DX[rocket.dir] + (rocket.y - bullet.y) * DY[rocket.dir];
+        if (chasing && lead < 0) continue; // the faster bullet is already past it
+        bullet.hp = 0;
+        // Head-on, a rocket survives the first bullet. A bullet from behind sets it off at once,
+        // and so does any bullet of whoever fired the rocket.
+        rocket.hp -= chasing || bullet.owner === rocket.owner ? rocket.hp : 1;
+      }
       const burst = [p, q].find((s) => s.kind === ShotKind.Rocket && s.hp <= 0);
       if (burst) rocketBlast(Math.round((p.x + q.x) / 2), Math.round((p.y + q.y) / 2), burst.owner);
     }
@@ -313,7 +324,7 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
       s.hp = 0;
       if (tile === WALL) events.push(['sfx', 'projectileHit', -1]);
       if (bomb) struck.add(bomb);
-      for (const p of victims) kill(p, s.owner, s.kind === ShotKind.Bullet ? 'gun' : 'rocket');
+      for (const p of victims) if (!decided()) kill(p, s.owner, s.kind === ShotKind.Bullet ? 'gun' : 'rocket');
       if (s.kind === ShotKind.Rocket) rocketBlast(gx, gy, s.owner);
       else if (isBrick(tile)) hurt([i], 1);
     }

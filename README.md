@@ -116,6 +116,15 @@ The very first time it can take a few minutes until the address opens.
 
 From now on, every change you commit goes online by itself.
 
+### Update to a newer version
+
+1. On the front page of the repository, click **Add file**, then **Upload files**.
+2. Unzip the new version, open the `bomberboom` folder, select **everything inside it** and drag it into the page. New files replace the old ones.
+3. Click **Commit changes** and wait until **Deploy** in the **Actions** tab is green.
+4. Reload the page on every device. Two different versions cannot play together.
+
+`deploy.yml` stays where it is. You do not have to touch it.
+
 ### If it turns red
 
 Click the red run, then **deploy**, to see which step failed.
@@ -140,13 +149,15 @@ Pick a username. The game shows at once whether it is free or taken. Click **Pla
 | Player 3 | I J K L | U | Y / O |
 | Player 4 | Number pad 8 4 5 6 | Number pad 0 | Number pad 7 / 9 |
 
-Pause is `1` or `Esc`. Sound is off at first: press `2` or click the button to switch it on. All keys can be changed in Settings. If you are alone on the keyboard, both WASD and the arrow keys control you. Phones and tablets get buttons on the screen. Use a current version of Chrome, Edge, Firefox or Safari.
+The number keys `1` to `0` pick a weapon at once: `1` is the first one in your list, `0` the tenth. They belong to the first player at the keyboard. You can also click a weapon, or tap it on a phone.
+
+Pause is `P` or `Esc`. Sound is off at first: press `M` or click the button to switch it on. All keys, also the ones for the weapons, and the order of the weapons can be changed in Settings. If you are alone on the keyboard, both WASD and the arrow keys control you. Phones and tablets get buttons on the screen. Use a current version of Chrome, Edge, Firefox or Safari.
 
 | Weapon | At the start | Per pickup | What it does |
 | --- | --- | --- | --- |
 | Bomb | 1 at a time | +1 | Goes off after 3 seconds in a cross and sets off every other bomb it reaches. |
 | Gun | 25 | +10 | Breaks a brick in 5 shots. Sets off bombs. |
-| Rocket | 2 | +2 | Blows a 7 x 7 hole. Stand back. |
+| Rocket | 2 | +2 | Blows a 7 x 7 hole. Stand back. One bullet from behind sets it off in mid-air. |
 | Blockbuster | 5 | +1 | Flies through everything and breaks every brick on its way. Strong bricks take two. |
 | Block layer | 1 | +5 | Leaves a row of bricks behind it. |
 | Carpet bomb | 1 | +1 | Leaves a row of live bombs behind it. |
@@ -159,8 +170,14 @@ Pause is `1` or `Esc`. Sound is off at first: press `2` or click the button to s
 
 - The player who makes the lobby is the **host**. Their browser runs the game, and everyone else connects straight to them. When the host leaves, the game ends.
 - **A username is yours while the page is open.** There are no accounts, so when you close the page the name is free again.
-- Two browsers cannot find each other with nothing in between. For that, the game uses the free public [PeerJS](https://peerjs.com) matchmaker. Only usernames, invites and connection details go through it, never the game itself. If it is down, the game switches to public MQTT message brokers by itself.
+- Two browsers cannot find each other with nothing in between. For that, the game uses four free public services side by side: the [PeerJS](https://peerjs.com) matchmaker, and three message services (EMQX, HiveMQ and Mosquitto). Only usernames, invites and connection details go through them, never the game itself. One that works is enough.
 - As with any direct connection, the players in a game can find out each other's IP address.
+
+### If an invite does not arrive
+
+The other person needs to have the page open, with the screen on. An invite keeps trying for 90 seconds, so it still arrives if they open the page a little later.
+
+To see what works on a device, pick a username, open **Settings** and click **Check** under **Online**. Names and invites need one line that says "Works". "Direct play" tells whether this network lets browsers connect to each other.
 
 ### If someone cannot connect
 
@@ -197,6 +214,7 @@ npm run dev
 | Sounds and music | `src/audio/` |
 | The rules themselves | `src/game/engine.ts` and `src/game/player.ts` |
 | Online play | `src/net/` (connection) and `src/play/` (host and guest) |
+| How the game fills the screen | `src/ui/layout.ts` |
 
 ## What was fixed compared to the first version
 
@@ -205,6 +223,7 @@ npm run dev
 - Pausing really pauses. Fuses kept burning, so everything went off when you continued.
 - Bombs moved by a vortex can be shot again and no longer let you walk through them.
 - You can shoot while running. Your own bullets used to destroy each other.
+- Nothing that explodes after the last opponent is gone can undo your win.
 - Two rockets that meet explode at once instead of only when they overlapped for two frames.
 - Bombs set off by a bullet make a sound, and there is no bomb sound when no bomb was placed.
 - Everyone walks at the same speed. It used to depend on how fast the screen refreshes.
@@ -213,7 +232,7 @@ npm run dev
 - When you hold two directions, the one you pressed last wins.
 - Changing a key can no longer give one key two jobs, and changed keys no longer scroll the page.
 - Controls, volume, weapon order and username are remembered.
-- The board fits any window size.
+- The board and the menus fill any window, from a phone to a big monitor.
 - On The Tunnels, players can reach each other. Every strip used to be walled off.
 - With infinite ammo, bricks no longer drop items that do nothing.
 - Alone in practice, you come back after blowing yourself up.

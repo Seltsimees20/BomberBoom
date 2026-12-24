@@ -162,10 +162,13 @@ export interface World {
   rng: number;
 }
 
-// One tick of input, packed into a byte: direction in the low 3 bits, then key presses.
+// One tick of input, packed into a byte: direction in the low 3 bits, then fire, and in the
+// high 4 bits a change of weapon.
 export const BTN_FIRE = 8;
-export const BTN_NEXT = 16;
-export const BTN_PREV = 32;
+export const BTN_NEXT = 1 << 4;
+export const BTN_PREV = 2 << 4;
+/** Straight to the nth weapon in the player's own order, counting from 0. */
+export const btnWeapon = (n: number) => (n + 3) << 4;
 
 export interface TickInput {
   btn: number;

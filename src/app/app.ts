@@ -8,8 +8,9 @@ import { DEFAULT_ORDER, MAX_LOCAL, MAX_PLAYERS } from '../game/constants';
 import { MAPS } from '../game/maps';
 import type { DeathCause, GameEvent } from '../game/types';
 import { Keyboard, type PlayerKeys } from '../input/keyboard';
+import { isTouch } from '../input/touch';
 import { Link, type CloseReason, type Signal } from '../net/link';
-import { Mailbox, cleanName, isValidName, type NameState } from '../net/mailbox';
+import { Mailbox, cleanName, isValidName, type NameState, type Route } from '../net/mailbox';
 import { every } from '../net/ticker';
 import { GuestSession } from '../play/guest';
 import { HostSession } from '../play/host';
@@ -17,9 +18,11 @@ import { PROTOCOL, type FromGuest, type FromHost, type Room, type Seat } from '.
 import type { Session } from '../play/session';
 import { allSlots, isOrder, keyAt, settings } from './settings';
 import { Store } from './store';
+import { loadNewerVersion } from './update';
 
 export type Screen = 'home' | 'lobby' | 'game' | 'settings';
-export type SentState = 'sending' | 'waiting' | 'absent' | 'declined';
+/** absent: no answer yet, still trying. silent: gave up. */
+export type SentState = 'sending' | 'waiting' | 'absent' | 'silent' | 'declined';
 
 export interface Invite {
   id: string;
@@ -33,6 +36,8 @@ export interface AppState {
   /** The username as typed, and whether it is free. */
   name: string;
   nameState: NameState;
+  /** How the services that carry invites are doing. */
+  routes: Route[];
   room: Room | null;
   /** This computer's number in the room. 0 is the host. */
   me: number;
@@ -57,7 +62,7 @@ export interface Kill {
 
 type Mail =
   | { k: 'invite'; id: string; host: string; code: string }
-  | { k: 'invite-got' | 'invite-yes' | 'invite-no'; id: string }
+  | { k: 'invite-yes' | 'invite-no'; id: string }
   | { k: 'join'; id: string; code: string; v: number; s: Signal }
   | { k: 'rtc'; id: string; s: Signal }
   | { k: 'no'; id: string; why: keyof typeof REFUSALS };
@@ -69,8 +74,12 @@ const REFUSALS = {
 };
 
 const code = () => Math.random().toString(36).slice(2, 8);
-const ANSWER_TIME = 7000;
+/** Someone who has the page open answers within this time. */
+const ANSWER_TIME = 6000;
+/** An invite keeps trying for this long, in case their page opens or wakes up. */
 const INVITE_TIME = 90_000;
+/** A phone's screen stays on this long after the last touch, while waiting for friends. */
+const AWAKE_TIME = 5 * 60_000;
 
 interface GuestComputer {
   number: number;
@@ -93,7 +102,9 @@ class App {
   private keyboard = new Keyboard();
   private mailbox: Mailbox;
   private guests = new Map<number, GuestComputer>();
-  private uplink: { host: string; id: string; link: Link<FromHost, FromGuest>; answered: boolean } | null = null;
+  private uplink: { host: string; id: string; link: Link<FromHost, FromGuest> } | null = null;
+  /** Connection details that got here before the letter they belong to. */
+  private early = new Map<string, Signal[]>();
   private invited: { host: string; code: string } | null = null;
   private stopClock: (() => void) | null = null;
   private round = 0;
@@ -104,6 +115,7 @@ class App {
       screen: 'home',
       name: settings.get().name,
       nameState: 'empty',
+      routes: [],
       room: null,
       me: 0,
       joining: null,
@@ -129,14 +141,45 @@ class App {
     addEventListener('hashchange', () => this.readLink());
     addEventListener('pagehide', () => this.leaveRoom());
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) return;
+      if (!document.hidden) return this.freshen();
       this.keyboard.clear();
       if (!this.isOnline) this.pause(true);
     });
+    if (import.meta.env.PROD) setInterval(() => this.freshen(), 10 * 60_000);
+    // For friends who have the game open in another tab.
+    this.state.subscribe(() => {
+      const [invite] = this.s.invites;
+      document.title = invite ? `${invite.from} invites you!` : 'BomberBoom';
+    });
     settings.subscribe(() => this.sendOrder());
     setInterval(() => this.updatePings(), 2000);
+    if (isTouch && 'wakeLock' in navigator) {
+      addEventListener('pointerdown', () => (this.touched = performance.now()));
+      setInterval(() => void this.stayAwake(), 3000);
+    }
     this.readLink();
     if (this.state.get().name) this.mailbox.claim(this.state.get().name);
+  }
+
+  /** Loads a newer version of the game, but only when that disturbs nobody. */
+  private freshen() {
+    const busy = this.s.room !== null || this.s.joining !== null || this.s.invites.length > 0 || this.s.waitingFor !== null;
+    if (import.meta.env.PROD && !busy && !document.hidden && !(document.activeElement instanceof HTMLInputElement)) void loadNewerVersion();
+  }
+
+  private touched = 0;
+  private awake: WakeLockSentinel | null = null;
+
+  /** Keeps a phone's screen on. A phone that dozes off misses invites and drops out of games. */
+  private async stayAwake() {
+    const waiting = this.s.room !== null || this.s.nameState === 'mine';
+    const wanted = !document.hidden && (this.s.session !== null || (waiting && performance.now() - this.touched < AWAKE_TIME));
+    if (wanted && (!this.awake || this.awake.released)) {
+      this.awake = await navigator.wakeLock.request('screen').catch(() => null); // refused on low battery
+    } else if (!wanted && this.awake) {
+      void this.awake.release().catch(() => {});
+      this.awake = null;
+    }
   }
 
   private get s() {
@@ -185,7 +228,8 @@ class App {
   }
 
   private nameChanged() {
-    const { state, name } = this.mailbox;
+    const { state, name, routes } = this.mailbox;
+    this.state.update({ routes });
     // While somebody is still typing, the mailbox talks about the previous letters.
     if (cleanName(this.s.name) !== name) return;
     this.state.update({ nameState: state });
@@ -318,6 +362,7 @@ class App {
       g.link.close();
     }
     this.guests.clear();
+    for (const id of [...this.openInvites.keys()]) this.closeInvite(id);
     this.state.update({ room: null, me: 0, joining: null, sent: [], screen: 'home' });
   }
 
@@ -375,8 +420,14 @@ class App {
 
   /** With one person on a keyboard, both the first two key sets work: WASD and the arrows. */
   private readKeys(index: number, count: number) {
-    const { players } = settings.get().controls;
-    return this.keyboard.sample(count === 1 ? [players[0], players[1]] : [players[index]]);
+    const { players, weapons } = settings.get().controls;
+    const sets = count === 1 ? [players[0], players[1]] : [players[index]];
+    return this.keyboard.sample(sets, index === 0 ? weapons.map((key, place) => [key, `pick ${place}`]) : []);
+  }
+
+  /** A click or tap on the first player's weapon bar. */
+  pickWeapon(place: number) {
+    this.keyboard.tap(`pick ${place}`);
   }
 
   private countWin(winner: number) {
@@ -484,8 +535,14 @@ class App {
 
   // --- Invites ------------------------------------------------------------------------
 
-  private mail(to: string, mail: Mail) {
-    this.mailbox.send(to, mail);
+  /** Resolves to whether it arrived. */
+  private mail(to: string, mail: Mail, patience?: number, stop?: AbortSignal) {
+    return this.mailbox.send(to, mail, patience, stop);
+  }
+
+  /** Sends a test letter through every service that carries invites. */
+  testRoutes() {
+    this.mailbox.test();
   }
 
   inviteLink() {
@@ -526,19 +583,29 @@ class App {
     if (room.seats.some((seat) => seat.name.toLowerCase() === name.toLowerCase())) {
       return this.toast(`${name} is already here.`, true);
     }
+    for (const [id, open] of this.openInvites) if (open.name.toLowerCase() === name.toLowerCase()) this.closeInvite(id);
+
     const id = code();
-    this.openInvites.set(id, name);
+    const stop = new AbortController();
+    this.openInvites.set(id, { name, stop });
     this.setSent(name, 'sending');
-    this.mail(name, { k: 'invite', id, host: room.host, code: room.code });
-    const stillAt = (state: SentState) => this.s.sent.some((s) => s.name === name && s.state === state);
-    setTimeout(() => stillAt('sending') && this.setSent(name, 'absent'), 3500);
+    const state = () => (this.openInvites.has(id) ? this.s.sent.find((s) => s.name === name)?.state : undefined);
+    const letter = { k: 'invite', id, host: room.host, code: room.code } as const;
+    void this.mail(name, letter, INVITE_TIME, stop.signal).then((arrived) => arrived && state() && this.setSent(name, 'waiting'));
+    setTimeout(() => state() === 'sending' && this.setSent(name, 'absent'), ANSWER_TIME);
     setTimeout(() => {
-      this.openInvites.delete(id);
-      if (stillAt('waiting')) this.setSent(name, null);
+      if (state()) this.setSent(name, state() === 'absent' ? 'silent' : null);
+      this.closeInvite(id);
     }, INVITE_TIME);
   }
 
-  private openInvites = new Map<string, string>();
+  /** Invites that are on their way or waiting for an answer. */
+  private openInvites = new Map<string, { name: string; stop: AbortController }>();
+
+  private closeInvite(id: string) {
+    this.openInvites.get(id)?.stop.abort();
+    this.openInvites.delete(id);
+  }
 
   answerInvite(invite: Invite, yes: boolean) {
     this.state.update({ invites: this.s.invites.filter((i) => i.id !== invite.id) });
@@ -553,31 +620,33 @@ class App {
     switch (mail.k) {
       case 'invite': {
         if (typeof mail.host !== 'string' || !isValidName(mail.host) || typeof mail.code !== 'string') return;
-        this.mail(from, { k: 'invite-got', id: mail.id });
         const invite = { id: mail.id, from, host: mail.host, code: mail.code };
         this.state.update({ invites: [...this.s.invites.filter((i) => i.from !== from), invite].slice(-3) });
         audio.play('powerUp');
+        navigator.vibrate?.(200);
         setTimeout(() => this.state.update({ invites: this.s.invites.filter((i) => i.id !== invite.id) }), INVITE_TIME);
         break;
       }
-      case 'invite-got':
       case 'invite-yes':
       case 'invite-no': {
-        const name = this.openInvites.get(mail.id);
-        if (!name || name.toLowerCase() !== from.toLowerCase()) return;
-        if (mail.k === 'invite-got') this.setSent(name, 'waiting');
-        else this.setSent(name, mail.k === 'invite-no' ? 'declined' : null);
+        const { name } = this.openInvites.get(mail.id) ?? {};
+        if (name?.toLowerCase() !== from.toLowerCase()) break;
+        this.setSent(name, mail.k === 'invite-no' ? 'declined' : null);
+        this.closeInvite(mail.id);
         break;
       }
       case 'join':
         this.answerJoin(from, mail);
         break;
-      case 'rtc':
-        if (this.uplink?.id === mail.id) {
-          this.uplink.answered = true;
-          this.uplink.link.signal(mail.s);
-        } else [...this.guests.values()].find((g) => g.id === mail.id)?.link.signal(mail.s);
+      case 'rtc': {
+        const { link } = [this.uplink, ...this.guests.values()].find((other) => other?.id === mail.id) ?? {};
+        if (link) link.signal(mail.s);
+        else {
+          this.early.set(mail.id, [...(this.early.get(mail.id) ?? []), mail.s]);
+          setTimeout(() => this.early.delete(mail.id), 20_000);
+        }
         break;
+      }
       case 'no':
         if (this.uplink?.id === mail.id) this.leaveWith((REFUSALS[mail.why] ?? REFUSALS.closed)(this.uplink.host));
         break;
@@ -610,7 +679,7 @@ class App {
       onClose: () => this.dropGuest(number),
     });
     this.guests.set(number, { number, name, id: mail.id, link, order: DEFAULT_ORDER, seated: false });
-    link.signal(mail.s);
+    for (const s of [mail.s, ...(this.early.get(mail.id) ?? [])]) link.signal(s);
   }
 
   private seatGuest(number: number) {
@@ -667,8 +736,11 @@ class App {
     let called = false;
     const link = new Link<FromHost, FromGuest>(true, {
       onSignal: (s) => {
-        this.mail(host, called ? { k: 'rtc', id, s } : { k: 'join', id, code: roomCode, v: PROTOCOL, s });
+        if (called) return void this.mail(host, { k: 'rtc', id, s });
         called = true;
+        void this.mail(host, { k: 'join', id, code: roomCode, v: PROTOCOL, s }).then((arrived) => {
+          if (!arrived && this.uplink?.id === id) this.leaveWith(`${host} does not answer. Their page has to be open.`);
+        });
       },
       onOpen: () => {},
       onMessage: (message) => this.fromHost(message),
@@ -678,11 +750,8 @@ class App {
       },
       onClose: (why) => this.lostHost(host, why),
     });
-    this.uplink = { host, id, link, answered: false };
+    this.uplink = { host, id, link };
     this.state.update({ joining: host });
-    setTimeout(() => {
-      if (this.uplink?.id === id && !this.uplink.answered) this.leaveWith(`${host} is not online right now.`);
-    }, ANSWER_TIME);
   }
 
   cancelJoin() {

@@ -15,7 +15,7 @@ import {
 } from '../src/game/constants';
 import { createWorld, stepWorld } from '../src/game/engine';
 import { MAPS, buildTiles, isBorder, spawnsFor } from '../src/game/maps';
-import { BTN_FIRE, BTN_NEXT, BTN_PREV, FLOOR, ShotKind, WALL, brick, fort, isBrick } from '../src/game/types';
+import { BTN_FIRE, BTN_NEXT, BTN_PREV, FLOOR, ShotKind, WALL, brick, btnWeapon, fort, isBrick } from '../src/game/types';
 import { DOWN, LEFT, RIGHT, UP, at, mapIndex, of, place, run, world } from './helpers';
 
 const FIRE = (t: number) => (t === 0 ? BTN_FIRE : 0);
@@ -256,6 +256,33 @@ describe('gun', () => {
   });
 });
 
+describe('the end of a round', () => {
+  it('nothing that explodes after the last opponent is gone can undo a win', () => {
+    // Player 1's own screen is late, so the host has to wait for it before calling the end.
+    const w = world(2);
+    place(w, 0, 5, 5);
+    place(w, 1, 20, 5);
+    const tick = (view: number, btns: number[] = []) => stepWorld(w, [[{ btn: btns[0] ?? 0, view }], [{ btn: btns[1] ?? 0, view: w.tick + 1 }]]);
+    tick(1, [0, BTN_FIRE]); // player 2 blows up on their own bomb ...
+    while (w.players[1].alive) tick(w.tick - 9);
+    expect(w.winner).toBeNull();
+    w.bombs.push({ id: 900, x: 5, y: 5, range: 1, owner: 1, fuse: 1, hot: false, adrift: false }); // ... and this one is too late
+    const events = Array.from({ length: 30 }, () => tick(w.tick - 9)).flat();
+    expect(of(events, 'blast')).toHaveLength(1);
+    expect(of(events, 'end').map((e) => e[1])).toEqual([0]);
+    expect(w.players[0].alive).toBe(true);
+  });
+
+  it('but what exploded before counts, even if your screen shows it later', () => {
+    const w = world(2);
+    place(w, 0, 5, 5);
+    place(w, 1, 20, 5);
+    for (const [x, id] of [[5, 901], [20, 902]]) w.bombs.push({ id, x, y: 5, range: 1, owner: 1, fuse: 1, hot: false, adrift: false });
+    const events = Array.from({ length: 30 }, () => stepWorld(w, [[{ btn: 0, view: w.tick - 9 }], [{ btn: 0, view: w.tick + 1 }]])).flat();
+    expect(of(events, 'end').map((e) => e[1])).toEqual([-1]);
+  });
+});
+
 describe('rocket', () => {
   const shoot = (x: number) => {
     const w = world(2);
@@ -304,6 +331,35 @@ describe('rocket', () => {
     events = run(w, 60, (t) => [0, FIRE(t)]);
     expect(of(events, 'blast')).toHaveLength(1);
     expect(w.shots).toHaveLength(0);
+  });
+
+  it('goes off when you send one bullet after it', () => {
+    const w = shoot(3);
+    // Fire the rocket, pick the gun, fire again.
+    const events = run(w, 120, (t) => [t === 0 ? BTN_FIRE : t === 11 ? btnWeapon(WEAPON.gun) : t === 12 ? BTN_FIRE : 0]);
+    const blasts = of(events, 'blast');
+    expect(blasts.map(([, kind, tiles, by]) => [kind, tiles.length, by])).toEqual([['rocket', 49, 0]]);
+    // In the middle of the room, not at the far wall.
+    expect(blasts[0][2].map((i) => i % GRID_W).sort((a, b) => a - b)[0]).toBeLessThan(10);
+    expect(w.shots).toHaveLength(0);
+    expect(w.players[0].alive).toBe(true);
+  });
+
+  it('goes off by one bullet from behind, whoever fired it', () => {
+    const w = shoot(8);
+    place(w, 1, 3, 8, RIGHT).weapon = WEAPON.gun;
+    run(w, 1, () => [BTN_FIRE]);
+    place(w, 0, 20, 3);
+    expect(of(run(w, 170, (t) => [0, FIRE(t)]), 'blast').map((e) => e[3])).toEqual([0]);
+  });
+
+  it('is not set off by a bullet that is already ahead of it', () => {
+    const w = shoot(3);
+    w.players[0].weapon = WEAPON.gun;
+    const events = run(w, 100, (t) => [t === 0 ? BTN_FIRE : t === 2 ? btnWeapon(WEAPON.rocket) | BTN_FIRE : 0]);
+    expect(of(events, 'shot')).toHaveLength(2);
+    expect(of(events, 'blast')).toHaveLength(0);
+    expect(w.shots).toHaveLength(2);
   });
 
   it('explodes at once, a single time, when two rockets meet', () => {
@@ -423,6 +479,23 @@ describe('strikes', () => {
     Object.assign(w.players[0], { ax: 16, ay: 10 });
     run(w, 1, () => [BTN_FIRE]);
     expect([w.players[0].x, w.players[0].y, w.players[0].ammo[WEAPON.teleport]]).toEqual([16, 10, 0]);
+  });
+
+  it('a weapon key goes straight to that place in your own order', () => {
+    const w = world(1);
+    w.players[0].order = [9, 8, 7, 6, 5, 4, 3, 2, 1, 0];
+    for (const [place, weapon] of [[0, 9], [7, 2], [9, 0], [4, 5]]) {
+      const events = run(w, 1, () => [btnWeapon(place)]);
+      expect(w.players[0].weapon).toBe(weapon);
+      expect(of(events, 'sfx').map((e) => e[1])).toEqual(['weaponSwitch']);
+    }
+    expect(run(w, 1, () => [btnWeapon(4)])).toEqual([]); // already holding it
+  });
+
+  it('picking the same weapon again puts the crosshair away', () => {
+    const w = strike(WEAPON.airstrike, 2, 0);
+    run(w, 1, () => [btnWeapon(WEAPON.airstrike)]);
+    expect([w.players[0].aiming, w.players[0].weapon, w.players[0].ammo[WEAPON.airstrike]]).toEqual([false, WEAPON.airstrike, 1]);
   });
 
   it('switching weapon cancels aiming and keeps the ammo', () => {
@@ -567,7 +640,7 @@ describe('game modes', () => {
       let r = 7;
       const rnd = () => (r = (r * 48271) % 2147483647) / 2147483647;
       for (let t = 0; t < 3000; t++) {
-        stepWorld(w, w.players.map(() => [{ btn: Math.floor(rnd() * 5) | (rnd() < 0.05 ? BTN_FIRE : 0) | (rnd() < 0.05 ? BTN_NEXT : 0), view: w.tick + 1 }]));
+        stepWorld(w, w.players.map(() => [{ btn: Math.floor(rnd() * 5) | (rnd() < 0.05 ? BTN_FIRE : 0) | (rnd() < 0.05 ? btnWeapon(Math.floor(rnd() * 10)) : 0), view: w.tick + 1 }]));
       }
       return JSON.stringify([w.players, [...w.tiles], w.items, w.bombs]);
     };

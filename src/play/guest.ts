@@ -403,9 +403,11 @@ export class GuestSession implements Session {
 
     if (e[0] === 'blast') {
       // The host judges you by this same moment, so there is no need to wait for its answer.
-      for (const me of this.own) {
+      // With one player left the round is decided, here as well as there.
+      const decided = this.winner !== null || (this.players.length > 1 && this.alive.filter(Boolean).length < 2);
+      for (const me of decided ? [] : this.own) {
         const p = me.player;
-        if (!p.alive || me.doomed !== null || this.winner !== null || !e[2].includes(tileAt(p.x, p.y))) continue;
+        if (!p.alive || me.doomed !== null || !e[2].includes(tileAt(p.x, p.y))) continue;
         me.doomed = this.local;
         this.options.onEvent(['die', p.slot, e[3], e[1], p.x, p.y]);
       }

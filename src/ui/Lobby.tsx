@@ -19,16 +19,16 @@ export function Lobby() {
   const mine = room.seats.filter((seat) => seat.computer === me).length;
   const open = MAX_PLAYERS - room.seats.length;
   return (
-    <main className="w-full max-w-[1120px]">
-      <div className="grid items-start gap-5 lg:grid-cols-2">
+    <main className="@container flex w-full flex-col">
+      <div className="grid flex-1 content-start items-start gap-5 @3xl:grid-cols-2">
         <div className="grid gap-5">
           <Panel title="Players" side={<span className="text-xs text-gray-400">{`${room.seats.length} of ${MAX_PLAYERS}`}</span>}>
             <ul className="grid gap-1">
               {room.seats.map((seat, slot) => (
-                <SeatRow key={seat.id} slot={slot} seat={seat} room={room} me={me} mine={mine} />
+                <SeatRow key={seat.id} slot={slot} seat={seat} room={room} me={me} mine={mine} low={room.seats.length > 5} />
               ))}
               {open > 0 && (
-                <li className="flex h-9 items-center border-2 border-dashed border-gray-700 px-3 text-[10px] text-gray-400">
+                <li className={`flex items-center border-2 ${room.seats.length > 5 ? 'h-[30px]' : 'h-9'} border-dashed border-gray-700 px-3 text-[10px] text-gray-400`}>
                   {open === 1 ? '1 open seat' : `${open} open seats`}
                 </li>
               )}
@@ -44,14 +44,13 @@ export function Lobby() {
             )}
           </Panel>
           <Invites room={room} />
-          {!isTouch && <KeyHints count={mine} />}
         </div>
         <div className="grid gap-5">
           <MapPanel room={room} host={host} />
           <div className="flex items-center justify-between gap-4 border-4 border-gray-700 bg-gray-900 px-4 py-3">
             <div>
               <h2 className="text-xs text-yellow-300">Infinite ammo</h2>
-              <p className="text-[10px] leading-4 text-gray-400">Never run out, and blasts cross the whole map.</p>
+              <p className="text-[10px] leading-4 text-gray-400">Unlimited weapons and blasts.</p>
             </div>
             <Button
               role="switch"
@@ -64,10 +63,11 @@ export function Lobby() {
               {room.infinite ? 'On' : 'Off'}
             </Button>
           </div>
+          {!isTouch && <KeyHints count={mine} />}
         </div>
       </div>
       {/* Stays in view on small screens, so starting never needs scrolling. */}
-      <div className="sticky bottom-0 z-10 mt-5 flex items-stretch justify-between gap-5 border-t-4 border-gray-800 bg-soot py-3">
+      <div className="sticky bottom-0 z-10 mt-4 flex items-stretch justify-between gap-5 border-t-4 border-gray-800 bg-soot py-3">
         <Button className="px-6" onClick={() => app.leaveRoom()}>
           Leave
         </Button>
@@ -83,7 +83,9 @@ export function Lobby() {
   );
 }
 
-function SeatRow({ slot, seat, room, me, mine }: { slot: number; seat: Seat; room: Room; me: number; mine: number }) {
+type SeatRowProps = { slot: number; seat: Seat; room: Room; me: number; mine: number; low: boolean };
+
+function SeatRow({ slot, seat, room, me, mine, low }: SeatRowProps) {
   const own = seat.computer === me;
   const first = room.seats.find((other) => other.computer === seat.computer) === seat;
   const ping = room.pings[seat.computer];
@@ -95,8 +97,8 @@ function SeatRow({ slot, seat, room, me, mine }: { slot: number; seat: Seat; roo
         : '';
   const removable = seat.computer === 0 ? me === 0 && mine > 1 && !first : me === 0 || (own && !first);
   return (
-    <li className="flex h-9 items-center gap-3 bg-gray-800 pr-1 pl-3" style={{ boxShadow: `inset 6px 0 0 ${PLAYER_COLORS[slot]}` }}>
-      <Face color={PLAYER_COLORS[slot]} className="size-7 shrink-0" />
+    <li className={`flex items-center gap-3 bg-gray-800 pr-1 pl-3 ${low ? 'h-[30px]' : 'h-9'}`} style={{ boxShadow: `inset 6px 0 0 ${PLAYER_COLORS[slot]}` }}>
+      <Face color={PLAYER_COLORS[slot]} className={`${low ? 'size-6' : 'size-7'} shrink-0`} />
       <span className="min-w-0 flex-1 truncate text-xs text-white">
         {seat.name}
         {own && first && room.host && <span className="text-gray-400"> (you)</span>}
@@ -107,7 +109,7 @@ function SeatRow({ slot, seat, room, me, mine }: { slot: number; seat: Seat; roo
         <button
           type="button"
           aria-label={`Remove ${seat.name}`}
-          className="grid size-7 place-items-center bg-red-800 text-xs text-white hover:bg-red-600"
+          className={`grid place-items-center bg-red-800 text-xs text-white hover:bg-red-600 ${low ? 'size-6' : 'size-7'}`}
           onClick={() => {
             app.click();
             app.removeSeat(seat);
@@ -122,8 +124,9 @@ function SeatRow({ slot, seat, room, me, mine }: { slot: number; seat: Seat; roo
 
 const SENT: Record<SentState, { text: string; tone: string }> = {
   sending: { text: 'Sending...', tone: 'text-gray-400' },
-  waiting: { text: 'Invited', tone: 'text-yellow-300' },
-  absent: { text: 'Not online', tone: 'text-red-400' },
+  waiting: { text: 'Invited', tone: 'text-green-400' },
+  absent: { text: 'No answer yet', tone: 'text-orange-300' },
+  silent: { text: 'No answer', tone: 'text-red-400' },
   declined: { text: 'Said no', tone: 'text-red-400' },
 };
 
@@ -188,6 +191,11 @@ function Invites({ room }: { room: Room }) {
           ))}
         </ul>
       )}
+      {sent.some((s) => s.state === 'absent' || s.state === 'silent') && (
+        <p className="mt-3 text-[10px] leading-5 text-gray-400">
+          They need to have the page open, with the screen on. You can also send them the link.
+        </p>
+      )}
       {nameState !== 'mine' && (
         <p className="mt-3 text-[10px] leading-5 text-orange-300">
           The name service does not answer right now, so invites have to wait. Trying again.
@@ -220,7 +228,7 @@ function MapPicture({ map, tile, players, className = '' }: { map: number; tile:
 function MapPanel({ room, host }: { room: Room; host: boolean }) {
   return (
     <Panel title="Map" side={<span className="text-xs text-white">{MAPS[room.map].name}</span>}>
-      <MapPicture map={room.map} tile={16} players={room.seats.length} className="mx-auto max-w-[400px]" />
+      <MapPicture map={room.map} tile={16} players={room.seats.length} className="mx-auto max-w-[350px]" />
       <div role="radiogroup" aria-label="Map" className="mt-3 grid grid-cols-5 gap-1.5 sm:grid-cols-7">
         {MAPS.map(({ name }, map) => (
           <button
@@ -253,10 +261,10 @@ function KeyHints({ count }: { count: number }) {
   const sets = count === 1 ? controls.players.slice(0, 2) : controls.players.slice(0, count);
   return (
     <Panel title={count === 1 ? 'Your keys' : 'Keys'} side={<Button onClick={() => app.go('settings')}>Change</Button>}>
-      <ul className="grid gap-2.5 text-[10px] leading-4 text-gray-300">
+      <ul className="grid gap-2 text-[10px] leading-4 text-gray-300">
         {sets.map((keys, i) => (
           <li key={i} className="flex flex-wrap gap-x-4 gap-y-1">
-            {count > 1 && <span className="w-full text-yellow-200 sm:w-auto">{`Player ${i + 1}`}</span>}
+            {count > 1 && <span className="text-yellow-200">{`P${i + 1}`}</span>}
             {count === 1 && i === 1 && <span className="text-gray-500">or</span>}
             <span>
               Move <Keys names={move(keys)} />
@@ -264,11 +272,13 @@ function KeyHints({ count }: { count: number }) {
             <span>
               Fire <Keys names={[keyName(keys.action)]} />
             </span>
-            <span>
-              Weapon <Keys names={[keyName(keys.prevWeapon), keyName(keys.nextWeapon)]} />
-            </span>
           </li>
         ))}
+        <li>
+          Weapons <Keys names={[keyName(controls.weapons[0])]} />
+          to <Keys names={[keyName(controls.weapons[9])]} />
+          or <Keys names={[keyName(sets[0].prevWeapon), keyName(sets[0].nextWeapon)]} />
+        </li>
       </ul>
     </Panel>
   );

@@ -7,6 +7,8 @@ import { Store } from './store';
 
 export interface Controls {
   players: PlayerKeys[];
+  /** Straight to the 1st, 2nd ... 10th weapon, for the first player at this keyboard. */
+  weapons: string[];
   pause: string;
   mute: string;
 }
@@ -34,8 +36,9 @@ export const DEFAULT_CONTROLS: Controls = {
       action: 'Numpad0', prevWeapon: 'Numpad7', nextWeapon: 'Numpad9',
     },
   ],
-  pause: 'Digit1',
-  mute: 'Digit2',
+  weapons: ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0'],
+  pause: 'KeyP',
+  mute: 'KeyM',
 };
 
 const DEFAULTS: Settings = {
@@ -56,18 +59,36 @@ const isKeys = (k: unknown): k is PlayerKeys =>
 
 const isVolume = (v: unknown): v is number => typeof v === 'number' && v >= 0 && v <= 1;
 
+/** Fills the gaps in saved controls, and makes sure that no key does two things. */
+export function readControls(saved: Partial<Controls> | undefined): Controls {
+  const key = (value: unknown, fallback: string) => (typeof value === 'string' ? value : fallback);
+  let controls: Controls = {
+    players: DEFAULT_CONTROLS.players.map((keys, i) => (isKeys(saved?.players?.[i]) ? saved.players[i] : keys)),
+    weapons: DEFAULT_CONTROLS.weapons.map((code, i) => key(saved?.weapons?.[i], code)),
+    pause: key(saved?.pause, DEFAULT_CONTROLS.pause),
+    mute: key(saved?.mute, DEFAULT_CONTROLS.mute),
+  };
+  if (!saved?.weapons) {
+    // Before there were weapon keys, 1 paused the game and 2 switched the sound.
+    if (controls.pause === 'Digit1') controls.pause = DEFAULT_CONTROLS.pause;
+    if (controls.mute === 'Digit2') controls.mute = DEFAULT_CONTROLS.mute;
+  }
+  const used = new Set<string>();
+  for (const slot of allSlots(controls)) {
+    const code = keyAt(controls, slot);
+    if (code && used.has(code)) controls = withKey(controls, slot, '');
+    used.add(code);
+  }
+  return controls;
+}
+
 /** Reads saved settings, replacing anything missing or damaged with the default. */
 function load(): Settings {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Settings>;
-    const controls = saved.controls;
     const order = saved.order;
     return {
-      controls: {
-        players: DEFAULT_CONTROLS.players.map((keys, i) => (isKeys(controls?.players?.[i]) ? controls.players[i] : keys)),
-        pause: typeof controls?.pause === 'string' ? controls.pause : DEFAULT_CONTROLS.pause,
-        mute: typeof controls?.mute === 'string' ? controls.mute : DEFAULT_CONTROLS.mute,
-      },
+      controls: readControls(saved.controls),
       order: isOrder(order) ? order : DEFAULT_ORDER,
       muted: typeof saved.muted === 'boolean' ? saved.muted : DEFAULTS.muted,
       music: isVolume(saved.music) ? saved.music : DEFAULTS.music,
@@ -85,6 +106,29 @@ export const isOrder = (order: unknown): order is number[] =>
   order.length === DEFAULT_ORDER.length &&
   DEFAULT_ORDER.every((weapon) => order.includes(weapon));
 
+export type KeySlot =
+  | { player: number; action: keyof PlayerKeys }
+  | { weapon: number }
+  | { global: 'pause' | 'mute' };
+
+export const keyAt = (c: Controls, slot: KeySlot) =>
+  'global' in slot ? c[slot.global] : 'weapon' in slot ? c.weapons[slot.weapon] : c.players[slot.player][slot.action];
+
+function withKey(c: Controls, slot: KeySlot, code: string): Controls {
+  if ('global' in slot) return { ...c, [slot.global]: code };
+  if ('weapon' in slot) return { ...c, weapons: c.weapons.map((old, i) => (i === slot.weapon ? code : old)) };
+  return { ...c, players: c.players.map((keys, i) => (i === slot.player ? { ...keys, [slot.action]: code } : keys)) };
+}
+
+export const ACTIONS = Object.keys(DEFAULT_CONTROLS.players[0]) as (keyof PlayerKeys)[];
+
+export const allSlots = (c: Controls): KeySlot[] => [
+  ...c.players.flatMap((_, player) => ACTIONS.map((action) => ({ player, action }))),
+  { global: 'pause' },
+  { global: 'mute' },
+  ...c.weapons.map((_, weapon) => ({ weapon })),
+];
+
 export const settings = new Store<Settings>(load());
 
 settings.subscribe(() => {
@@ -96,24 +140,6 @@ settings.subscribe(() => {
   }
 });
 audio.configure(settings.get());
-
-export type KeySlot = { player: number; action: keyof PlayerKeys } | { global: 'pause' | 'mute' };
-
-export const keyAt = (c: Controls, slot: KeySlot) =>
-  'global' in slot ? c[slot.global] : c.players[slot.player][slot.action];
-
-function withKey(c: Controls, slot: KeySlot, code: string): Controls {
-  if ('global' in slot) return { ...c, [slot.global]: code };
-  return { ...c, players: c.players.map((keys, i) => (i === slot.player ? { ...keys, [slot.action]: code } : keys)) };
-}
-
-export const ACTIONS = Object.keys(DEFAULT_CONTROLS.players[0]) as (keyof PlayerKeys)[];
-
-export const allSlots = (c: Controls): KeySlot[] => [
-  ...c.players.flatMap((_, player) => ACTIONS.map((action) => ({ player, action }))),
-  { global: 'pause' },
-  { global: 'mute' },
-];
 
 /** Assigns a key. If something else already used it, the two swap, so no key does two things. */
 export function rebind(slot: KeySlot, code: string) {

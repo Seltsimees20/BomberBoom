@@ -1,4 +1,8 @@
-// Your username: is it free, is it yours, and mail to and from other usernames.
+// Your username: is it free, is it yours, and letters to and from other usernames.
+//
+// All of it goes through several free public services side by side. Each of them can be down,
+// or lose a letter, without anybody noticing: a letter is sent through all of them, again and
+// again, until the other side confirms it.
 
 import { MqttOffice } from './mqtt';
 import { PeerJsOffice, type Office, type OfficeState } from './office';
@@ -30,43 +34,100 @@ export function addressOf(name: string) {
 const list = (value: string | undefined, fallback: string[]) =>
   value ? value.split(',').map((s) => s.trim()).filter(Boolean) : fallback;
 
+/** Keeps a list of names, so it decides who has which. */
 const MATCHMAKERS = list(import.meta.env.VITE_MATCHMAKERS, ['wss://0.peerjs.com']);
-const BACKUPS = list(import.meta.env.VITE_BACKUPS, [
+/** These only pass on messages. */
+const BROKERS = list(import.meta.env.VITE_BACKUPS, [
   'wss://broker.emqx.io:8084/mqtt',
   'wss://broker.hivemq.com:8884/mqtt',
+  'wss://test.mosquitto.org:8081/mqtt',
 ]);
 
-/** Waits between attempts, in milliseconds. The public services are free, so do not hammer them. */
-const RETRY_DOWN = [500, 1500, 3000, 6000, 10_000, 20_000];
-const RETRY_TAKEN = [4000, 4000, 8000, 15_000, 30_000, 60_000];
+const SERVICE_NAMES: Record<string, string> = {
+  '0.peerjs.com': 'PeerJS',
+  'broker.emqx.io': 'EMQX',
+  'broker.hivemq.com': 'HiveMQ',
+  'test.mosquitto.org': 'Mosquitto',
+};
+const serviceName = (url: string) => SERVICE_NAMES[new URL(url).hostname] ?? new URL(url).host;
 
-/** One post office, kept connected. */
+/** Waits between attempts, in milliseconds. The public services are free, so do not hammer them. */
+const RETRY_DOWN = [500, 1500, 3000, 6000, 10_000, 20_000, 60_000];
+const RETRY_TAKEN = [4000, 4000, 8000, 15_000, 30_000, 60_000];
+/** Waits before sending a letter once more. The last one repeats until the sender gives up. */
+const RESEND = [700, 1300, 2000, 2000, 3000, 5000];
+const ECHO_TIME = 5000;
+/** A connection that lasted this long counts as good, and the waits start from the shortest again. */
+const STABLE = 30_000;
+/** A service that hangs up this soon after a letter did not like the letter. */
+const HANG_UP = 2000;
+
+const nonce = () => Math.random().toString(36).slice(2, 12);
+
+/** How one service is doing, for the connection check. */
+export interface Route {
+  name: string;
+  state: 'asking' | 'up' | 'down';
+  /** How long a letter to ourselves took, in milliseconds. */
+  echo: number | 'waiting' | 'lost' | null;
+}
+
+type Letter =
+  | { id: string; from: string; body: unknown }
+  /** Confirms a letter. */
+  | { ack: string }
+  /** To ourselves, to see whether letters get through. */
+  | { echo: string };
+
+type MakeOffice = (events: { onState(s: OfficeState): void; onMail(from: string, body: string): void }) => Office;
+
+/** One service, kept connected. */
 class Line {
   on = false;
   /** The latest answer about the name. Stays put while asking again. */
   answer: Exclude<OfficeState, 'connecting'> | null = null;
-  /** Has worked at least once for this name. */
-  reached = false;
+  echo: Route['echo'] = null;
   private office: Office;
   private tries = 0;
+  private upSince = 0;
+  private lastLetter = -Infinity;
+  private hangUps = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private claim: [address: string, token: string] | null = null;
+  private probe: { nonce: string; sent: number; timer: ReturnType<typeof setTimeout> } | null = null;
 
   constructor(
-    make: (events: { onState(s: OfficeState): void; onMail(from: string, body: string): void }) => Office,
-    changed: () => void,
-    onMail: (from: string, body: string) => void,
+    readonly name: string,
+    make: MakeOffice,
+    private changed: () => void,
+    onLetter: (line: Line, from: string, letter: Letter) => void,
   ) {
     this.office = make({
-      onMail,
+      onMail: (from, body) => {
+        let letter: Letter;
+        try {
+          letter = JSON.parse(body);
+        } catch {
+          return;
+        }
+        if (typeof letter !== 'object' || letter === null) return;
+        if ('echo' in letter) this.echoed(letter.echo);
+        else onLetter(this, from, letter);
+      },
       onState: (state) => {
         if (!this.claim || state === 'connecting') return;
-        if (state !== this.answer) this.tries = 0;
+        const now = performance.now();
+        const before = this.answer;
         this.answer = state;
-        if (state !== 'down') this.reached = true;
-        // A name can look taken for a moment after a crash, or its owner may leave: keep asking.
-        const waits = state === 'down' ? RETRY_DOWN : state === 'taken' ? RETRY_TAKEN : null;
-        if (waits) this.again(waits[Math.min(this.tries++, waits.length - 1)]);
+        if (state === 'mine') {
+          this.upSince = now;
+          this.test();
+        } else this.echo = null;
+        if (state === 'down') {
+          if (now - this.lastLetter < HANG_UP) this.hangUps++;
+          if (before === 'mine' && now - this.upSince > STABLE) this.tries = 0;
+          this.again(RETRY_DOWN[Math.min(this.tries++, RETRY_DOWN.length - 1)]);
+        }
         changed();
       },
     });
@@ -78,7 +139,6 @@ class Line {
   }
 
   start(address: string, token: string) {
-    if (this.claim?.[0] === address) return;
     this.stop();
     this.on = true;
     this.claim = [address, token];
@@ -87,24 +147,77 @@ class Line {
 
   stop() {
     clearTimeout(this.timer);
+    clearTimeout(this.probe?.timer);
+    this.probe = null;
     this.on = false;
     this.answer = null;
-    this.reached = false;
+    this.echo = null;
     this.tries = 0;
+    if (this.claim) this.office.close();
     this.claim = null;
-    this.office.close();
   }
 
-  send(to: string, body: string) {
-    if (this.answer === 'mine') this.office.send(to, body);
+  /** Some services may keep a name for us, but hang up on letters. Then the others carry those. */
+  private get namesOnly() {
+    return this.hangUps >= 2;
+  }
+
+  send(to: string, letter: Letter) {
+    if (this.answer !== 'mine' || this.namesOnly) return;
+    this.lastLetter = performance.now();
+    this.office.send(to, JSON.stringify(letter));
+  }
+
+  /** Sends a letter to ourselves. With `repair`, connects anew when it does not come back. */
+  test(repair = false) {
+    if (!this.claim) return;
+    if (this.answer === 'down') return this.again(0);
+    if (this.answer !== 'mine') return;
+    if (this.namesOnly) {
+      this.echo = 'lost';
+      return;
+    }
+    const worked = typeof this.echo === 'number';
+    clearTimeout(this.probe?.timer);
+    const probe = {
+      nonce: nonce(),
+      sent: performance.now(),
+      timer: setTimeout(
+        () => {
+          if (this.probe !== probe) return;
+          this.probe = null;
+          this.echo = 'lost';
+          if (repair && worked) this.again(0);
+          this.changed();
+        },
+        repair ? ECHO_TIME / 2 : ECHO_TIME,
+      ),
+    };
+    this.probe = probe;
+    if (!worked) this.echo = 'waiting';
+    this.send(this.claim[0], { echo: probe.nonce });
+  }
+
+  private echoed(id: string) {
+    if (!this.probe || this.probe.nonce !== id) return;
+    clearTimeout(this.probe.timer);
+    this.echo = Math.round(performance.now() - this.probe.sent);
+    this.probe = null;
+    this.hangUps = 0;
+    this.changed();
   }
 }
 
 export class Mailbox {
   name = '';
-  private main: Line[];
-  private backup: Line | null;
-  private backupTimer: ReturnType<typeof setTimeout> | undefined;
+  private matchmakers: Line[];
+  private lines: Line[];
+  /** Stays on while we keep asking, so that the answer does not flicker. */
+  private taken = false;
+  private tries = 0;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  /** Letters that nobody has confirmed yet. */
+  private unconfirmed = new Map<string, (arrived: boolean) => void>();
   private delivered = new Set<string>();
   private token = tabToken();
 
@@ -113,19 +226,43 @@ export class Mailbox {
     private onMail: (from: string, body: unknown) => void,
   ) {
     this.watchForCopies();
-    const changed = () => this.changed();
-    const mail = (from: string, body: string) => this.receive(from, body);
-    this.main = MATCHMAKERS.map((url) => new Line((events) => new PeerJsOffice(url, events), changed, mail));
-    this.backup = BACKUPS.length > 0 ? new Line((events) => new MqttOffice(BACKUPS, events), changed, mail) : null;
+    const line = (url: string, make: MakeOffice) =>
+      new Line(serviceName(url), make, () => this.changed(), (from, address, letter) => this.receive(from, address, letter));
+    this.matchmakers = MATCHMAKERS.map((url) => line(url, (events) => new PeerJsOffice(url, events)));
+    this.lines = [...this.matchmakers, ...BROKERS.map((url) => line(url, (events) => new MqttOffice(url, events)))];
+
+    // A phone that was asleep, or a laptop that changed networks, may hold dead connections.
+    const wake = () => this.test(true);
+    document.addEventListener('visibilitychange', () => !document.hidden && wake());
+    addEventListener('online', wake);
+    let last = Date.now();
+    setInterval(() => {
+      const now = Date.now();
+      if (now - last > 20_000) wake(); // the clock jumped: this computer was asleep
+      last = now;
+    }, 5000);
   }
 
   get state(): NameState {
     if (!this.name) return 'empty';
     if (!isValidName(this.name)) return 'invalid';
-    const answers = [...this.main, ...(this.backup ? [this.backup] : [])].filter((l) => l.on).map((l) => l.answer);
-    if (answers.includes('taken')) return 'taken';
-    if (answers.includes(null)) return 'checking';
-    return answers.includes('mine') ? 'mine' : 'offline';
+    if (this.taken) return 'taken';
+    // A matchmaker's word is enough. Without one, hear everybody else out first.
+    if (this.matchmakers.some((l) => l.answer === 'mine')) return 'mine';
+    if (this.lines.some((l) => l.answer === null)) return 'checking';
+    return this.lines.some((l) => l.answer === 'mine') ? 'mine' : 'offline';
+  }
+
+  get routes(): Route[] {
+    return this.lines
+      .filter((l) => l.on)
+      .map(({ name, answer, echo }) => ({ name, echo, state: answer === 'mine' ? 'up' : answer === 'down' ? 'down' : 'asking' }));
+  }
+
+  /** Tries every service with a letter to ourselves. */
+  test(repair = false) {
+    for (const line of this.lines) line.test(repair);
+    this.onChange();
   }
 
   /** Checks a name and, if it is free, holds on to it. */
@@ -134,7 +271,7 @@ export class Mailbox {
     if (name === this.name) return this.onChange();
     this.stop();
     this.name = name;
-    if (isValidName(name)) for (const line of this.main) line.start(addressOf(name), this.token);
+    if (isValidName(name)) this.ask();
     this.onChange();
   }
 
@@ -144,26 +281,29 @@ export class Mailbox {
     this.onChange();
   }
 
+  private ask() {
+    for (const line of this.lines) line.start(addressOf(this.name), this.token);
+  }
+
   private stop() {
-    clearTimeout(this.backupTimer);
-    this.backupTimer = undefined;
-    for (const line of this.main) line.stop();
-    this.backup?.stop();
+    clearTimeout(this.timer);
+    this.taken = false;
+    this.tries = 0;
+    for (const line of this.lines) line.stop();
+    for (const settle of [...this.unconfirmed.values()]) settle(false);
   }
 
   private changed() {
-    const down = this.main.every((l) => l.answer === 'down');
-    if (!down) {
-      clearTimeout(this.backupTimer);
-      this.backupTimer = undefined;
-    } else if (this.backup && !this.backup.on && this.backupTimer === undefined) {
-      // Open the backup when no matchmaker answers. After a short drop, first give it a chance.
-      const grace = this.main.some((l) => l.reached) ? 4000 : 0;
-      this.backupTimer = setTimeout(() => {
-        this.backupTimer = undefined;
-        this.backup?.start(addressOf(this.name), this.token);
-        this.onChange();
-      }, grace);
+    if (this.lines.some((l) => l.answer === 'taken')) {
+      // Someone has it. Let go of it everywhere, then keep asking: a name can look taken for a
+      // moment after a crash, or its owner may leave.
+      this.taken = true;
+      for (const line of this.lines) line.stop();
+      clearTimeout(this.timer);
+      this.timer = setTimeout(() => this.ask(), RETRY_TAKEN[Math.min(this.tries++, RETRY_TAKEN.length - 1)]);
+    } else if (this.taken && this.lines.every((l) => l.on && l.answer !== null)) {
+      this.taken = false;
+      this.tries = 0;
     }
     this.onChange();
   }
@@ -185,24 +325,43 @@ export class Mailbox {
     tabs.postMessage({ k: 'hello', token: this.token });
   }
 
-  send(to: string, body: object) {
-    const id = Math.random().toString(36).slice(2, 10);
-    const letter = JSON.stringify({ id, from: this.name, body });
-    for (const line of this.main) line.send(addressOf(to), letter);
-    this.backup?.send(addressOf(to), letter);
+  /**
+   * Sends a letter through every service, and again until the other side confirms it.
+   * Resolves to false when that has not happened after `patience` milliseconds, or on `stop`.
+   */
+  send(to: string, body: object, patience = 9000, stop?: AbortSignal): Promise<boolean> {
+    const id = nonce();
+    const address = addressOf(to);
+    const started = performance.now();
+    return new Promise((resolve) => {
+      let timer: ReturnType<typeof setTimeout>;
+      const settle = (arrived: boolean) => {
+        clearTimeout(timer);
+        this.unconfirmed.delete(id);
+        resolve(arrived);
+      };
+      const attempt = (n: number) => {
+        if (performance.now() - started >= patience) return settle(false);
+        for (const line of this.lines) line.send(address, { id, from: this.name, body });
+        timer = setTimeout(() => attempt(n + 1), RESEND[Math.min(n, RESEND.length - 1)]);
+      };
+      this.unconfirmed.set(id, settle);
+      stop?.addEventListener('abort', () => settle(false));
+      attempt(0);
+    });
   }
 
-  private receive(address: string, letter: string) {
-    try {
-      const { id, from, body } = JSON.parse(letter) as { id: string; from: string; body: unknown };
-      if (typeof from !== 'string' || !isValidName(from) || addressOf(from) !== address) return;
-      if (this.delivered.has(id)) return; // came in through two post offices
-      this.delivered.add(id);
-      if (this.delivered.size > 500) this.delivered.delete(this.delivered.values().next().value!);
-      this.onMail(from, body);
-    } catch {
-      // not one of ours
-    }
+  private receive(line: Line, address: string, letter: Letter) {
+    if ('ack' in letter) return this.unconfirmed.get(letter.ack)?.(true);
+    if (!('id' in letter)) return;
+    const { id, from, body } = letter;
+    if (typeof id !== 'string' || typeof from !== 'string' || !isValidName(from) || addressOf(from) !== address) return;
+    // Confirm every copy, the same way it came: the last confirmation may have got lost.
+    line.send(address, { ack: id });
+    if (this.delivered.has(id)) return;
+    this.delivered.add(id);
+    if (this.delivered.size > 500) this.delivered.delete(this.delivered.values().next().value!);
+    this.onMail(from, body);
   }
 }
 

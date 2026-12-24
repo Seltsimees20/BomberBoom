@@ -5,6 +5,7 @@ import { Home } from './Home';
 import { Lobby } from './Lobby';
 import { Popups } from './Popups';
 import { Settings } from './Settings';
+import { Arena } from './screen';
 
 export function App() {
   const { screen, session, room } = useStore(app.state);
@@ -13,10 +14,18 @@ export function App() {
     <>
       {playing ? (
         <Game key={session.round} session={session} />
+      ) : screen === 'settings' ? (
+        <Arena height={760}>
+          <Settings />
+        </Arena>
+      ) : room && screen === 'lobby' ? (
+        <Arena height={760}>
+          <Lobby />
+        </Arena>
       ) : (
-        <div className="arena grid place-items-center px-3 py-6 sm:px-8 sm:py-10">
-          {screen === 'settings' ? <Settings /> : room && screen === 'lobby' ? <Lobby /> : <Home />}
-        </div>
+        <Arena height={620}>
+          <Home />
+        </Arena>
       )}
       <Popups />
     </>

@@ -16,6 +16,19 @@ export interface Office {
   close(): void;
 }
 
+/** The smallest call description there is. The matchmaker passes it on without reading it. */
+const EMPTY_CALL = [
+  'v=0',
+  'o=- 1 1 IN IP4 127.0.0.1',
+  's=-',
+  't=0 0',
+  'm=application 9 UDP/DTLS/SCTP webrtc-datachannel',
+  'c=IN IP4 0.0.0.0',
+  'a=mid:0',
+  'a=sctp-port:5000',
+  '',
+].join('\r\n');
+
 /**
  * The free public PeerJS matchmaker (or your own copy of it). An address belongs to whoever
  * connects first, and is free again the moment they disconnect.
@@ -56,20 +69,19 @@ export class PeerJsOffice implements Office {
 
     socket.onmessage = (event) => {
       if (this.socket !== socket) return;
-      let message: { type?: string; src?: string; payload?: { mail?: unknown } };
+      let message: { type?: string; src?: string; payload?: { metadata?: { mail?: unknown } } };
       try {
         message = JSON.parse(event.data as string);
       } catch {
         return;
       }
+      const mail = message.payload?.metadata?.mail;
       if (message.type === 'OPEN') accepted();
       else if (message.type === 'ID-TAKEN') {
         clearTimeout(giveUp);
         this.close();
         this.events.onState('taken');
-      } else if (message.src && typeof message.payload?.mail === 'string') {
-        this.events.onMail(message.src, message.payload.mail);
-      }
+      } else if (message.src && typeof mail === 'string') this.events.onMail(message.src, mail);
     };
     socket.onclose = () => {
       clearTimeout(giveUp);
@@ -83,9 +95,25 @@ export class PeerJsOffice implements Office {
     if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message));
   }
 
+  /**
+   * The matchmaker is there to pass on calls between PeerJS programs. So a letter travels as
+   * a call like any other, in the "metadata" that PeerJS keeps free for the program's own use.
+   */
   send(to: string, body: string) {
-    // The matchmaker only passes on its own three message types. The content is up to us.
-    this.post({ type: 'OFFER', dst: to, payload: { mail: body } });
+    const connectionId = `dc_${Math.random().toString(36).slice(2)}`;
+    this.post({
+      type: 'OFFER',
+      dst: to,
+      payload: {
+        sdp: { type: 'offer', sdp: EMPTY_CALL },
+        type: 'data',
+        connectionId,
+        metadata: { mail: body },
+        label: connectionId,
+        reliable: true,
+        serialization: 'json',
+      },
+    });
   }
 
   close() {

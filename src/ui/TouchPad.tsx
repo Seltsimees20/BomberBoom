@@ -4,31 +4,46 @@ import { useRef, type PointerEvent, type ReactNode } from 'react';
 import { app } from '../app/app';
 import type { PlayerKeys } from '../input/keyboard';
 
-export const isTouch = matchMedia('(hover: none) and (pointer: coarse)').matches;
+export { isTouch } from '../input/touch';
 
 type Way = 'up' | 'down' | 'left' | 'right';
 
-export function TouchPad() {
-  return (
-    <div className="flex shrink-0 items-center justify-between px-2 pb-2 landscape:pointer-events-none landscape:fixed landscape:inset-x-2 landscape:bottom-16 landscape:z-20 [&>*]:pointer-events-auto">
-      <Pad />
-      <div className="flex shrink-0 items-end gap-2">
-        <Press action="prevWeapon" label="Previous weapon" className="size-12 text-base">
-          {'<'}
-        </Press>
-        <Press action="action" label="Fire" className="size-22 !border-red-900 !bg-red-700 text-xs">
-          Fire
-        </Press>
-        <Press action="nextWeapon" label="Next weapon" className="size-12 text-base">
-          {'>'}
-        </Press>
+/** Fire, and the previous and next weapon. `upright` stacks them, to save width. */
+export function FireButtons({ upright }: { upright?: boolean }) {
+  const previous = (
+    <Press key="previous" action="prevWeapon" label="Previous weapon" className="size-12 text-base">
+      {'<'}
+    </Press>
+  );
+  const next = (
+    <Press key="next" action="nextWeapon" label="Next weapon" className="size-12 text-base">
+      {'>'}
+    </Press>
+  );
+  const fire = (
+    <Press key="fire" action="action" label="Fire" className="size-22 !border-red-900 !bg-red-700 text-xs">
+      Fire
+    </Press>
+  );
+  return upright ? (
+    <div className="grid shrink-0 justify-items-center gap-2">
+      <div className="flex gap-4">
+        {previous}
+        {next}
       </div>
+      {fire}
+    </div>
+  ) : (
+    <div className="flex shrink-0 items-end gap-2">
+      {previous}
+      {fire}
+      {next}
     </div>
   );
 }
 
 /** One big pad: the direction follows your thumb, so you can turn without lifting it. */
-function Pad() {
+export function WalkPad() {
   const held = useRef<Way | null>(null);
   const hold = (way: Way | null) => {
     if (way === held.current) return;

@@ -18,8 +18,6 @@ import {
 } from './constants';
 import {
   BTN_FIRE,
-  BTN_NEXT,
-  BTN_PREV,
   DX,
   DY,
   FLOOR,
@@ -248,16 +246,21 @@ function fire(arena: Arena, p: Player, view: number, act: Actions) {
   if (!arena.infinite) p.ammo[p.weapon]--;
 }
 
-function switchWeapon(p: Player, step: 1 | -1, act: Actions) {
+/** `change` is 1 for the next weapon, 2 for the previous, and from 3 up a place in the order. */
+function switchWeapon(p: Player, change: number, act: Actions) {
   const at = p.order.indexOf(p.weapon);
-  p.weapon = p.order[(at + step + p.order.length) % p.order.length];
+  const to = change === 1 ? at + 1 : change === 2 ? at - 1 : change - 3;
+  const weapon = p.order[(to + p.order.length) % p.order.length];
+  // Picking the weapon you already hold only puts the crosshair away.
+  if (weapon === p.weapon && !p.aiming) return;
+  p.weapon = weapon;
   p.aiming = false;
   act.sfx('weaponSwitch');
 }
 
 export function stepPlayer(arena: Arena, p: Player, btn: number, view: number, act: Actions) {
-  if (btn & BTN_NEXT) switchWeapon(p, 1, act);
-  if (btn & BTN_PREV) switchWeapon(p, -1, act);
+  const change = btn >> 4;
+  if (change) switchWeapon(p, change, act);
   if (btn & BTN_FIRE) fire(arena, p, view, act);
 
   const pull = vortexPull(arena, p.x, p.y, view);

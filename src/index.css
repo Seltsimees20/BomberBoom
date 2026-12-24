@@ -35,10 +35,14 @@
   border: 28px solid #374151;
   border-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='84' height='84'%3E%3Cdefs%3E%3Cpattern id='w' width='28' height='28' patternUnits='userSpaceOnUse'%3E%3Cpath fill='%231f2937' d='M0 0h28v28H0z'/%3E%3Cpath fill='%232b3543' d='M2 2h24v24H2z'/%3E%3Cpath fill='%234b5768' d='M2 2h24v3H5v21H2z'/%3E%3Cpath fill='%23374151' d='M5 5h18v18H5z'/%3E%3C/pattern%3E%3C/defs%3E%3Cpath fill='url(%23w)' d='M0 0h84v84H0z'/%3E%3C/svg%3E")
     28 / 28px round;
-  background:
-    linear-gradient(#ffffff08 1px, transparent 1px) 0 0 / 28px 28px,
-    linear-gradient(90deg, #ffffff08 1px, transparent 1px) 0 0 / 28px 28px,
-    var(--color-soot);
+  background-color: var(--color-soot);
+  background-image: linear-gradient(#ffffff08 1px, transparent 1px), linear-gradient(90deg, #ffffff08 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+/* A menu that is scaled to the window is always in view as a whole. */
+.fit .sticky {
+  position: static;
 }
 
 @media (max-width: 640px) {

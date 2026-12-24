@@ -2,7 +2,7 @@
 // the same with Shift or Caps Lock on, on any language layout, and on the number pad with
 // Num Lock on or off. (In the first version Player 4's number pad never worked at all.)
 
-import { BTN_FIRE, BTN_NEXT, BTN_PREV } from '../game/types';
+import { BTN_FIRE, BTN_NEXT, BTN_PREV, btnWeapon } from '../game/types';
 
 export interface PlayerKeys {
   up: string;
@@ -25,6 +25,11 @@ export class Keyboard {
   down(code: string) {
     if (this.held.includes(code)) return;
     this.held.push(code);
+    this.pressed.set(code, (this.pressed.get(code) ?? 0) + 1);
+  }
+
+  /** Pressed and let go at once, like a click. */
+  tap(code: string) {
     this.pressed.set(code, (this.pressed.get(code) ?? 0) + 1);
   }
 
@@ -54,8 +59,11 @@ export class Keyboard {
     return false;
   }
 
-  /** One tick of input for a player. Each key press is used exactly once. */
-  sample(sets: PlayerKeys[]): number {
+  /**
+   * One tick of input for a player. Each key press is used exactly once. `weapons` holds, for
+   * each place in the weapon order, the keys that go straight to it.
+   */
+  sample(sets: PlayerKeys[], weapons: string[][] = []): number {
     // The direction pressed last wins, and a tap shorter than a tick still counts.
     let direction = 0;
     let newest = -1;
@@ -72,8 +80,13 @@ export class Keyboard {
     });
     let btn = direction;
     if (this.take(sets.map((k) => k.action))) btn |= BTN_FIRE;
+    // One change of weapon per tick. Another press waits for the next tick.
     if (this.take(sets.map((k) => k.nextWeapon))) btn |= BTN_NEXT;
-    if (this.take(sets.map((k) => k.prevWeapon))) btn |= BTN_PREV;
+    else if (this.take(sets.map((k) => k.prevWeapon))) btn |= BTN_PREV;
+    else {
+      const place = weapons.findIndex((keys) => this.take(keys));
+      if (place >= 0) btn |= btnWeapon(place);
+    }
     return btn;
   }
 }
@@ -128,6 +141,7 @@ export async function readLayout() {
 
 /** What to call a key on screen. */
 export function keyName(code: string) {
+  if (!code) return 'None';
   if (NAMES[code]) return NAMES[code];
   const printed = layout?.get(code);
   if (printed && !code.startsWith('Numpad')) return printed.toUpperCase();
