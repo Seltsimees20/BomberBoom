@@ -1,0 +1,367 @@
+// Plays whole online games between one host and several guests over a pretend internet
+// connection with delay, jitter and packet loss, and checks that everybody sees the same game.
+
+import { describe, expect, it } from 'vitest';
+import { WEAPON } from '../src/game/constants';
+import { MAPS, isBorder } from '../src/game/maps';
+import { BTN_FIRE, BTN_NEXT, FLOOR, ShotKind, WALL, brick, type GameEvent } from '../src/game/types';
+import { decodeKeys, decodeSnapshot, encodeKeys, encodeSnapshot } from '../src/net/packets';
+import { GuestSession } from '../src/play/guest';
+import { HostSession } from '../src/play/host';
+import type { FromHost } from '../src/play/messages';
+import { LEFT, at, mapIndex, world } from './helpers';
+
+interface Conditions {
+  /** One way, in milliseconds. */
+  delay: number;
+  jitter: number;
+  loss: number;
+}
+
+function random(seed: number) {
+  let r = seed + 1;
+  return () => (r = (r * 48271) % 2147483647) / 2147483647;
+}
+
+/** Someone mashing keys: mostly walking, sometimes shooting or changing weapon. */
+function player(seed: number, fire = 0.03) {
+  const rnd = random(seed);
+  let dir = 0;
+  let left = 0;
+  return () => {
+    if (--left <= 0) {
+      dir = Math.floor(rnd() * 5);
+      left = 5 + Math.floor(rnd() * 40);
+    }
+    return dir | (rnd() < fire ? BTN_FIRE : 0) | (rnd() < fire / 2 ? BTN_NEXT : 0);
+  };
+}
+
+class Table {
+  now = 1000;
+  private mail: { at: number; run: () => void }[] = [];
+  private rnd: () => number;
+  host: HostSession;
+  guests: GuestSession[] = [];
+  hostEvents: GameEvent[] = [];
+  guestEvents: GameEvent[][] = [];
+  corrections: number[] = [];
+
+  constructor(
+    count: number,
+    private net: Conditions,
+    keys: (slot: number) => () => number,
+    options: { map?: string; infinite?: boolean; seed?: number } = {},
+  ) {
+    this.rnd = random(options.seed ?? 5);
+    const hostKeys = keys(0);
+    this.host = new HostSession({
+      round: 7,
+      map: mapIndex(options.map ?? 'Classic'),
+      infinite: options.infinite ?? false,
+      seats: Array.from({ length: count }, (_, i) => ({ name: `P${i}` })),
+      mine: [0],
+      seed: options.seed ?? 5,
+      keys: () => hostKeys(),
+      onEvent: (e) => this.hostEvents.push(e),
+      onEnd: () => {},
+    });
+    for (let g = 1; g < count; g++) this.join(g, keys(g));
+  }
+
+  join(id: number, keys: () => number, slots = [id]) {
+    let lastReliable = 0;
+    const events: GameEvent[] = [];
+    this.guestEvents.push(events);
+    let guest: GuestSession | null = null;
+    const start = (m: FromHost & { t: 'start' }) => {
+      guest = new GuestSession({
+        round: m.round,
+        mine: m.mine,
+        world: m.world,
+        keys: () => keys(),
+        sendFast: (data) => this.fast(() => this.host.onKeys(id, data)),
+        onEvent: (e) => events.push(e),
+      });
+      this.guests.push(guest);
+      const correct = (guest as any).own[0]?.mover;
+      if (!correct) return;
+      const original = correct.correct.bind(correct);
+      correct.correct = (x: number, y: number) => {
+        this.corrections.push(Math.hypot(x - correct.x, y - correct.y));
+        original(x, y);
+      };
+    };
+    this.host.addGuest(
+      id,
+      {
+        // Reliable: never lost, never out of order, but a lost packet arrives a round trip late.
+        send: (message) => {
+          const copy = JSON.parse(JSON.stringify(message)) as FromHost;
+          const late = this.rnd() < this.net.loss ? this.net.delay * 2 + 30 : 0;
+          lastReliable = Math.max(lastReliable, this.now + this.net.delay + this.rnd() * this.net.jitter + late);
+          this.mail.push({ at: lastReliable, run: () => (copy.t === 'start' ? start(copy) : guest!.onMessage(copy)) });
+        },
+        sendFast: (data) => this.fast(() => guest?.onSnapshot(data, this.now)),
+      },
+      slots,
+    );
+  }
+
+  private fast(run: () => void) {
+    if (this.rnd() < this.net.loss) return;
+    this.mail.push({ at: this.now + this.net.delay + this.rnd() * this.net.jitter, run });
+  }
+
+  /** Runs for some seconds; every computer has its own screen refresh, slightly out of step. */
+  play(seconds: number, each?: () => void) {
+    const end = this.now + seconds * 1000;
+    while (this.now < end) {
+      this.now += 1;
+      const due = this.mail.filter((m) => m.at <= this.now).sort((a, b) => a.at - b.at);
+      this.mail = this.mail.filter((m) => m.at > this.now);
+      for (const m of due) m.run();
+      if (Math.floor(this.now / 16.67) !== Math.floor((this.now - 1) / 16.67)) {
+        this.host.advance(this.now);
+        each?.();
+      }
+      this.guests.forEach((g, i) => {
+        const shifted = this.now + 3 * (i + 1);
+        if (Math.floor(shifted / 16.67) !== Math.floor((shifted - 1) / 16.67)) g.advance(this.now);
+      });
+    }
+  }
+}
+
+const NETWORKS: Record<string, Conditions> = {
+  'same city': { delay: 8, jitter: 4, loss: 0 },
+  'across Europe on wifi': { delay: 35, jitter: 25, loss: 0.02 },
+  'awful mobile connection': { delay: 90, jitter: 80, loss: 0.1 },
+};
+
+describe('packets', () => {
+  it('survive the trip', () => {
+    const ticks = [{ seq: 70000, view: -3, btns: [1, 63] }, { seq: 70001, view: 123456, btns: [0, 9] }];
+    expect(decodeKeys(encodeKeys(3, ticks))).toEqual({ round: 3, ticks });
+
+    const w = world(8, { infinite: true });
+    w.tick = -17;
+    Object.assign(w.players[5], { x: 12.34567, y: 3.3333, tx: 13, ty: 3, moving: true, dir: 4, aiming: true, ax: 29, ay: 17, weapon: 9, turnWait: 6 });
+    w.players[2].alive = false;
+    w.bombs.push({ id: 99999, x: 4.25, y: 6.5, range: 1, owner: 0, fuse: 9, hot: false, adrift: true });
+    const s = decodeSnapshot(encodeSnapshot(3, w, 5, 77, [5, 2]));
+    expect([s.round, s.tick, s.ack, s.sent]).toEqual([3, -17, 5, 77]);
+    expect(s.players).toHaveLength(8);
+    expect(s.players[5].x).toBeCloseTo(12.34567, 2);
+    const { slot, x, y, tx, ty, weapon, ammo, aiming, ax, ay, moving, dir, turnWait } = w.players[5];
+    expect(s.own[0]).toMatchObject({ slot, x, y, tx, ty, weapon, ammo, aiming, ax, ay, moving, dir, turnWait, alive: true });
+    expect(s.own[1].alive).toBe(false);
+    expect(s.bombs.get(99999)).toEqual({ x: 4.25, y: 6.5 });
+  });
+});
+
+describe('online games', () => {
+  for (const [name, net] of Object.entries(NETWORKS)) {
+    it(`everyone ends up with the same game: ${name}`, () => {
+      const table = new Table(8, net, (slot) => {
+        const keys = player(slot * 31 + 7);
+        return () => (table.now < 31_000 ? keys() : 0);
+      }, { map: 'Crossroads', seed: 3 });
+      table.play(38);
+      const { world: w } = table.host;
+      expect(w.tick).toBeGreaterThan(1500);
+      expect(table.guests).toHaveLength(7);
+      for (const g of table.guests) {
+        const seen = g as any;
+        expect([...seen.tiles]).toEqual([...w.tiles]);
+        expect(seen.items.map((i: any) => i.id).sort()).toEqual(w.items.map((i) => i.id).sort());
+        expect(seen.bombs.map((b: any) => [b.id, b.x, b.y])).toEqual(w.bombs.map((b) => [b.id, b.x, b.y]));
+        expect(seen.alive).toEqual(w.players.map((p) => p.alive));
+        expect(seen.winner).toBe(w.winner);
+        expect(seen.shots.size).toBe(w.shots.length);
+        const me = seen.own[0].player;
+        if (me.alive) expect([me.x, me.y, me.ammo]).toEqual([w.players[me.slot].x, w.players[me.slot].y, w.players[me.slot].ammo]);
+      }
+    });
+  }
+
+  it.each(MAPS.map((m, i) => [m.name, i] as const))('survives chaos with every weapon on %s', (name, i) => {
+    const seconds = 6;
+    const quiet = 1000 + seconds * 1000;
+    const table = new Table(8, NETWORKS['across Europe on wifi'], (slot) => {
+      const keys = player(slot * 13 + i * 97 + 1, 0.12);
+      return () => (table.now < quiet ? keys() : 0);
+    }, { map: name, infinite: true, seed: i + 1 });
+    // Nobody dies, so that the shooting never stops.
+    const w = table.host.world;
+    const immortal = () => w.players.forEach((p) => (p.seen = Math.max(p.seen, w.tick + 1)));
+    table.play(seconds, () => {
+      immortal();
+      for (const p of w.players) {
+        expect(Number.isFinite(p.x) && Number.isFinite(p.y)).toBe(true);
+        if (p.alive) expect(w.tiles[Math.round(p.y) * 30 + Math.round(p.x)], `${p.name} in a wall`).not.toBe(WALL);
+      }
+      for (let c = 0; c < 540; c++) if (isBorder(c % 30, Math.floor(c / 30))) expect(w.tiles[c]).toBe(WALL);
+    });
+    table.play(9);
+    for (const g of table.guests) {
+      const seen = g as any;
+      expect([...seen.tiles]).toEqual([...w.tiles]);
+      expect(seen.items.map((it: any) => it.id).sort()).toEqual(w.items.map((it) => it.id).sort());
+      expect(seen.bombs).toHaveLength(w.bombs.length);
+      expect(seen.shots.size).toBe(w.shots.length);
+      expect(seen.alive).toEqual(w.players.map((p) => p.alive));
+      expect(seen.ghosts).toHaveLength(0);
+    }
+  });
+
+  it('your own player reacts to your keys at once and is hardly ever corrected', () => {
+    const report: Record<string, string> = {};
+    for (const [name, net] of Object.entries(NETWORKS)) {
+      const table = new Table(4, net, (slot) => player(slot * 17 + 3, 0.02), { map: 'Open Arena', seed: 11 });
+      table.play(25);
+      const big = table.corrections.filter((c) => c > 0.05).length;
+      report[name] = `${big} of ${table.corrections.length}`;
+      expect(big / table.corrections.length, name).toBeLessThan(0.02);
+    }
+    console.log('corrections larger than 2 pixels:', report);
+  });
+
+  it('a bomb appears the moment you drop it, once, and never flickers', () => {
+    let press = false;
+    const table = new Table(2, NETWORKS['across Europe on wifi'], (slot) => () => {
+      if (slot === 0 || !press) return 0;
+      press = false;
+      return BTN_FIRE;
+    }, { map: 'Empty Box' });
+    table.play(3);
+    const [g] = table.guests;
+    const mine = () => g.frame(table.now).bombs.length;
+    expect(mine()).toBe(0);
+    press = true;
+    table.play(0.035);
+    const counts = new Set<number>();
+    table.play(2.7, () => counts.add(mine()));
+    expect([...counts]).toEqual([1]);
+    table.play(1);
+    expect(mine()).toBe(0);
+    expect(table.host.world.players[1].alive).toBe(false);
+    expect(g.hud().players[1].alive).toBe(false);
+  });
+
+  it('what you saw is what happened: deaths on your screen match the host', () => {
+    let shown = 0;
+    let wrong = 0;
+    for (let seed = 1; seed <= 12; seed++) {
+      const table = new Table(4, NETWORKS['across Europe on wifi'], (slot) => player(slot * 7 + seed * 100, 0.05), { map: 'Open Arena', infinite: true, seed });
+      table.play(20, () => {
+        table.guests.forEach((g) => {
+          const me = (g as any).own[0];
+          if (me.doomed === null || me.checked) return;
+          me.checked = true;
+          shown++;
+        });
+      });
+      table.play(1);
+      for (const g of table.guests) {
+        const me = (g as any).own[0];
+        if (me.checked && table.host.world.players[me.player.slot].alive) wrong++;
+      }
+    }
+    console.log(`deaths shown early: ${shown}, taken back: ${wrong}`);
+    expect(shown).toBeGreaterThan(10);
+    expect(wrong).toBe(0);
+  });
+
+  it('walking against a brick that breaks does not jerk you around', () => {
+    const table = new Table(3, NETWORKS['across Europe on wifi'], (slot) => () => (slot === 1 ? LEFT : 0), { map: 'Empty Box' });
+    const w = table.host.world;
+    table.play(0.5);
+    for (const tiles of [w.tiles, ...table.guests.map((g) => (g as any).tiles)]) tiles[at(20, 1)] = brick(5);
+    table.play(3);
+    expect(w.players[1].x).toBe(21);
+    table.corrections = [];
+    w.shots.push({ id: 7777, kind: ShotKind.Blockbuster, x: 12, y: 1, dir: 4, owner: 0, hp: 2, wait: 0, hit: [] });
+    table.play(2.5);
+    expect(w.tiles[at(20, 1)]).toBe(FLOOR);
+    expect(w.players[1].x).toBeLessThan(18);
+    expect(Math.max(...table.corrections)).toBeLessThan(0.05);
+  });
+
+  it('carries on when a guest leaves, and lets a late guest watch', () => {
+    const table = new Table(3, NETWORKS['same city'], (slot) => player(slot + 40, 0), { map: 'The Grid' });
+    table.play(4);
+    table.host.removeGuest(1);
+    table.play(1);
+    expect(table.host.world.players.map((p) => p.alive)).toEqual([true, false, true]);
+    expect(table.hostEvents.some((e) => e[0] === 'die' && e[3] === 'left')).toBe(true);
+
+    let copy: any;
+    table.host.addGuest(9, { send: (m) => m.t === 'start' && (copy = JSON.parse(JSON.stringify(m))), sendFast: () => {} }, []);
+    const watcher = new GuestSession({ round: 7, mine: [], world: copy.world, keys: () => 0, sendFast: () => {}, onEvent: () => {} });
+    const frame = watcher.frame(table.now);
+    expect(frame.players).toHaveLength(3);
+    expect([...frame.tiles]).toEqual([...table.host.world.tiles]);
+  });
+
+  it('people who join in the middle of a wild round see the same game', () => {
+    const table = new Table(4, NETWORKS['same city'], (slot) => {
+      const keys = player(slot + 70, 0.15);
+      return () => (table.now < 13_000 ? keys() : 0);
+    }, { map: 'The Quarry', infinite: true, seed: 8 });
+    for (let id = 10; id < 40; id++) {
+      table.play(0.3 + (id % 7) * 0.0123);
+      table.join(id, () => 0, []);
+    }
+    table.play(9);
+    const { world: w } = table.host;
+    expect(table.guests).toHaveLength(33);
+    for (const g of table.guests) {
+      const seen = g as any;
+      expect([...seen.tiles]).toEqual([...w.tiles]);
+      expect(seen.items.map((i: any) => i.id).sort()).toEqual(w.items.map((i) => i.id).sort());
+      expect(seen.bombs).toHaveLength(w.bombs.length);
+      expect(seen.shots.size).toBe(w.shots.length);
+      expect(seen.alive).toEqual(w.players.map((p) => p.alive));
+    }
+  });
+
+  it('pauses for everyone and resumes in step', () => {
+    const table = new Table(2, NETWORKS['same city'], (slot) => player(slot + 9, 0), { map: 'Empty Box' });
+    table.play(3);
+    table.host.setPaused(true);
+    table.play(5);
+    const { tick } = table.host.world;
+    expect(table.guests[0].hud()).toMatchObject({ paused: true, waiting: false });
+    table.host.setPaused(false);
+    table.play(2);
+    expect(table.host.world.tick - tick).toBeCloseTo(120, -1);
+    expect(table.guests[0].hud().paused).toBe(false);
+    expect(Math.abs((table.guests[0] as any).screen - table.host.world.tick)).toBeLessThan(8);
+  });
+
+  it('recovers quickly when the host computer stalls for a moment', () => {
+    const table = new Table(3, NETWORKS['same city'], (slot) => player(slot + 9, 0), { map: 'Empty Box' });
+    table.play(4);
+    const { advance } = table.host;
+    table.host.advance = () => {};
+    table.play(0.6);
+    table.host.advance = advance;
+    table.play(1.2);
+    for (const g of table.guests) {
+      const behind = table.host.world.tick - (g as any).screen;
+      expect(behind).toBeGreaterThan(2);
+      expect(behind).toBeLessThan(8);
+    }
+  });
+
+  it('bombs keep their fuse while the game is paused', () => {
+    const table = new Table(2, NETWORKS['same city'], () => () => 0, { map: 'Empty Box' });
+    table.play(2);
+    table.host.world.players[0].weapon = WEAPON.bomb;
+    table.host.world.bombs.push({ id: 1, x: 10, y: 10, range: 1, owner: 0, fuse: 100, hot: false, adrift: false });
+    table.host.setPaused(true);
+    table.play(10);
+    expect(table.host.world.bombs[0].fuse).toBe(100);
+  });
+});

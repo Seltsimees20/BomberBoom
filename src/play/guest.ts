@@ -1,0 +1,560 @@
+// A guest's view of a game that runs on the host's computer.
+//
+// Two clocks run side by side:
+//  - The screen clock is a few hundredths of a second behind the host. Other players, bombs
+//    and explosions are drawn at that time, so there is always a next position to move to.
+//  - Your own players run ahead, straight from your keys, using the same code as the host.
+//    When the host's answer comes back, everything it has not seen yet is replayed on top.
+// Shots are drawn on the second clock, so what you dodge on screen is what you dodge for real.
+
+import { BOMB_FUSE, DT, GRID_W, TPS } from '../game/constants';
+import { shotSpeed, strikeSpeed } from '../game/engine';
+import { bombOn, stepPlayer, strikePosition, tileAt, type Actions, type Arena } from '../game/player';
+import {
+  DX,
+  DY,
+  FLOOR,
+  ShotKind,
+  type Dir,
+  type GameEvent,
+  type Item,
+  type Player,
+  type Strike,
+  type Vortex,
+} from '../game/types';
+import { decodeSnapshot, encodeKeys, type KeyTick, type SeenPlayer, type Snapshot } from '../net/packets';
+import type { FromHost, WorldCopy } from './messages';
+import {
+  BlastList,
+  Mover,
+  type EventSink,
+  type Frame,
+  type FramePlayer,
+  type Hud,
+  type KeySource,
+  type Session,
+} from './session';
+
+interface SeenBomb {
+  id: number;
+  x: number;
+  y: number;
+  owner: number;
+  /** Tick it will go off. */
+  end: number;
+  hot: boolean;
+}
+
+/** A bomb you just dropped that the host has not confirmed yet. */
+interface GhostBomb {
+  x: number;
+  y: number;
+  owner: number;
+  seq: number;
+  end: number;
+  /** Local tick at which to give up waiting for the real one. */
+  until: number;
+}
+
+interface SeenShot {
+  id: number;
+  kind: ShotKind;
+  x: number;
+  y: number;
+  dir: Dir;
+  owner: number;
+  t0: number;
+}
+
+interface OwnState {
+  player: Player;
+  mover: Mover;
+  /** Local tick at which this screen showed the player being hit, before the host said so. */
+  doomed: number | null;
+}
+
+const SNAPSHOT_GAP = 2;
+const CLOCK_WINDOW = 3 * TPS;
+
+export interface GuestOptions {
+  round: number;
+  mine: number[];
+  world: WorldCopy;
+  keys: KeySource;
+  sendFast: (data: ArrayBuffer) => void;
+  onEvent: EventSink;
+}
+
+export class GuestSession implements Session {
+  readonly round: number;
+  readonly map: number;
+
+  private tiles: Uint8Array;
+  private bombs: SeenBomb[];
+  private shots = new Map<number, SeenShot>();
+  private strikes: Strike[];
+  private vortexes: Vortex[];
+  private items: Item[];
+  /** When tiles became free, so that replaying an older key press meets the older map. */
+  private opened = new Map<number, number>();
+  private blasts = new BlastList();
+  private players: Player[];
+  private alive: boolean[];
+  private infinite: boolean;
+  private winner: number | null;
+
+  private own: OwnState[];
+  private ghosts: GhostBomb[] = [];
+  /** Shots you just fired that the host has not confirmed yet. */
+  private freshShots: SeenShot[] = [];
+  private unconfirmed: KeyTick[] = [];
+  private seq = 0;
+
+  private snaps: Snapshot[] = [];
+  /** Event messages received, and the newest tick up to which none is missing. */
+  private received = 0;
+  private complete = -Infinity;
+  private pending: [tick: number, event: GameEvent][] = [];
+
+  private last: number | null = null;
+  private behind = 0;
+  /** Local ticks since the start of this session. */
+  private local = 0;
+  private arrivals: { at: number; offset: number }[] = [];
+  /** The screen clock, in world ticks: now, and one tick ago. */
+  private screen: number;
+  private screenBefore: number;
+  /** World tick at which the host will use a key press, minus its number. */
+  private lead: number | null = null;
+  private paused = false;
+  private lastHeard = 0;
+
+  constructor(private options: GuestOptions) {
+    const w = options.world;
+    this.round = options.round;
+    this.map = w.map;
+    this.infinite = w.infinite;
+    this.tiles = Uint8Array.from(w.tiles);
+    this.players = w.players;
+    this.alive = w.players.map((p) => p.alive);
+    this.winner = w.winner;
+    this.bombs = w.bombs.map((b) => ({ id: b.id, x: b.x, y: b.y, owner: b.owner, end: w.tick + b.fuse, hot: b.hot }));
+    for (const s of w.shots) this.shots.set(s.id, { ...s, t0: w.tick });
+    this.strikes = w.strikes;
+    this.vortexes = w.vortexes;
+    this.items = w.items;
+    this.screen = this.screenBefore = w.tick - 4;
+    this.own = options.mine.map((slot) => {
+      const player = structuredClone(w.players[slot]);
+      return { player, mover: new Mover(player.x, player.y), doomed: null };
+    });
+  }
+
+  private isMine(slot: number) {
+    return this.options.mine.includes(slot);
+  }
+
+  // --- Messages from the host ------------------------------------------------
+
+  onMessage(message: FromHost) {
+    if (message.t === 'pause') {
+      this.paused = message.on;
+      this.arrivals = []; // the host's clock stood still, so measure again
+      this.lastHeard = this.local;
+    } else if (message.t === 'ev' && message.round === this.round) {
+      for (const [tick, events] of message.list) for (const e of events) this.receive(tick, e);
+      this.received++;
+      this.updateComplete();
+    }
+  }
+
+  private updateComplete() {
+    const whole = this.snaps.findLast((s) => s.sent <= this.received);
+    if (whole) this.complete = Math.max(this.complete, whole.tick);
+  }
+
+  private receive(tick: number, e: GameEvent) {
+    // Shots, and your own fate, do not wait for the screen clock.
+    if (e[0] === 'shot') {
+      const [, id, kind, x, y, dir, owner] = e;
+      this.shots.set(id, { id, kind, x, y, dir, owner, t0: tick });
+      const fresh = this.freshShots.findIndex((s) => s.kind === kind && s.owner === owner);
+      if (fresh >= 0) this.freshShots.splice(fresh, 1);
+    } else if (e[0] === 'shot-') {
+      this.shots.delete(e[1]);
+    } else if (e[0] === 'die' && this.isMine(e[1])) {
+      this.die(e);
+    } else {
+      this.pending.push([tick, e]);
+    }
+  }
+
+  onSnapshot(data: ArrayBuffer, now: number) {
+    const s = decodeSnapshot(data);
+    if (s.round !== this.round || s.tick <= (this.snaps.at(-1)?.tick ?? -Infinity)) return;
+    this.lastHeard = this.local;
+    this.snaps.push(s);
+    if (this.snaps.length > 60) this.snaps.shift();
+    this.updateComplete();
+
+    const at = this.local + this.behind + (this.last === null ? 0 : ((now - this.last) * TPS) / 1000);
+    this.arrivals.push({ at, offset: s.tick - at });
+    this.arrivals = this.arrivals.filter((a) => a.at > at - CLOCK_WINDOW);
+
+    if (s.ack > 0) {
+      const lead = s.tick - s.ack;
+      this.lead = this.lead === null || Math.abs(lead - this.lead) > 20 ? lead : this.lead + (lead - this.lead) * 0.1;
+    }
+    this.unconfirmed = this.unconfirmed.filter((k) => k.seq > s.ack);
+    this.reconcile(s);
+  }
+
+  /** Takes over the host's version of your players, then replays the keys it has not seen. */
+  private reconcile(s: Snapshot) {
+    for (const g of this.ghosts) if (g.seq <= s.ack && g.until === Infinity) g.until = this.local + TPS / 2;
+    this.ghosts = this.ghosts.filter((g) => g.seq <= s.ack);
+
+    s.own.forEach((state, i) => {
+      const me = this.own[i];
+      if (me?.player.slot === state.slot) Object.assign(me.player, state);
+    });
+    const arena = this.arena();
+    for (const keys of this.unconfirmed) this.own.forEach((me, i) => this.predict(arena, me, i, keys, false));
+    for (const me of this.own) me.mover.correct(me.player.x, me.player.y);
+  }
+
+  // --- Your own players ------------------------------------------------------
+
+  private arena(): Arena {
+    return {
+      tiles: this.tiles,
+      bombs: [...this.bombs, ...this.ghosts.filter((g) => !bombOn(this.bombs, g.x, g.y))],
+      strikes: this.strikes,
+      vortexes: this.vortexes,
+      infinite: this.infinite,
+      opened: this.opened,
+    };
+  }
+
+  /** Runs one tick of keys for one of your players. Sounds only play the first time round. */
+  private predict(arena: Arena, me: OwnState, index: number, keys: KeyTick, first: boolean) {
+    const p = me.player;
+    if (!p.alive) return;
+    const act: Actions = {
+      sfx: (name) => first && this.options.onEvent(['sfx', name, p.slot]),
+      bomb: (x, y) => {
+        const end = this.now(keys.seq) + BOMB_FUSE;
+        const ghost = { x, y, owner: p.slot, seq: keys.seq, end, until: Infinity };
+        this.ghosts.push(ghost);
+        arena.bombs.push(ghost);
+      },
+      shot: (kind, x, y, dir) => {
+        if (first) this.freshShots.push({ id: -keys.seq, kind, x, y, dir, owner: p.slot, t0: this.now(keys.seq) });
+      },
+      strike: () => {}, // appears when the host confirms it
+      warp: (x0, y0, x1, y1) => first && this.options.onEvent(['warp', p.slot, x0, y0, x1, y1]),
+    };
+    stepPlayer(arena, p, keys.view >= 0 ? (keys.btns[index] ?? 0) : 0, keys.view, act);
+  }
+
+  /** The world tick at which the host uses key press number `seq`. */
+  private now(seq = this.seq) {
+    return this.lead === null ? this.screen : Math.max(this.screen, seq + this.lead);
+  }
+
+  private die(e: GameEvent & ['die', ...unknown[]]) {
+    const me = this.own.find((o) => o.player.slot === e[1]);
+    if (!this.alive[e[1]]) return;
+    this.alive[e[1]] = false;
+    if (me) {
+      me.player.alive = false;
+      if (me.doomed !== null) return; // already shown
+    }
+    this.options.onEvent(e);
+  }
+
+  // --- Time ------------------------------------------------------------------
+
+  advance(now: number) {
+    const passed = this.last === null ? 0 : now - this.last;
+    this.last = now;
+    if (this.paused) return;
+    this.behind = Math.min(this.behind + (passed * TPS) / 1000, 30);
+    while (this.behind >= 1) {
+      this.behind--;
+      this.local++;
+      this.tick();
+    }
+  }
+
+  private moveScreenClock() {
+    this.screenBefore = this.screen;
+    const newest = this.snaps.at(-1);
+    if (!newest || this.arrivals.length === 0) return;
+    // If everything has come late for half a second, the host itself stalled: measure afresh.
+    const recent = this.arrivals.filter((a) => a.at > this.local - TPS / 2);
+    const max = (list: { offset: number }[]) => Math.max(...list.map((a) => a.offset));
+    if (recent.length > 8 && max(this.arrivals) - max(recent) > 4) this.arrivals = recent;
+
+    // The fastest packets show where the host's clock really is; the slowest ones show how
+    // much slack is needed so that the next position has nearly always arrived in time.
+    const offsets = this.arrivals.map((a) => a.offset).sort((a, b) => a - b);
+    const best = offsets[offsets.length - 1];
+    const late = best - offsets[Math.floor(offsets.length * 0.05)];
+    const target = this.local + best - (SNAPSHOT_GAP + 1 + Math.min(late, 12));
+    const error = target - this.screen;
+    if (Math.abs(error) > TPS) this.screen = this.screenBefore = target;
+    else this.screen += 1 + Math.max(-0.2, Math.min(0.3, error * 0.05));
+    this.screen = Math.max(this.screenBefore, Math.min(this.screen, newest.tick + SNAPSHOT_GAP));
+  }
+
+  private tick() {
+    this.moveScreenClock();
+
+    const due = this.pending.filter(([tick]) => tick <= this.screen);
+    if (due.length > 0) {
+      this.pending = this.pending.filter(([tick]) => tick > this.screen);
+      for (const [tick, e] of due) this.apply(tick, e);
+    }
+    this.moveBombs();
+    this.forget();
+
+    this.ghosts = this.ghosts.filter((g) => g.until > this.local && !bombOn(this.bombs, g.x, g.y));
+    this.freshShots = this.freshShots.filter((s) => this.now() - s.t0 < TPS);
+
+    if (this.own.length === 0) return;
+    const btns = this.own.map((me, i) => {
+      const btn = this.options.keys(i);
+      if (me.doomed !== null && this.local - me.doomed > TPS) me.doomed = null; // the host disagreed
+      return me.doomed === null ? btn : 0;
+    });
+    // If news of an explosion or a broken brick is late, do not claim to have seen it.
+    const view = Math.floor(Math.min(this.screen, this.complete));
+    const keys: KeyTick = { seq: ++this.seq, view, btns };
+    this.unconfirmed.push(keys);
+    if (this.unconfirmed.length > 300) this.unconfirmed.shift();
+    const arena = this.arena();
+    this.own.forEach((me, i) => {
+      this.predict(arena, me, i, keys, true);
+      me.mover.step(me.player.x, me.player.y);
+    });
+    this.options.sendFast(encodeKeys(this.round, this.unconfirmed));
+  }
+
+  /** Something reached the screen clock: change the picture and pass it on for sound. */
+  private apply(tick: number, e: GameEvent) {
+    switch (e[0]) {
+      case 'tile':
+        this.tiles[e[1]] = e[2];
+        if (e[2] === FLOOR) this.opened.set(e[1], tick);
+        break;
+      case 'bomb':
+        this.bombs.push({ id: e[1], x: e[2], y: e[3], owner: e[4], end: tick + e[5], hot: false });
+        break;
+      case 'hot': {
+        const b = this.bombs.find((x) => x.id === e[1]);
+        if (b) Object.assign(b, { hot: true, end: tick + e[2] });
+        break;
+      }
+      case 'rest': {
+        const b = this.bombs.find((x) => x.id === e[1]);
+        if (b) Object.assign(b, { x: e[2], y: e[3] });
+        break;
+      }
+      case 'bomb-': {
+        const b = this.bombs.find((x) => x.id === e[1]);
+        if (b) this.opened.set(tileAt(b.x, b.y), tick);
+        this.bombs = this.bombs.filter((x) => x !== b);
+        break;
+      }
+      case 'strike':
+        this.strikes.push(e[1]);
+        break;
+      case 'vortex':
+        this.vortexes.push(e[1]);
+        break;
+      case 'item':
+        this.items.push({ id: e[1], i: e[2], kind: e[3] });
+        break;
+      case 'item-':
+        this.items = this.items.filter((it) => it.id !== e[1]);
+        break;
+      case 'blast':
+        this.blasts.add(e[1], e[2], tick);
+        break;
+      case 'die':
+        this.die(e);
+        return;
+      case 'end':
+        this.winner = e[1];
+        break;
+      case 'spawn':
+        this.alive[e[1]] = true;
+        break;
+      // Your own sounds and jumps already played the moment you pressed the key.
+      case 'sfx':
+        if (this.isMine(e[2])) return;
+        break;
+      case 'warp':
+        if (this.isMine(e[1])) return;
+        break;
+    }
+    this.options.onEvent(e);
+
+    if (e[0] === 'blast') {
+      // The host judges you by this same moment, so there is no need to wait for its answer.
+      for (const me of this.own) {
+        const p = me.player;
+        if (!p.alive || me.doomed !== null || this.winner !== null || !e[2].includes(tileAt(p.x, p.y))) continue;
+        me.doomed = this.local;
+        this.options.onEvent(['die', p.slot, e[3], e[1], p.x, p.y]);
+      }
+    }
+  }
+
+  /** Things that are over are kept for two more seconds, for replaying older key presses. */
+  private forget() {
+    const old = this.screen - 2 * TPS;
+    this.strikes = this.strikes.filter((s) => s.t1 > old);
+    this.vortexes = this.vortexes.filter((v) => v.t1 > old);
+    for (const [i, tick] of this.opened) if (tick < old) this.opened.delete(i);
+  }
+
+  /** The two snapshots around a moment on the screen clock, and how far between them it is. */
+  private around(tick: number): [before: Snapshot, after: Snapshot, k: number] | null {
+    const last = this.snaps.length - 1;
+    if (last < 0) return null;
+    for (let n = last; n > 0; n--) {
+      const a = this.snaps[n - 1];
+      const b = this.snaps[n];
+      if (a.tick <= tick) return [a, b, Math.min(1.5, (tick - a.tick) / (b.tick - a.tick))];
+    }
+    return [this.snaps[0], this.snaps[0], 0];
+  }
+
+  private moveBombs() {
+    const found = this.around(this.screen);
+    if (!found) return;
+    const [a, b, k] = found;
+    if (b.bombs.size === 0) return;
+    for (const bomb of this.bombs) {
+      const to = b.bombs.get(bomb.id);
+      if (!to) continue;
+      const from = a.bombs.get(bomb.id) ?? to;
+      bomb.x = from.x + (to.x - from.x) * Math.min(1, k);
+      bomb.y = from.y + (to.y - from.y) * Math.min(1, k);
+    }
+  }
+
+  // --- Picture ----------------------------------------------------------------
+
+  frame(now: number): Frame {
+    const since = this.last === null || this.paused ? 0 : ((now - this.last) * TPS) / 1000;
+    const alpha = Math.min(1, this.behind + Math.max(0, since));
+    const tick = this.screenBefore + (this.screen - this.screenBefore) * alpha;
+    const shotTick = this.own.length > 0 ? this.now() - 1 + alpha : tick;
+
+    return {
+      tick,
+      tiles: this.tiles,
+      items: this.items,
+      bombs: [
+        ...this.bombs.map((b) => ({ x: b.x, y: b.y, fuse: b.end - tick, hot: b.hot, owner: b.owner })),
+        ...this.ghosts
+          .filter((g) => !bombOn(this.bombs, g.x, g.y))
+          .map((g) => ({ x: g.x, y: g.y, fuse: g.end - tick, hot: false, owner: g.owner })),
+      ],
+      shots: [...this.shots.values(), ...this.freshShots].flatMap((s) => this.drawShot(s, shotTick)),
+      strikes: this.strikes
+        .filter((s) => tick >= s.t0 && tick < s.t1)
+        .map((s) => ({ ...s, ...strikePosition(s, tick, strikeSpeed(s.kind)) })),
+      vortexes: this.vortexes
+        .filter((v) => tick >= v.t0 && tick <= v.t1)
+        .map((v) => ({ x: v.x, y: v.y, left: v.t1 - tick })),
+      blasts: this.blasts.visible(tick),
+      players: this.players.map((p) => this.drawPlayer(p, tick, alpha)),
+    };
+  }
+
+  /** Works out where a shot is by now. Bullets and rockets are hidden once they hit something. */
+  private drawShot(s: SeenShot, tick: number) {
+    const distance = Math.max(0, tick - s.t0) * shotSpeed(s.kind) * DT;
+    const x = s.x + DX[s.dir] * distance;
+    const y = s.y + DY[s.dir] * distance;
+    if (x < -0.5 || y < -0.5 || x > GRID_W - 0.5 || y > this.tiles.length / GRID_W - 0.5) return [];
+    if (s.kind === ShotKind.Bullet || s.kind === ShotKind.Rocket) {
+      for (let d = 0.2; d <= distance + 0.1; d += 0.5) {
+        const gx = Math.round(s.x + DX[s.dir] * d);
+        const gy = Math.round(s.y + DY[s.dir] * d);
+        if (this.tiles[gy * GRID_W + gx] !== FLOOR || bombOn(this.bombs, gx, gy)) return [];
+      }
+    }
+    return [{ kind: s.kind, x, y, dir: s.dir }];
+  }
+
+  private drawPlayer(p: Player, tick: number, alpha: number): FramePlayer {
+    const base = { slot: p.slot, name: p.name, color: p.color };
+    const me = this.own.find((o) => o.player.slot === p.slot);
+    if (me) {
+      const q = me.player;
+      return {
+        ...base,
+        mine: true,
+        alive: this.alive[p.slot] && me.doomed === null,
+        ...me.mover.at(alpha),
+        dir: q.dir,
+        moving: q.moving,
+        aiming: q.aiming,
+        ax: q.ax,
+        ay: q.ay,
+        weapon: q.weapon,
+      };
+    }
+    const found = this.around(tick);
+    const seen = (s: Snapshot): SeenPlayer | undefined => s.players[p.slot];
+    const a = found && seen(found[0]);
+    const b = found && seen(found[1]);
+    if (!found || !a || !b) return { ...p, ...base, mine: false, alive: this.alive[p.slot] };
+    const jumped = Math.abs(a.x - b.x) + Math.abs(a.y - b.y) > 1.6;
+    const k = jumped ? Math.floor(Math.min(1, found[2])) : found[2];
+    const now = found[2] < 0.5 ? a : b;
+    return {
+      ...base,
+      mine: false,
+      alive: this.alive[p.slot],
+      x: a.x + (b.x - a.x) * k,
+      y: a.y + (b.y - a.y) * k,
+      dir: now.dir,
+      moving: now.moving,
+      aiming: now.aiming,
+      ax: now.ax,
+      ay: now.ay,
+      weapon: now.weapon,
+    };
+  }
+
+  hud(): Hud {
+    const newest = this.snaps.at(-1);
+    return {
+      countdown: Math.max(0, -this.screen / TPS),
+      paused: this.paused,
+      waiting: !this.paused && this.local - this.lastHeard > TPS * 1.5,
+      winner: this.winner,
+      players: this.players.map((p) => {
+        const me = this.own.find((o) => o.player.slot === p.slot);
+        const q = me?.player ?? p;
+        return {
+          slot: p.slot,
+          name: p.name,
+          color: p.color,
+          mine: me !== undefined,
+          alive: this.alive[p.slot] && (me ? me.doomed === null : true),
+          weapon: me ? q.weapon : (newest?.players[p.slot]?.weapon ?? p.weapon),
+          ammo: q.ammo,
+          flame: q.flame,
+          order: p.order,
+        };
+      }),
+    };
+  }
+}

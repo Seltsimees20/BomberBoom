@@ -1,0 +1,753 @@
+// The conductor: which screen is showing, who is in the room, invites, and starting games.
+//
+// A room always belongs to one computer, the host, which also runs the game. A local game is
+// simply a room that nobody else has joined.
+
+import { audio } from '../audio/audio';
+import { DEFAULT_ORDER, MAX_LOCAL, MAX_PLAYERS } from '../game/constants';
+import { MAPS } from '../game/maps';
+import type { DeathCause, GameEvent } from '../game/types';
+import { Keyboard, type PlayerKeys } from '../input/keyboard';
+import { Link, type CloseReason, type Signal } from '../net/link';
+import { Mailbox, cleanName, isValidName, type NameState } from '../net/mailbox';
+import { every } from '../net/ticker';
+import { GuestSession } from '../play/guest';
+import { HostSession } from '../play/host';
+import { PROTOCOL, type FromGuest, type FromHost, type Room, type Seat } from '../play/messages';
+import type { Session } from '../play/session';
+import { allSlots, isOrder, keyAt, settings } from './settings';
+import { Store } from './store';
+
+export type Screen = 'home' | 'lobby' | 'game' | 'settings';
+export type SentState = 'sending' | 'waiting' | 'absent' | 'declined';
+
+export interface Invite {
+  id: string;
+  from: string;
+  host: string;
+  code: string;
+}
+
+export interface AppState {
+  screen: Screen;
+  /** The username as typed, and whether it is free. */
+  name: string;
+  nameState: NameState;
+  room: Room | null;
+  /** This computer's number in the room. 0 is the host. */
+  me: number;
+  /** Whose room we are getting into, while connecting. */
+  joining: string | null;
+  /** Someone's link was opened before a username was picked. */
+  waitingFor: string | null;
+  invites: Invite[];
+  sent: { name: string; state: SentState }[];
+  toasts: { id: number; text: string; bad: boolean }[];
+  session: Session | null;
+  /** A guest's own menu. It does not stop the game. */
+  menu: boolean;
+}
+
+export interface Kill {
+  id: number;
+  victim: number;
+  by: number;
+  cause: DeathCause;
+}
+
+type Mail =
+  | { k: 'invite'; id: string; host: string; code: string }
+  | { k: 'invite-got' | 'invite-yes' | 'invite-no'; id: string }
+  | { k: 'join'; id: string; code: string; v: number; s: Signal }
+  | { k: 'rtc'; id: string; s: Signal }
+  | { k: 'no'; id: string; why: keyof typeof REFUSALS };
+
+const REFUSALS = {
+  closed: (host: string) => `${host} is not in a lobby any more.`,
+  full: (host: string) => `${host}'s game is full.`,
+  version: () => 'You have different versions of the game. Both reload the page and try again.',
+};
+
+const code = () => Math.random().toString(36).slice(2, 8);
+const ANSWER_TIME = 7000;
+const INVITE_TIME = 90_000;
+
+interface GuestComputer {
+  number: number;
+  name: string;
+  /** Identifies this connection attempt in the mail. */
+  id: string;
+  link: Link<FromGuest, FromHost>;
+  order: number[];
+  seated: boolean;
+}
+
+class App {
+  readonly state: Store<AppState>;
+  readonly kills = new Store<Kill[]>([]);
+  /** The board listens here to add sparks and debris. */
+  onEffect: ((e: GameEvent) => void) | null = null;
+  /** The settings screen takes the next key press through this. Null means cancelled. */
+  captureKey: ((key: string | null) => void) | null = null;
+
+  private keyboard = new Keyboard();
+  private mailbox: Mailbox;
+  private guests = new Map<number, GuestComputer>();
+  private uplink: { host: string; id: string; link: Link<FromHost, FromGuest>; answered: boolean } | null = null;
+  private invited: { host: string; code: string } | null = null;
+  private stopClock: (() => void) | null = null;
+  private round = 0;
+  private counter = 1;
+
+  constructor() {
+    this.state = new Store<AppState>({
+      screen: 'home',
+      name: settings.get().name,
+      nameState: 'empty',
+      room: null,
+      me: 0,
+      joining: null,
+      waitingFor: null,
+      invites: [],
+      sent: [],
+      toasts: [],
+      session: null,
+      menu: false,
+    });
+    this.mailbox = new Mailbox(
+      () => this.nameChanged(),
+      (from, body) => this.receive(from, body as Mail),
+    );
+  }
+
+  /** Starts listening to the browser. Called once. */
+  start() {
+    addEventListener('keydown', (e) => this.keyDown(e));
+    addEventListener('keyup', (e) => this.keyUp(e));
+    addEventListener('pointerdown', () => audio.unlock());
+    addEventListener('blur', () => this.keyboard.clear());
+    addEventListener('hashchange', () => this.readLink());
+    addEventListener('pagehide', () => this.leaveRoom());
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) return;
+      this.keyboard.clear();
+      if (!this.isOnline) this.pause(true);
+    });
+    settings.subscribe(() => this.sendOrder());
+    setInterval(() => this.updatePings(), 2000);
+    this.readLink();
+    if (this.state.get().name) this.mailbox.claim(this.state.get().name);
+  }
+
+  private get s() {
+    return this.state.get();
+  }
+
+  get isHost() {
+    return this.s.me === 0;
+  }
+
+  get isOnline() {
+    return this.guests.size > 0 || this.uplink !== null;
+  }
+
+  click() {
+    audio.unlock();
+    audio.play('uiClick');
+  }
+
+  toast(text: string, bad = false) {
+    const id = this.counter++;
+    this.state.update({ toasts: [...this.s.toasts.slice(-3), { id, text, bad }] });
+    setTimeout(() => this.state.update({ toasts: this.s.toasts.filter((t) => t.id !== id) }), bad ? 8000 : 4000);
+  }
+
+  go(screen: Screen) {
+    this.state.update({ screen });
+  }
+
+  // --- Username ---------------------------------------------------------------
+
+  private typing: ReturnType<typeof setTimeout> | undefined;
+  /** The person is done typing. Names remembered from last time count as done. */
+  private confirmed = true;
+
+  /** Called for every letter typed. Checks the name once the typing pauses. */
+  typeName(name: string) {
+    clearTimeout(this.typing);
+    this.confirmed = false;
+    const clean = cleanName(name);
+    const nameState = clean === '' ? 'empty' : isValidName(clean) ? 'checking' : 'invalid';
+    this.state.update({ name, nameState });
+    if (nameState !== 'checking') this.mailbox.release();
+    this.state.update({ nameState });
+    if (nameState === 'checking') this.typing = setTimeout(() => this.mailbox.claim(clean), 450);
+  }
+
+  private nameChanged() {
+    const { state, name } = this.mailbox;
+    // While somebody is still typing, the mailbox talks about the previous letters.
+    if (cleanName(this.s.name) !== name) return;
+    this.state.update({ nameState: state });
+    if (state === 'mine' && settings.get().name !== name) settings.update({ name });
+    if (this.confirmed) this.useName();
+  }
+
+  /** Done typing: continue with this name, now or as soon as it turns out to be free. */
+  confirmName() {
+    this.confirmed = true;
+    this.useName();
+  }
+
+  private useName() {
+    const name = this.username;
+    if (!name) return;
+    const { room } = this.s;
+    if (room && this.isHost && !this.isOnline && room.host !== name) {
+      this.setRoom({ ...room, host: name, seats: this.renumber(room.seats, name) });
+    }
+    if (this.invited) {
+      const { host, code } = this.invited;
+      this.invited = null;
+      this.state.update({ waitingFor: null });
+      this.join(host, code);
+    }
+  }
+
+  /** Someone's link was opened, but the person would rather do something else. */
+  forgetLink() {
+    this.invited = null;
+    this.state.update({ waitingFor: null });
+  }
+
+  private get username() {
+    return this.s.nameState === 'mine' ? cleanName(this.s.name) : '';
+  }
+
+  // --- Room ---------------------------------------------------------------------
+
+  openLobby() {
+    this.confirmName();
+    if (!this.s.room) {
+      const room: Room = {
+        host: this.username,
+        code: code(),
+        map: 0,
+        infinite: false,
+        playing: false,
+        seats: [],
+        pings: {},
+      };
+      this.state.update({ me: 0 });
+      this.setRoom({ ...room, seats: this.renumber([this.newSeat(0)], room.host) });
+    }
+    this.go('lobby');
+  }
+
+  private newSeat(computer: number): Seat {
+    return { id: this.counter++, name: '', computer, wins: 0 };
+  }
+
+  /** Names seats after their computer: Martin, Martin 2 ... or Player 1, Player 2 ... */
+  private renumber(seats: Seat[], host = this.s.room?.host ?? '') {
+    const count = new Map<number, number>();
+    return seats.map((seat) => {
+      const n = (count.get(seat.computer) ?? 0) + 1;
+      count.set(seat.computer, n);
+      const name = seat.computer === 0 ? host : (this.guests.get(seat.computer)?.name ?? '');
+      return { ...seat, name: name ? (n === 1 ? name : `${name} ${n}`) : `Player ${n}` };
+    });
+  }
+
+  /** Host only: changes the room and tells everyone. */
+  private setRoom(room: Room) {
+    this.state.update({ room });
+    for (const g of this.guests.values()) if (g.seated) g.link.send({ t: 'room', room });
+  }
+
+  changeRoom(change: Partial<Pick<Room, 'map' | 'infinite'>>) {
+    if (this.s.room && this.isHost) this.setRoom({ ...this.s.room, ...change });
+  }
+
+  /** Another player on this keyboard. */
+  addLocalPlayer() {
+    const { room, me } = this.s;
+    if (!room) return;
+    const mine = room.seats.filter((seat) => seat.computer === me).length;
+    if (mine >= MAX_LOCAL || room.seats.length >= MAX_PLAYERS) return;
+    if (this.isHost) this.setSeats([...room.seats, this.newSeat(0)]);
+    else this.uplink?.link.send({ t: 'players', count: mine + 1 });
+  }
+
+  removeSeat(seat: Seat) {
+    const { room, me } = this.s;
+    if (!room) return;
+    const same = room.seats.filter((other) => other.computer === seat.computer);
+    if (!this.isHost) {
+      if (seat.computer === me && same.length > 1) this.uplink?.link.send({ t: 'players', count: same.length - 1 });
+    } else if (same.length > 1) {
+      this.setSeats(room.seats.filter((other) => other.id !== seat.id));
+    } else if (seat.computer !== 0) {
+      const guest = this.guests.get(seat.computer);
+      guest?.link.send({ t: 'bye', why: 'removed' });
+      this.dropGuest(seat.computer);
+    }
+  }
+
+  private setSeats(seats: Seat[]) {
+    if (this.s.room) this.setRoom({ ...this.s.room, seats: this.renumber(seats) });
+  }
+
+  private updatePings() {
+    const { room } = this.s;
+    if (!room || !this.isHost || this.guests.size === 0) return;
+    const pings: Record<number, number> = {};
+    for (const g of this.guests.values()) if (g.link.ping !== null) pings[g.number] = g.link.ping;
+    this.setRoom({ ...room, pings });
+  }
+
+  leaveRoom() {
+    this.endSession();
+    if (this.uplink) {
+      this.uplink.link.send({ t: 'bye' });
+      this.uplink.link.close();
+      this.uplink = null;
+    }
+    for (const g of this.guests.values()) {
+      g.link.send({ t: 'bye', why: 'closed' });
+      g.link.close();
+    }
+    this.guests.clear();
+    this.state.update({ room: null, me: 0, joining: null, sent: [], screen: 'home' });
+  }
+
+  // --- Playing --------------------------------------------------------------------
+
+  /** Host only. Without a map it plays the one that is set. */
+  play(map?: number) {
+    let { room } = this.s;
+    if (!room || !this.isHost) return;
+    this.endSession();
+    room = { ...room, map: map ?? room.map, playing: true };
+
+    const orders = new Map([...this.guests].map(([number, g]) => [number, g.order]));
+    const slotsOf = (computer: number) => room.seats.flatMap((seat, slot) => (seat.computer === computer ? [slot] : []));
+    this.round = (this.round + 1) & 255;
+    const session = new HostSession({
+      round: this.round,
+      map: room.map,
+      infinite: room.infinite,
+      seats: room.seats.map((seat) => ({ name: seat.name, order: orders.get(seat.computer) ?? settings.get().order })),
+      mine: slotsOf(0),
+      seed: Math.floor(Math.random() * 2 ** 31),
+      keys: (index) => this.readKeys(index, slotsOf(0).length),
+      onEvent: this.show,
+      onEnd: (winner) => this.countWin(winner),
+    });
+    this.setRoom(room);
+    for (const g of this.guests.values()) if (g.seated) session.addGuest(g.number, g.link, slotsOf(g.number));
+    this.attach(session);
+  }
+
+  playRandom() {
+    const { room } = this.s;
+    if (!room) return;
+    const other = Math.floor(Math.random() * (MAPS.length - 1));
+    this.play(other >= room.map ? other + 1 : other);
+  }
+
+  private attach(session: Session) {
+    this.kills.set([]);
+    this.keyboard.clear();
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    this.state.update({ session, screen: 'game', menu: false });
+    this.stopClock = every(16, () => session.advance(performance.now()));
+    audio.play('gameStart');
+    audio.playMusic(session.map);
+  }
+
+  private endSession() {
+    this.stopClock?.();
+    this.stopClock = null;
+    audio.playMusic(null);
+    if (this.s.session) this.state.update({ session: null, menu: false });
+  }
+
+  /** With one person on a keyboard, both the first two key sets work: WASD and the arrows. */
+  private readKeys(index: number, count: number) {
+    const { players } = settings.get().controls;
+    return this.keyboard.sample(count === 1 ? [players[0], players[1]] : [players[index]]);
+  }
+
+  private countWin(winner: number) {
+    const { room } = this.s;
+    if (!room || winner < 0) return;
+    this.setRoom({ ...room, seats: room.seats.map((s, slot) => (slot === winner ? { ...s, wins: s.wins + 1 } : s)) });
+  }
+
+  backToLobby() {
+    const { room } = this.s;
+    if (!room || !this.isHost) return;
+    this.endSession();
+    this.setRoom({ ...room, playing: false });
+    for (const g of this.guests.values()) g.link.send({ t: 'lobby' });
+    this.go('lobby');
+  }
+
+  /** The host pauses the game for everyone. A guest only opens their own menu. */
+  pause(on: boolean) {
+    const { session } = this.s;
+    if (!session || session.hud().winner !== null) return;
+    if (session instanceof HostSession) {
+      session.setPaused(on);
+      this.keyboard.flush();
+    } else this.state.update({ menu: on });
+  }
+
+  private togglePause() {
+    const { session, menu } = this.s;
+    if (session) this.pause(session instanceof HostSession ? !session.hud().paused : !menu);
+  }
+
+  /** Everything that happens in the game passes here: play its sound, show its effect. */
+  private show = (e: GameEvent) => {
+    const { session } = this.s;
+    switch (e[0]) {
+      case 'sfx':
+        audio.play(e[1]);
+        break;
+      case 'blast':
+        audio.play('explosion');
+        break;
+      case 'item-':
+        audio.play('powerUp');
+        break;
+      case 'die': {
+        audio.play('playerDie');
+        const kill = { id: this.counter++, victim: e[1], by: e[2], cause: e[3] };
+        this.kills.set([...this.kills.get().slice(-4), kill]);
+        setTimeout(() => this.kills.set(this.kills.get().filter((k) => k !== kill)), 5000);
+        break;
+      }
+      case 'end':
+        audio.playMusic(null);
+        audio.play(e[1] >= 0 ? 'victory' : 'gameOver');
+        break;
+    }
+    if (session) this.onEffect?.(e);
+  };
+
+  // --- Keyboard ----------------------------------------------------------------------
+
+  private keyDown(e: KeyboardEvent) {
+    audio.unlock();
+    if (this.captureKey) {
+      e.preventDefault();
+      const capture = this.captureKey;
+      this.captureKey = null;
+      capture(e.code === 'Escape' ? null : e.code);
+      return;
+    }
+    if (e.target instanceof HTMLInputElement && e.target.type === 'text') return;
+    const { controls, muted } = settings.get();
+    const { session, screen } = this.s;
+
+    if (e.code === controls.mute && !e.repeat) {
+      settings.update({ muted: !muted });
+      audio.play('uiClick');
+      return;
+    }
+    if (screen !== 'game' || !session || e.ctrlKey || e.metaKey) return;
+    // On the pause and result screens, a selected button works as usual. During play it must not
+    // catch the fire key.
+    const { paused, winner } = session.hud();
+    const onButton = e.target instanceof HTMLButtonElement && ['Space', 'Enter', 'Tab'].includes(e.code);
+    if (onButton && (paused || winner !== null || this.s.menu)) return;
+    if (allSlots(controls).some((slot) => keyAt(controls, slot) === e.code)) e.preventDefault();
+    if (e.repeat) return;
+    if (e.code === controls.pause || e.code === 'Escape') this.togglePause();
+    else this.keyboard.down(e.code);
+  }
+
+  /** On-screen buttons act as the first player's keys. */
+  touch(action: keyof PlayerKeys, down: boolean) {
+    const key = settings.get().controls.players[0][action];
+    if (down) this.keyboard.down(key);
+    else this.keyboard.up(key);
+  }
+
+  private keyUp(e: KeyboardEvent) {
+    // On a Mac, keys released while Cmd is down never report back.
+    if (e.code.startsWith('Meta')) this.keyboard.clear();
+    this.keyboard.up(e.code);
+  }
+
+  // --- Invites ------------------------------------------------------------------------
+
+  private mail(to: string, mail: Mail) {
+    this.mailbox.send(to, mail);
+  }
+
+  inviteLink() {
+    const { room } = this.s;
+    return room ? `${location.origin}${location.pathname}#join=${encodeURIComponent(room.host)}.${room.code}` : '';
+  }
+
+  private readLink() {
+    const match = /^#join=(.+)\.([a-z0-9]+)$/.exec(location.hash);
+    if (!match) return;
+    history.replaceState(null, '', location.pathname + location.search);
+    let host: string;
+    try {
+      host = cleanName(decodeURIComponent(match[1]));
+    } catch {
+      return;
+    }
+    if (!isValidName(host)) return;
+    if (this.username) this.join(host, match[2]);
+    else {
+      this.invited = { host, code: match[2] };
+      this.state.update({ waitingFor: host });
+    }
+  }
+
+  private setSent(name: string, state: SentState | null) {
+    const same = (other: { name: string }) => other.name.toLowerCase() === name.toLowerCase();
+    const rest = this.s.sent.filter((s) => !same(s));
+    this.state.update({ sent: state ? [...rest, { name, state }] : rest });
+  }
+
+  /** Anyone in the room can invite, not only the host. */
+  invite(typed: string) {
+    const { room } = this.s;
+    const name = cleanName(typed);
+    if (!room || !this.username || !isValidName(name)) return;
+    if (name.toLowerCase() === this.username.toLowerCase()) return this.toast('That is you.', true);
+    if (room.seats.some((seat) => seat.name.toLowerCase() === name.toLowerCase())) {
+      return this.toast(`${name} is already here.`, true);
+    }
+    const id = code();
+    this.openInvites.set(id, name);
+    this.setSent(name, 'sending');
+    this.mail(name, { k: 'invite', id, host: room.host, code: room.code });
+    const stillAt = (state: SentState) => this.s.sent.some((s) => s.name === name && s.state === state);
+    setTimeout(() => stillAt('sending') && this.setSent(name, 'absent'), 3500);
+    setTimeout(() => {
+      this.openInvites.delete(id);
+      if (stillAt('waiting')) this.setSent(name, null);
+    }, INVITE_TIME);
+  }
+
+  private openInvites = new Map<string, string>();
+
+  answerInvite(invite: Invite, yes: boolean) {
+    this.state.update({ invites: this.s.invites.filter((i) => i.id !== invite.id) });
+    this.mail(invite.from, { k: yes ? 'invite-yes' : 'invite-no', id: invite.id });
+    if (!yes) return;
+    this.forgetLink();
+    this.confirmName();
+    this.join(invite.host, invite.code);
+  }
+
+  private receive(from: string, mail: Mail) {
+    switch (mail.k) {
+      case 'invite': {
+        if (typeof mail.host !== 'string' || !isValidName(mail.host) || typeof mail.code !== 'string') return;
+        this.mail(from, { k: 'invite-got', id: mail.id });
+        const invite = { id: mail.id, from, host: mail.host, code: mail.code };
+        this.state.update({ invites: [...this.s.invites.filter((i) => i.from !== from), invite].slice(-3) });
+        audio.play('powerUp');
+        setTimeout(() => this.state.update({ invites: this.s.invites.filter((i) => i.id !== invite.id) }), INVITE_TIME);
+        break;
+      }
+      case 'invite-got':
+      case 'invite-yes':
+      case 'invite-no': {
+        const name = this.openInvites.get(mail.id);
+        if (!name || name.toLowerCase() !== from.toLowerCase()) return;
+        if (mail.k === 'invite-got') this.setSent(name, 'waiting');
+        else this.setSent(name, mail.k === 'invite-no' ? 'declined' : null);
+        break;
+      }
+      case 'join':
+        this.answerJoin(from, mail);
+        break;
+      case 'rtc':
+        if (this.uplink?.id === mail.id) {
+          this.uplink.answered = true;
+          this.uplink.link.signal(mail.s);
+        } else [...this.guests.values()].find((g) => g.id === mail.id)?.link.signal(mail.s);
+        break;
+      case 'no':
+        if (this.uplink?.id === mail.id) this.leaveWith((REFUSALS[mail.why] ?? REFUSALS.closed)(this.uplink.host));
+        break;
+    }
+  }
+
+  // --- Host side of a connection --------------------------------------------------------
+
+  private answerJoin(name: string, mail: Mail & { k: 'join' }) {
+    const { room } = this.s;
+    const refuse = (why: keyof typeof REFUSALS) => this.mail(name, { k: 'no', id: mail.id, why });
+    if (mail.v !== PROTOCOL) return refuse('version');
+    if (!room || !this.isHost || mail.code !== room.code) return refuse('closed');
+
+    // The same person again, for example after reloading the page: the new connection counts.
+    for (const g of this.guests.values()) if (g.name.toLowerCase() === name.toLowerCase()) this.dropGuest(g.number, true);
+    const arriving = [...this.guests.values()].filter((g) => !g.seated).length;
+    if ((this.s.room?.seats.length ?? 0) + arriving >= MAX_PLAYERS) return refuse('full');
+
+    let number = 1;
+    while (this.guests.has(number)) number++;
+    const link = new Link<FromGuest, FromHost>(false, {
+      onSignal: (s) => this.mail(name, { k: 'rtc', id: mail.id, s }),
+      onOpen: () => this.seatGuest(number),
+      onMessage: (message) => this.fromGuest(number, message),
+      onFast: (data) => {
+        const { session } = this.s;
+        if (session instanceof HostSession) session.onKeys(number, data);
+      },
+      onClose: () => this.dropGuest(number),
+    });
+    this.guests.set(number, { number, name, id: mail.id, link, order: DEFAULT_ORDER, seated: false });
+    link.signal(mail.s);
+  }
+
+  private seatGuest(number: number) {
+    const { room, session } = this.s;
+    const guest = this.guests.get(number);
+    if (!guest || !room) return;
+    guest.seated = true;
+    this.setSent(guest.name, null);
+    const seats = this.renumber([...room.seats, this.newSeat(number)]);
+    guest.link.send({ t: 'welcome', you: number, room: { ...room, seats } });
+    this.setRoom({ ...room, seats });
+    if (session instanceof HostSession) {
+      session.addGuest(number, guest.link, []); // watches this round, plays the next
+      this.toast(`${guest.name} is here and plays from the next round.`);
+    } else audio.play('powerUp');
+  }
+
+  private fromGuest(number: number, message: FromGuest) {
+    const { room } = this.s;
+    const guest = this.guests.get(number);
+    if (!guest || !room) return;
+    if (message.t === 'bye') this.dropGuest(number);
+    else if (message.t === 'order') {
+      if (isOrder(message.order)) guest.order = message.order;
+    } else if (message.t === 'players') {
+      const theirs = room.seats.filter((seat) => seat.computer === number);
+      const others = room.seats.length - theirs.length;
+      const count = Math.max(1, Math.min(MAX_LOCAL, MAX_PLAYERS - others, Math.floor(message.count) || 1));
+      const extra = Array.from({ length: Math.max(0, count - theirs.length) }, () => this.newSeat(number));
+      const gone = theirs.slice(count).map((seat) => seat.id);
+      this.setSeats([...room.seats.filter((seat) => !gone.includes(seat.id)), ...extra]);
+    }
+  }
+
+  private dropGuest(number: number, quietly = false) {
+    const guest = this.guests.get(number);
+    if (!guest) return;
+    this.guests.delete(number);
+    guest.link.close();
+    const { session, room } = this.s;
+    if (session instanceof HostSession) session.removeGuest(number);
+    if (room && guest.seated) {
+      this.setSeats(room.seats.filter((seat) => seat.computer !== number));
+      if (!quietly && this.s.screen !== 'lobby') this.toast(`${guest.name} left.`);
+    }
+  }
+
+  // --- Guest side of a connection ---------------------------------------------------------
+
+  join(host: string, roomCode: string) {
+    if (host.toLowerCase() === this.username.toLowerCase()) return this.toast('That is your own lobby.', true);
+    this.leaveRoom();
+    const id = code();
+    let called = false;
+    const link = new Link<FromHost, FromGuest>(true, {
+      onSignal: (s) => {
+        this.mail(host, called ? { k: 'rtc', id, s } : { k: 'join', id, code: roomCode, v: PROTOCOL, s });
+        called = true;
+      },
+      onOpen: () => {},
+      onMessage: (message) => this.fromHost(message),
+      onFast: (data) => {
+        const { session } = this.s;
+        if (session instanceof GuestSession) session.onSnapshot(data, performance.now());
+      },
+      onClose: (why) => this.lostHost(host, why),
+    });
+    this.uplink = { host, id, link, answered: false };
+    this.state.update({ joining: host });
+    setTimeout(() => {
+      if (this.uplink?.id === id && !this.uplink.answered) this.leaveWith(`${host} is not online right now.`);
+    }, ANSWER_TIME);
+  }
+
+  cancelJoin() {
+    this.leaveRoom();
+  }
+
+  private lostHost(host: string, why: CloseReason) {
+    if (!this.uplink) return;
+    this.leaveWith(
+      why === 'unreachable'
+        ? `Could not reach ${host} directly. One of your networks blocks it. Try another network, or let someone else host.`
+        : why === 'lost'
+          ? `Lost the connection to ${host}.`
+          : `${host} closed the room.`,
+    );
+  }
+
+  private leaveWith(text: string) {
+    this.leaveRoom();
+    this.toast(text, true);
+  }
+
+  private sendOrder() {
+    this.uplink?.link.send({ t: 'order', order: settings.get().order });
+  }
+
+  private fromHost(message: FromHost) {
+    const { session } = this.s;
+    switch (message.t) {
+      case 'welcome':
+        this.state.update({ room: message.room, me: message.you, joining: null, screen: 'lobby' });
+        this.sendOrder();
+        break;
+      case 'room':
+        this.state.update({ room: message.room });
+        break;
+      case 'start': {
+        this.endSession();
+        const { mine } = message;
+        this.attach(
+          new GuestSession({
+            round: message.round,
+            mine,
+            world: message.world,
+            keys: (index) => this.readKeys(index, mine.length),
+            sendFast: (data) => this.uplink?.link.sendFast(data),
+            onEvent: this.show,
+          }),
+        );
+        break;
+      }
+      case 'lobby':
+        this.endSession();
+        this.go('lobby');
+        break;
+      case 'bye': {
+        const host = this.uplink?.host ?? 'The host';
+        this.leaveWith(message.why === 'removed' ? `${host} removed you from the room.` : `${host} closed the room.`);
+        break;
+      }
+      default:
+        if (message.t === 'pause') this.keyboard.flush();
+        if (session instanceof GuestSession) session.onMessage(message);
+    }
+  }
+}
+
+export const app = new App();

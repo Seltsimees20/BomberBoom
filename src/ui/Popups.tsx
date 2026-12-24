@@ -1,0 +1,45 @@
+import { app } from '../app/app';
+import { useStore } from '../app/store';
+import { Button } from './parts';
+
+export function Popups() {
+  const { invites, toasts, joining } = useStore(app.state);
+  return (
+    <>
+      {joining && (
+        <div className="fixed inset-0 z-40 grid place-items-center bg-black/75 p-6">
+          <div className="grid max-w-md gap-6 border-4 border-yellow-500 bg-gray-900 p-6 text-center">
+            <p className="text-base leading-8">Connecting to {joining}...</p>
+            <Button onClick={() => app.cancelJoin()}>Cancel</Button>
+          </div>
+        </div>
+      )}
+      <div className="fixed top-4 right-4 z-50 grid w-80 max-w-[calc(100vw-2rem)] gap-3" aria-live="assertive">
+        {invites.map((invite) => (
+          <div key={invite.id} role="alertdialog" aria-label="Game invite" className="border-4 border-yellow-500 bg-gray-900 p-4">
+            <p className="text-xs leading-6">
+              <span className="text-yellow-300">{invite.from}</span> invites you
+              {invite.host.toLowerCase() === invite.from.toLowerCase() ? ' to play.' : ` to ${invite.host}'s game.`}
+            </p>
+            <div className="mt-4 grid grid-cols-2 gap-3">
+              <Button look="go" onClick={() => app.answerInvite(invite, true)}>
+                Join
+              </Button>
+              <Button onClick={() => app.answerInvite(invite, false)}>No</Button>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="pointer-events-none fixed inset-x-4 bottom-4 z-50 grid justify-items-center gap-2" aria-live="polite">
+        {toasts.map((toast) => (
+          <p
+            key={toast.id}
+            className={`max-w-xl border-4 bg-gray-950 px-4 py-3 text-center text-xs leading-6 ${toast.bad ? 'border-red-600 text-red-200' : 'border-gray-600 text-white'}`}
+          >
+            {toast.text}
+          </p>
+        ))}
+      </div>
+    </>
+  );
+}

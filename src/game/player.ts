@@ -1,0 +1,269 @@
+// One player's tick: weapon switching, firing, aiming, walking and being dragged by a vortex.
+//
+// This exact function runs in two places: on the host, where it is the truth, and on each
+// guest's own computer, where it predicts the result so that controls feel instant. Because
+// both run the same code on the same key presses, they agree.
+
+import {
+  AIM_REPEAT,
+  DT,
+  GRID_H,
+  GRID_W,
+  IMPLOSION_ARM_TICKS,
+  TURN_DELAY,
+  VORTEX_PULL,
+  VORTEX_RADIUS,
+  WALK_SPEED,
+  WEAPON,
+} from './constants';
+import {
+  BTN_FIRE,
+  BTN_NEXT,
+  BTN_PREV,
+  DX,
+  DY,
+  FLOOR,
+  ShotKind,
+  StrikeKind,
+  WALL,
+  isBrick,
+  type Bomb,
+  type Dir,
+  type Player,
+  type Strike,
+  type Vortex,
+} from './types';
+import type { SfxName } from '../audio/names';
+
+/** The part of the world a player can bump into or be moved by. */
+export interface Arena {
+  tiles: Uint8Array;
+  bombs: Pick<Bomb, 'x' | 'y' | 'owner'>[];
+  strikes: Strike[];
+  vortexes: Vortex[];
+  infinite: boolean;
+  /** Host only: when each recently cleared tile became free. */
+  opened?: Map<number, number>;
+}
+
+/** Where a player's actions go: into the world on the host, into a prediction on a guest. */
+export interface Actions {
+  sfx(name: SfxName): void;
+  bomb(x: number, y: number): void;
+  shot(kind: ShotKind, x: number, y: number, dir: Dir): void;
+  strike(kind: StrikeKind, sx: number, sy: number, ex: number, ey: number): void;
+  warp(x0: number, y0: number, x1: number, y1: number): void;
+}
+
+export const tileAt = (x: number, y: number) => Math.round(y) * GRID_W + Math.round(x);
+const inGrid = (x: number, y: number) => x >= 0 && y >= 0 && x < GRID_W && y < GRID_H;
+
+export const bombOn = <B extends { x: number; y: number }>(bombs: B[], gx: number, gy: number) =>
+  bombs.find((b) => Math.round(b.x) === gx && Math.round(b.y) === gy);
+
+/**
+ * A guest's screen runs slightly behind the host. If a brick broke a moment ago, it opens up
+ * for that guest when their own screen (`view`) shows it, so both computers agree on the move.
+ */
+export function isWalkable(arena: Arena, x: number, y: number, view: number) {
+  const gx = Math.round(x);
+  const gy = Math.round(y);
+  if (!inGrid(gx, gy)) return false;
+  const i = gy * GRID_W + gx;
+  return arena.tiles[i] === FLOOR && !((arena.opened?.get(i) ?? view) > view) && !bombOn(arena.bombs, gx, gy);
+}
+
+const isWallAt = (arena: Arena, x: number, y: number) =>
+  !inGrid(Math.round(x), Math.round(y)) || arena.tiles[tileAt(x, y)] === WALL;
+
+const isSolidAt = (arena: Arena, x: number, y: number) =>
+  isWallAt(arena, x, y) || isBrick(arena.tiles[tileAt(x, y)]);
+
+export function strikePosition(s: Strike, tick: number, speed: number) {
+  const dx = s.ex - s.sx;
+  const dy = s.ey - s.sy;
+  const length = Math.sqrt(dx * dx + dy * dy);
+  const travelled = Math.min(length, Math.max(0, tick - s.t0) * speed * DT);
+  const k = length > 0 ? travelled / length : 1;
+  return { x: s.sx + dx * k, y: s.sy + dy * k };
+}
+
+/** Combined drag of every vortex at a point, or null when nothing pulls there. */
+export function vortexPull(arena: Pick<Arena, 'strikes' | 'vortexes'>, x: number, y: number, tick: number) {
+  let px = 0;
+  let py = 0;
+  let pulled = false;
+  const add = (cx: number, cy: number) => {
+    const dx = cx - x;
+    const dy = cy - y;
+    const distance = Math.sqrt(dx * dx + dy * dy);
+    if (distance <= 0.01 || distance > VORTEX_RADIUS) return;
+    const k = Math.min(1, (VORTEX_PULL * DT) / distance);
+    px += dx * k;
+    py += dy * k;
+    pulled = true;
+  };
+  for (const v of arena.vortexes) if (tick >= v.t0 && tick <= v.t1) add(v.x, v.y);
+  for (const s of arena.strikes) {
+    if (s.kind !== StrikeKind.Implosion || tick < s.t0 + IMPLOSION_ARM_TICKS || tick >= s.t1) continue;
+    const at = strikePosition(s, tick, VORTEX_PULL);
+    add(at.x, at.y);
+  }
+  return pulled ? { x: px, y: py } : null;
+}
+
+/** Drags a player. Only walls stop them: a vortex pulls people straight through bricks. */
+function dragPlayer(arena: Arena, p: Player, pull: { x: number; y: number }) {
+  const nx = p.x + pull.x;
+  const ny = p.y + pull.y;
+  if (!isWallAt(arena, nx, ny)) {
+    p.x = nx;
+    p.y = ny;
+  } else {
+    // Slide along the wall, on whichever axis is open.
+    const openX = !isWallAt(arena, nx, p.y);
+    const openY = !isWallAt(arena, p.x, ny);
+    if (openX && (!openY || Math.abs(pull.x) > Math.abs(pull.y))) p.x = nx;
+    else if (openY) p.y = ny;
+  }
+  p.tx = p.x;
+  p.ty = p.y;
+  p.moving = false;
+}
+
+/** Drags a bomb. Walls and bricks both stop it, each axis on its own. */
+export function dragBomb(arena: Arena, b: { x: number; y: number }, pull: { x: number; y: number }) {
+  if (!isSolidAt(arena, b.x + pull.x, b.y)) b.x += pull.x;
+  if (!isSolidAt(arena, b.x, b.y + pull.y)) b.y += pull.y;
+}
+
+function walk(arena: Arena, p: Player, dir: Dir, dragged: boolean, view: number) {
+  if (p.turnWait > 0) p.turnWait--;
+
+  if (dir && dir !== p.dir) {
+    // Turning always comes before stepping, so a quick tap turns you on the spot.
+    p.dir = dir;
+    p.turnWait = TURN_DELAY;
+    p.moving = false;
+    p.x = p.tx = Math.round(p.x);
+    p.y = p.ty = Math.round(p.y);
+    return;
+  }
+
+  let budget = WALK_SPEED * DT;
+  while (budget > 1e-9) {
+    if (!p.moving) {
+      const gx = Math.round(p.x);
+      const gy = Math.round(p.y);
+      if (dir && p.turnWait <= 0 && isWalkable(arena, gx + DX[dir], gy + DY[dir], view)) {
+        p.tx = gx + DX[dir];
+        p.ty = gy + DY[dir];
+      } else if (!dragged && (p.x !== gx || p.y !== gy)) {
+        // A vortex left this player between tiles: drift back onto the grid.
+        p.tx = gx;
+        p.ty = gy;
+      } else return;
+      p.moving = true;
+    }
+    const dx = p.tx - p.x;
+    const dy = p.ty - p.y;
+    const distance = Math.sqrt(dx * dx + dy * dy);
+    if (distance > budget) {
+      p.x += (dx / distance) * budget;
+      p.y += (dy / distance) * budget;
+      return;
+    }
+    // Arrived with some movement left over: spend it on the next tile, so speed stays exact.
+    p.x = p.tx;
+    p.y = p.ty;
+    p.moving = false;
+    budget -= distance;
+  }
+}
+
+function aim(p: Player, dir: Dir) {
+  if (p.aimWait > 0) p.aimWait--;
+  if (!dir || p.aimWait > 0) return;
+  p.ax = Math.max(0, Math.min(GRID_W - 1, p.ax + DX[dir]));
+  p.ay = Math.max(0, Math.min(GRID_H - 1, p.ay + DY[dir]));
+  p.aimWait = AIM_REPEAT;
+}
+
+const AIMED: number[] = [WEAPON.airstrike, WEAPON.fortify, WEAPON.teleport, WEAPON.implosion];
+
+const SHOTS: Record<number, ShotKind> = {
+  [WEAPON.gun]: ShotKind.Bullet,
+  [WEAPON.rocket]: ShotKind.Rocket,
+  [WEAPON.blockbuster]: ShotKind.Blockbuster,
+  [WEAPON.blocklayer]: ShotKind.BlockLayer,
+  [WEAPON.carpet]: ShotKind.Carpet,
+};
+
+function fire(arena: Arena, p: Player, view: number, act: Actions) {
+  const gx = Math.round(p.x);
+  const gy = Math.round(p.y);
+
+  if (p.weapon === WEAPON.bomb) {
+    let down = 0;
+    for (const b of arena.bombs) if (b.owner === p.slot) down++;
+    if (down >= p.ammo[WEAPON.bomb] || bombOn(arena.bombs, gx, gy)) return;
+    act.sfx('placeBomb');
+    act.bomb(gx, gy);
+    return;
+  }
+
+  if (p.ammo[p.weapon] <= 0) {
+    act.sfx('weaponEmpty');
+    return;
+  }
+
+  if (AIMED.includes(p.weapon)) {
+    if (!p.aiming) {
+      p.aiming = true;
+      p.ax = gx;
+      p.ay = gy;
+      p.aimWait = 0;
+      return;
+    }
+    p.aiming = false;
+    if (p.weapon === WEAPON.teleport) {
+      if (!isWalkable(arena, p.ax, p.ay, view)) return; // blocked: nothing happens, nothing is spent
+      act.sfx('teleport');
+      act.warp(p.x, p.y, p.ax, p.ay);
+      p.x = p.tx = p.ax;
+      p.y = p.ty = p.ay;
+      p.moving = false;
+    } else if (p.weapon === WEAPON.airstrike) {
+      act.sfx('airstrikeConfirm');
+      act.strike(StrikeKind.Plane, p.x, p.y, p.ax, p.ay);
+    } else {
+      act.sfx('shootRocket');
+      const kind = p.weapon === WEAPON.implosion ? StrikeKind.Implosion : StrikeKind.Fortify;
+      act.strike(kind, p.x, p.y, p.ax, p.ay);
+    }
+  } else {
+    act.sfx(p.weapon === WEAPON.gun ? 'shootGun' : 'shootRocket');
+    act.shot(SHOTS[p.weapon], p.x + DX[p.dir] * 0.5, p.y + DY[p.dir] * 0.5, p.dir);
+  }
+  if (!arena.infinite) p.ammo[p.weapon]--;
+}
+
+function switchWeapon(p: Player, step: 1 | -1, act: Actions) {
+  const at = p.order.indexOf(p.weapon);
+  p.weapon = p.order[(at + step + p.order.length) % p.order.length];
+  p.aiming = false;
+  act.sfx('weaponSwitch');
+}
+
+export function stepPlayer(arena: Arena, p: Player, btn: number, view: number, act: Actions) {
+  if (btn & BTN_NEXT) switchWeapon(p, 1, act);
+  if (btn & BTN_PREV) switchWeapon(p, -1, act);
+  if (btn & BTN_FIRE) fire(arena, p, view, act);
+
+  const pull = vortexPull(arena, p.x, p.y, view);
+  if (pull) dragPlayer(arena, p, pull);
+
+  const dir = (btn & 7) as Dir;
+  if (p.aiming) aim(p, dir);
+  walk(arena, p, p.aiming ? 0 : dir, pull !== null, view); // while aiming: only finish the current step
+}
