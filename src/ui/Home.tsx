@@ -34,8 +34,8 @@ export function Home() {
             <Button look="main" big className="!px-2" onClick={go}>
               Play
             </Button>
-            <Button look="go" big className="!px-2" onClick={() => app.go('search')}>
-              Search game
+            <Button look="go" big className="!px-2" onClick={() => app.browse()}>
+              Rooms
             </Button>
           </div>
         )}
@@ -51,7 +51,8 @@ export function Home() {
           )}
         </div>
         <p className="mt-4 text-[10px] leading-5 text-gray-400">
-          Play is for friends: up to 8 online, 4 on one keyboard, or both together. Search game finds you other players.
+          Play is for you and your friends: up to 8 online, 4 on one keyboard, or both together. In Rooms you can join others,
+          or make a room that anybody can join.
         </p>
       </div>
     </main>

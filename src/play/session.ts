@@ -14,6 +14,8 @@ export interface Frame {
   vortexes: { x: number; y: number; left: number }[];
   blasts: { kind: BlastKind; tiles: number[]; age: number }[];
   players: FramePlayer[];
+  /** Where the next shot of the player at this computer goes, if there is only one. */
+  sight?: { slot: number; x: number; y: number };
 }
 
 export interface FramePlayer {

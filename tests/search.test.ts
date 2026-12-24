@@ -1,7 +1,10 @@
-// The game search, with up to 100 pretend players all over the world.
+// Open rooms: who tells whom, and what the room browser lists.
 
 import { describe, expect, it } from 'vitest';
-import { Searcher, guessPing, roomSize, spaceFor, startDelay, type Ad, type Place, type Shout } from '../src/app/search';
+import { Crier, RoomList, guessPing, type OpenRoom, type Place, type Shout } from '../src/app/search';
+import { MAX_PLAYERS } from '../src/game/constants';
+import { MAPS } from '../src/game/maps';
+import { MODES } from '../src/game/modes';
 
 const CITIES: Record<string, [center: string, country: string, zone: number, echo: [frankfurt: number, oregon: number, singapore: number]]> = {
   Tallinn: ['TLL', 'EE', 120, [35, 170, 210]],
@@ -17,276 +20,155 @@ const placeOf = (city: string): Place => {
   const [center, country, zone, [frankfurt, oregon, singapore]] = CITIES[city];
   return { center, country, zone, echo: { frankfurt, oregon, singapore } };
 };
+const roomOf = (host: string, city = 'Tallinn', change: Partial<OpenRoom> = {}): OpenRoom => ({
+  host, code: 'abc123', map: 2, mode: 0, players: 1, playing: false, place: placeOf(city), ...change,
+});
+const random = (seed: number) => () => (seed = (seed * 48271) % 2147483647) / 2147483647;
 
-interface Person {
-  name: string;
-  city: string;
-  want: number;
-  searcher: Searcher;
-  /** Their own room, or somebody else's. */
-  room: PretendRoom | null;
-  travelling: boolean;
-}
+describe('the host of an open room', () => {
+  const start = () => {
+    const said: Shout[] = [];
+    return { said, crier: new Crier((shout) => said.push(shout), random(3)) };
+  };
 
-interface PretendRoom {
-  host: Person;
-  code: string;
-  people: Person[];
-  /** On their way here. */
-  coming: Person[];
-  changedAt: number;
-}
+  it('tells about it at once, and then every few seconds', () => {
+    const { said, crier } = start();
+    for (let now = 1000; now < 33_000; now += 400) crier.look(roomOf('Martin'), now);
+    expect(said).toHaveLength(4);
+    expect(said[0]).toEqual({ k: 'room', ...roomOf('Martin') });
+  });
 
-/** People, shouts that take a while to arrive, and rooms that behave like those in app.ts. */
-class Town {
-  now = 0;
-  games: Person[][] = [];
-  tries = 0;
-  people: Person[] = [];
-  private due: { at: number; run: () => void }[] = [];
-  private r: number;
+  it('tells about changes soon, but never in a rush', () => {
+    const { said, crier } = start();
+    // Somebody slides the drop chance about, or players come and go: the room changes all the time.
+    for (let now = 0; now < 4000; now += 20) crier.look(roomOf('Martin', 'Tallinn', { players: 1 + ((now / 20) % 7) }), now);
+    expect(said.length).toBeGreaterThan(8);
+    expect(said.length).toBeLessThan(12);
+    crier.look(roomOf('Martin', 'Tallinn', { players: 8 }), 5000);
+    expect(said.at(-1)).toMatchObject({ players: 8 });
+  });
 
-  constructor(seed: number) {
-    this.r = seed * 7919 + 1;
-  }
+  it('says goodbye when it is closed, and under the old name after changing it', () => {
+    const { said, crier } = start();
+    crier.look(null, 0);
+    expect(said).toEqual([]);
+    crier.look(roomOf('Martin'), 1000);
+    crier.look(null, 1100);
+    crier.look(null, 2000);
+    expect(said.slice(1)).toEqual([{ k: 'gone', host: 'Martin' }]);
+    crier.look(roomOf('Martin'), 3000);
+    crier.look(roomOf('Kevin'), 9000);
+    expect(said.slice(3)).toEqual([{ k: 'gone', host: 'Martin' }, { k: 'room', ...roomOf('Kevin') }]);
+  });
 
-  random = () => (this.r = (this.r * 48271) % 2147483647) / 2147483647;
+  it('answers once when several people ask at the same time', () => {
+    const { said, crier } = start();
+    crier.look(roomOf('Martin'), 0);
+    for (let n = 0; n < 10; n++) crier.hear({ k: 'ask' }, 2000 + n);
+    for (const nonsense of [null, 5, 'ask', {}, { k: 'room' }]) crier.hear(nonsense, 2000);
+    for (let now = 2000; now < 3000; now += 100) crier.look(roomOf('Martin'), now);
+    expect(said).toHaveLength(2);
+  });
+});
 
-  private later(ms: number, run: () => void) {
-    this.due.push({ at: this.now + ms, run });
-  }
+describe('the room browser', () => {
+  const hear = (list: RoomList, room: OpenRoom, now = 0) => list.hear({ k: 'room', ...room }, now);
 
-  private open(p: Person) {
-    p.room = { host: p, code: `c${this.random()}`, people: [p], coming: [], changedAt: this.now };
-  }
+  it('lists the nearest room first, and full ones last', () => {
+    const list = new RoomList();
+    for (const [host, city] of [['Aki', 'Tokyo'], ['Lucia', 'Madrid'], ['Tartu1', 'Tartu'], ['Emma', 'New York'], ['Finn', 'Helsinki']]) hear(list, roomOf(host, city));
+    hear(list, roomOf('Full', 'Tallinn', { players: MAX_PLAYERS }));
+    const rooms = list.list(placeOf('Tallinn'), 0);
+    expect(rooms.map((r) => r.host)).toEqual(['Tartu1', 'Finn', 'Lucia', 'Emma', 'Aki', 'Full']);
+    expect(rooms[0].ping).toBe(10);
+    expect(rooms.every((r) => Number.isInteger(r.ping))).toBe(true);
+  });
 
-  private wantOf = (room: PretendRoom) => room.people.find((p) => p.want)?.want ?? room.coming.find((p) => p.want)?.want ?? 0;
+  it('keeps one room per host, always the latest news', () => {
+    const list = new RoomList();
+    hear(list, roomOf('Martin'));
+    hear(list, roomOf('Martin', 'Tallinn', { players: 3, playing: true, map: 5 }));
+    expect(list.list(placeOf('Berlin'), 0)).toHaveLength(1);
+    expect(list.list(placeOf('Berlin'), 0)[0]).toMatchObject({ players: 3, playing: true, map: 5 });
+  });
 
-  add(city: string, want: number) {
-    const name = `P${this.people.length + 1}xx`;
-    const p = { name, city, want, room: null, travelling: false } as unknown as Person;
-    p.searcher = new Searcher(
-      {
-        now: () => this.now,
-        room: () => {
-          const { room } = p;
-          if (!room || room.host !== p || p.travelling) return null;
-          return { host: p.name, code: room.code, want: this.wantOf(room), count: room.people.length, arriving: room.coming.length > 0, place: placeOf(city) };
-        },
-        shout: (s: Shout) => {
-          const copy = JSON.stringify(s);
-          for (const other of this.people) if (this.random() > 0.05) this.later(40 + this.random() * 200, () => this.isSearching(other) && other.searcher.hear(JSON.parse(copy)));
-        },
-        move: (ad, count) => {
-          const room = p.room!;
-          const going = room.people.splice(-count); // the host is the first, so goes last
-          room.changedAt = this.now;
-          for (const one of going) this.travel(one, ad);
-        },
-      },
-      this.random,
-    );
-    this.open(p);
-    this.people.push(p);
-    return p;
-  }
+  it('forgets rooms that say goodbye, went silent, or did not let us in', () => {
+    const list = new RoomList();
+    for (const host of ['Martin', 'Kevin', 'Laura']) hear(list, roomOf(host), 0);
+    list.hear({ k: 'gone', host: 'martin' }, 100);
+    list.forget('KEVIN');
+    expect(list.list(placeOf('Berlin'), 200).map((r) => r.host)).toEqual(['Laura']);
+    expect(list.list(placeOf('Berlin'), 25_000)).toHaveLength(1);
+    expect(list.list(placeOf('Berlin'), 27_000)).toHaveLength(0);
+  });
 
-  private isSearching = (p: Person) => !this.games.some((g) => g.includes(p));
+  it('does not list nonsense that somebody shouts', () => {
+    const list = new RoomList();
+    const good = roomOf('Martin');
+    const wrong: unknown[] = [
+      null, 7, 'room', {}, { k: 'room' }, { ...good }, { k: 'room', ...good, host: '<b>x</b>' }, { k: 'room', ...good, host: 5 },
+      { k: 'room', ...good, code: 'A B' }, { k: 'room', ...good, code: undefined }, { k: 'room', ...good, map: MAPS.length }, { k: 'room', ...good, map: 1.5 },
+      { k: 'room', ...good, map: -1 }, { k: 'room', ...good, mode: MODES.length }, { k: 'room', ...good, mode: '0' }, { k: 'room', ...good, players: 0 },
+      { k: 'room', ...good, players: MAX_PLAYERS + 1 }, { k: 'room', ...good, playing: 'yes' }, { k: 'room', ...good, place: null }, { k: 'room', ...good, place: { center: 'TLL' } },
+      { k: 'gone' }, { k: 'gone', host: {} },
+    ];
+    for (const shout of wrong) list.hear(shout, 0);
+    expect(list.list(placeOf('Berlin'), 0)).toEqual([]);
+    list.hear({ k: 'room', ...good, extra: 'x'.repeat(1000) }, 0);
+    expect(list.list(placeOf('Berlin'), 0)).toEqual([{ ...good, ping: guessPing(placeOf('Berlin'), good.place) }]);
+    for (let n = 0; n < 5000; n++) hear(list, roomOf(`Flood${n}`));
+    expect(list.list(placeOf('Berlin'), 0).length).toBeLessThanOrEqual(200);
+  });
 
-  private travel(p: Person, ad: Ad) {
-    this.tries++;
-    p.room = null;
-    p.travelling = true;
-    // First the letter, then the connection.
-    this.later(80 + this.random() * 300, () => {
-      const target = this.people.find((o) => o.name === ad.host)!;
-      const room = target.room;
-      const there = room ? room.people.length + room.coming.length : 0;
-      const want = room ? this.wantOf(room) : 0;
-      const welcome = room && room.host === target && room.code === ad.code && this.isSearching(target) && spaceFor({ want, count: there }, { want: p.want, count: 1 }) > 0;
-      if (!welcome) {
-        this.later(80 + this.random() * 200, () => this.back(p, ad.host));
-        return;
-      }
-      room.coming.push(p);
-      this.later(300 + this.random() * 1200, () => {
-        room.coming = room.coming.filter((o) => o !== p);
-        if (target.room !== room) return this.back(p, ad.host); // it moved on in the meantime
-        room.people.push(p);
-        room.changedAt = this.now;
-        p.room = room;
-        p.travelling = false;
-      });
+  it('is nearly complete at once and complete soon, with 60 rooms and a service that loses one message in eight', () => {
+    const rnd = random(77);
+    let now = 0;
+    let due: { at: number; run: () => void }[] = [];
+    let shouts = 0;
+    const listeners: ((shout: unknown) => void)[] = [];
+    const shout = (s: Shout) => {
+      shouts++;
+      const copy = JSON.parse(JSON.stringify(s));
+      for (const listener of listeners) if (rnd() > 0.125) due.push({ at: now + 30 + rnd() * 200, run: () => listener(copy) });
+    };
+    const cities = Object.keys(CITIES);
+    const hosts = Array.from({ length: 60 }, (_, n) => {
+      const crier = new Crier(shout, rnd);
+      listeners.push((s) => crier.hear(s, now));
+      return { crier, room: roomOf(`Host${n}`, cities[n % cities.length]) as OpenRoom | null, from: rnd() * 400 };
     });
-  }
+    const step = () => {
+      now += 100;
+      const ready = due.filter((d) => d.at <= now);
+      due = due.filter((d) => d.at > now);
+      for (const { run } of ready) run();
+      for (const h of hosts) if (now >= h.from && Math.floor((now - h.from) / 400) !== Math.floor((now - 100 - h.from) / 400)) h.crier.look(h.room, now);
+    };
+    while (now < 60_000) step();
+    expect(shouts).toBeLessThan(60 * 9); // quiet while nobody is looking
 
-  private back(p: Person, host: string) {
-    p.travelling = false;
-    this.open(p);
-    p.searcher.failed(host, false);
-  }
-
-  run(seconds: number) {
-    const end = this.now + seconds * 1000;
-    while (this.now < end) {
-      this.now += 20;
-      const due = this.due.filter((d) => d.at <= this.now).sort((a, b) => a.at - b.at);
-      this.due = this.due.filter((d) => d.at > this.now);
-      for (const d of due) d.run();
-      this.people.forEach((p, i) => {
-        if (!this.isSearching(p) || (this.now / 20 + i) % 20 !== 0) return;
-        p.searcher.look();
-        const { room } = p;
-        if (!room || room.host !== p) return;
-        const delay = startDelay(this.wantOf(room), room.people.length);
-        if (delay !== null && room.coming.length === 0 && this.now - room.changedAt >= delay) {
-          p.searcher.leave();
-          this.games.push([...room.people]);
-        }
-      });
+    const list = new RoomList();
+    listeners.push((s) => list.hear(s, now));
+    const start = now;
+    for (const at of [300, 1100, 2700, 5100]) {
+      while (now < start + at) step();
+      shout({ k: 'ask' });
     }
-  }
-
-  check() {
-    const everybody = this.games.flat();
-    expect(new Set(everybody).size).toBe(everybody.length);
-    for (const game of this.games) {
-      for (const p of game) if (p.want) expect(game.length, `${p.name} wanted ${p.want}`).toBe(p.want);
-      expect(game.length).toBeGreaterThan(1);
-      expect(game.length).toBeLessThanOrEqual(8);
+    while (now < start + 6000) step();
+    expect(list.list(placeOf('Tallinn'), now).length).toBeGreaterThanOrEqual(57);
+    const seen = new Set<string>();
+    while (now < start + 20_000) {
+      step();
+      for (const room of list.list(placeOf('Tallinn'), now)) seen.add(room.host);
     }
-  }
-
-  get waiting() {
-    return this.people.filter((p) => this.isSearching(p));
-  }
-}
-
-describe('searching for a game', () => {
-  it('two people who both search are in a game together within seconds', () => {
-    for (let seed = 1; seed <= 20; seed++) {
-      for (const [a, b] of [[0, 0], [2, 2], [0, 2], [2, 0]]) {
-        const town = new Town(seed);
-        town.add('Tallinn', a);
-        town.run(seed % 7);
-        town.add('Tallinn', b);
-        const t = town.now;
-        while (town.games.length === 0 && town.now - t < 30_000) town.run(0.1);
-        town.check();
-        expect(town.games, `seed ${seed}, ${a} and ${b}`).toHaveLength(1);
-        expect(town.now - t).toBeLessThan(a || b ? 9000 : 13_000);
-      }
-    }
-  });
-
-  it('waits until as many are there as you asked for', () => {
-    for (let seed = 1; seed <= 20; seed++) {
-      const town = new Town(seed);
-      for (let n = 0; n < 3; n++) town.add('Tallinn', 4);
-      town.run(40);
-      expect(town.games).toHaveLength(0);
-      town.add('Helsinki', 0); // the fourth does not mind how many
-      town.run(20);
-      town.check();
-      expect(town.games.map((g) => g.length)).toEqual([4]);
-    }
-  });
-
-  it('those who do not mind how many they are do not have to wait for the others', () => {
-    for (let seed = 1; seed <= 20; seed++) {
-      const town = new Town(seed);
-      town.add('Tallinn', 5);
-      town.add('Tallinn', 0);
-      town.add('Tartu', 0);
-      town.run(25);
-      expect(town.games.map((g) => g.map((p) => p.want)), `seed ${seed}`).toEqual([[0, 0]]);
-    }
-  });
-
-  it('never puts people together who want something different', () => {
-    const town = new Town(4);
-    town.add('Tallinn', 2);
-    town.add('Tallinn', 3);
-    town.add('Tallinn', 5);
-    town.run(60);
-    expect(town.games).toHaveLength(0);
-  });
-
-  it('two groups that formed apart from each other join up', () => {
-    for (let seed = 1; seed <= 30; seed++) {
-      const town = new Town(seed);
-      for (let n = 0; n < 4; n++) town.add('Tallinn', 4); // all at the same moment
-      town.run(35);
-      town.check();
-      expect(town.games.map((g) => g.length), `seed ${seed}`).toEqual([4]);
-    }
-  });
-
-  it('with 100 people, everybody plays soon, and mostly with people nearby', () => {
-    const names = Object.keys(CITIES);
-    let near = 0;
-    let random = 0;
-    let pairs = 0;
-    let left = 0;
-    for (let seed = 1; seed <= 4; seed++) {
-      const town = new Town(seed);
-      for (let n = 0; n < 100; n++) {
-        const wants = [0, 0, 2, 2, 3, 4, 4, 6, 8];
-        town.add(names[Math.floor(town.random() * names.length)], wants[Math.floor(town.random() * wants.length)]);
-        town.run(0.1); // they come in over ten seconds
-      }
-      town.run(60);
-      town.check();
-      // Whoever is still waiting could not make up a full game.
-      left += town.waiting.length;
-      for (const size of [2, 3, 4, 5, 6, 7, 8]) {
-        expect(town.waiting.filter((p) => !p.want || p.want === size).length, `seed ${seed}, for ${size}`).toBeLessThan(size);
-      }
-      for (const game of town.games) {
-        for (const a of game) for (const b of game) if (a !== b) {
-          near += guessPing(placeOf(a.city), placeOf(b.city));
-          pairs++;
-          random += guessPing(placeOf(a.city), placeOf(names[Math.floor(town.random() * names.length)]));
-        }
-      }
-    }
-    console.log(`100 people, 4 times: ${left / 4} left over, ping ${Math.round(near / pairs)} ms, at random ${Math.round(random / pairs)} ms`);
-    expect(near / pairs).toBeLessThan((random / pairs) * 0.6);
-  });
-
-  it('picks the one with the least ping when several would do', () => {
-    let nearest = 0;
-    for (let seed = 1; seed <= 40; seed++) {
-      const town = new Town(seed);
-      for (const city of ['Tokyo', 'Seattle', 'Tallinn', 'Madrid', 'New York', 'Tartu']) town.add(city, 2);
-      town.run(30);
-      town.check();
-      const estonian = town.games.find((g) => g.some((p) => p.city === 'Tallinn'));
-      if (estonian?.some((p) => p.city === 'Tartu')) nearest++;
-    }
-    expect(nearest).toBeGreaterThan(34);
-  });
-
-  it('knows roughly how far apart two places are', () => {
-    const ping = (a: string, b: string) => guessPing(placeOf(a), placeOf(b));
-    expect(ping('Tallinn', 'Tartu')).toBeLessThan(ping('Tallinn', 'Helsinki') + 1);
-    expect(ping('Tallinn', 'Helsinki')).toBeLessThan(ping('Tallinn', 'Berlin'));
-    expect(ping('Tallinn', 'Berlin')).toBeLessThan(ping('Tallinn', 'New York'));
-    expect(ping('Tokyo', 'Seattle')).toBeLessThan(ping('Tokyo', 'Berlin'));
-    const nowhere = { center: '', country: '', zone: 120, echo: {} };
-    expect(guessPing(nowhere, nowhere)).toBeLessThan(80); // knowing nothing is no reason to wait
-  });
-
-  it('ignores nonsense from strangers', () => {
-    const town = new Town(1);
-    const p = town.add('Tallinn', 0);
-    const good: Ad = { id: 'a', host: 'Kevin', code: 'x', want: 0, count: 1, place: placeOf('Tartu') };
-    for (const bad of [null, 5, 'hi', {}, { ...good, want: 1 }, { ...good, want: 99 }, { ...good, count: 0 }, { ...good, host: '<b>' }, { ...good, place: null }]) p.searcher.hear(bad);
-    expect(p.searcher.people).toBe(1);
-    p.searcher.hear(good);
-    expect(p.searcher.people).toBe(2);
-    p.searcher.hear({ gone: 'a' });
-    expect(p.searcher.people).toBe(1);
-    expect([roomSize(0), roomSize(3), startDelay(3, 2), startDelay(0, 1)]).toEqual([8, 3, null, null]);
+    expect(seen.size).toBe(60);
+    // One closes its room, one starts to play.
+    hosts[3].room = null;
+    hosts[4].room = { ...hosts[4].room!, playing: true };
+    while (now < start + 50_000) step();
+    const rooms = list.list(placeOf('Tallinn'), now);
+    expect(rooms.map((r) => r.host)).not.toContain('Host3');
+    expect(rooms.find((r) => r.host === 'Host4')?.playing ?? true).toBe(true);
+    expect(rooms.length).toBeGreaterThanOrEqual(57); // very rarely one is missing for a few seconds
   });
 });

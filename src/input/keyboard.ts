@@ -21,20 +21,16 @@ const isSideways = (dir: Dir) => dir > 2;
 // Holding a look key moves a crosshair one tile at once, and after a moment on and on.
 const FIRST_STEP = Math.round(TPS * 0.2);
 const NEXT_STEP = Math.round(TPS * 0.065);
-/** While walking, a tap on a look key counts for this long, so there is time to fire. */
-const GLANCE = Math.round(TPS * 0.4);
-/** After a mouse was moved or clicked, the player keeps looking at it for this long. */
-const WATCH = Math.round(TPS * 2.5);
 
 export class Keyboard {
   /** Keys held down, oldest first. */
   private held: string[] = [];
   /** Presses that no tick has used yet. */
   private pressed = new Map<string, number>();
-  /** Where the look keys point, for how many ticks they did, and how long that still counts. */
-  private gaze: { dir: Dir; held: number; left: number } = { dir: 0, held: 0, left: 0 };
-  /** Where the mouse is from the player, and for how many ticks that still counts. */
-  private watch: { dir: Dir; left: number } = { dir: 0, left: 0 };
+  /** The look key that is down, and for how many ticks it has been. */
+  private look: { dir: Dir; held: number } = { dir: 0, held: 0 };
+  /** Where the mouse is from the player. Null when the look keys were used after it. */
+  private mouse: Dir | null = null;
   /** What the mouse did since the last tick: clicked, or moved the crosshair to a tile. */
   private pointer: { tile: number | null; click: boolean } | null = null;
 
@@ -51,14 +47,13 @@ export class Keyboard {
 
   /** The mouse was moved or clicked. `tile` is where a crosshair should go, if there is one. */
   point(dir: Dir, tile: number | null, click: boolean) {
-    this.gaze.left = 0;
-    this.watch = { dir: dir || this.watch.dir, left: WATCH };
+    this.mouse = dir || this.mouse || 0;
     if (click || (tile !== null && !this.pointer?.click)) this.pointer = { tile, click };
   }
 
   /** The mouse lies still, but the player has moved, so it is in another direction now. */
   turn(dir: Dir) {
-    if (dir) this.watch.dir = dir;
+    if (dir && this.mouse !== null) this.mouse = dir;
   }
 
   up(code: string) {
@@ -69,8 +64,7 @@ export class Keyboard {
   clear() {
     this.held = [];
     this.pressed.clear();
-    this.gaze.left = this.watch.left = 0;
-    this.pointer = null;
+    this.mouse = this.pointer = null;
   }
 
   /** Forgets presses nobody used, but not keys still held. For coming back from a pause. */
@@ -113,7 +107,10 @@ export class Keyboard {
     return (this.directions(sets).dirs[0] ?? 0) | this.actions(sets, weapons);
   }
 
-  /** The same for a player who walks with one set of keys, and looks and aims with the other. */
+  /**
+   * The same for a player who walks with one set of keys, and looks and aims with the other or
+   * with the mouse. The game remembers where they looked last, so silence means: no change.
+   */
   sampleFreeLook(walkKeys: PlayerKeys, lookKeys: PlayerKeys, weapons: string[][] = []): number {
     const walk = this.directions([walkKeys]);
     const [way = 0] = walk.dirs;
@@ -122,22 +119,15 @@ export class Keyboard {
 
     const look = this.directions([lookKeys]);
     const [dir = 0] = look.dirs;
-    const { gaze } = this;
-    let step = 0;
-    if (dir) {
-      const held = dir === gaze.dir && !look.fresh ? gaze.held + 1 : 0;
-      if (held === 0 || (held >= FIRST_STEP && (held - FIRST_STEP) % NEXT_STEP === 0)) step = BTN_STEP;
-      this.gaze = { dir, held, left: GLANCE };
-      this.watch.left = 0; // whatever was used last counts: these keys or the mouse
-    } else if (walk.fresh || gaze.left === 0) this.gaze = { dir: 0, held: 0, left: 0 };
-    else gaze.left--;
+    const held = dir === this.look.dir && !look.fresh ? this.look.held + 1 : 0;
+    this.look = { dir, held };
+    const step = dir && (held === 0 || (held >= FIRST_STEP && (held - FIRST_STEP) % NEXT_STEP === 0)) ? BTN_STEP : 0;
+    if (dir) this.mouse = null; // whatever was used last counts: these keys or the mouse
 
-    const { pointer, watch } = this;
+    const { pointer } = this;
     this.pointer = null;
-    const looking = watch.left > 0 ? watch.dir : this.gaze.dir;
-    if (watch.left > 0) watch.left--;
     const mouse = pointer ? (pointer.tile === null ? 0 : btnTile(pointer.tile)) | (pointer.click ? BTN_FIRE : 0) : 0;
-    return way | btnElse(other) | btnLook(looking) | step | mouse | this.actions([walkKeys, lookKeys], weapons);
+    return way | btnElse(other) | btnLook(dir || this.mouse || 0) | step | mouse | this.actions([walkKeys, lookKeys], weapons);
   }
 
   /** Fire and changing weapon. */

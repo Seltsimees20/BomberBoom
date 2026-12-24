@@ -6,7 +6,7 @@
 import { audio } from '../audio/audio';
 import { DEFAULT_ORDER, MAX_LOCAL, MAX_PLAYERS } from '../game/constants';
 import { MAPS } from '../game/maps';
-import { MODES, type Rules } from '../game/modes';
+import type { Rules } from '../game/modes';
 import type { DeathCause, Dir, GameEvent } from '../game/types';
 import { Keyboard, type PlayerKeys } from '../input/keyboard';
 import { isTouch } from '../input/touch';
@@ -18,12 +18,12 @@ import { GuestSession } from '../play/guest';
 import { HostSession } from '../play/host';
 import { PROTOCOL, type FromGuest, type FromHost, type Room, type Seat } from '../play/messages';
 import type { Session } from '../play/session';
-import { Searcher, spaceFor, startDelay, type Ad, type Place } from './search';
+import { Crier, RoomList, type ListedRoom, type OpenRoom, type Place } from './search';
 import { allSlots, isOrder, keyAt, rulesOf, settings } from './settings';
 import { Store } from './store';
 import { loadNewerVersion } from './update';
 
-export type Screen = 'home' | 'lobby' | 'modes' | 'search' | 'game' | 'settings';
+export type Screen = 'home' | 'lobby' | 'modes' | 'rooms' | 'game' | 'settings';
 /** absent: no answer yet, still trying. silent: gave up. */
 export type SentState = 'sending' | 'waiting' | 'absent' | 'silent' | 'declined';
 
@@ -54,10 +54,10 @@ export interface AppState {
   session: Session | null;
   /** A guest's own menu. It does not stop the game. */
   menu: boolean;
-  /** Searching for a game with `want` players, 0 for any number. */
-  search: { want: number; since: number; /** How many are searching. */ people: number; /** No service carries the search. */ stuck: boolean } | null;
-  /** When the game that was found starts (performance.now). */
-  startsAt: number | null;
+  /** What the room browser shows. stuck: none of the services that carry the news is there. */
+  rooms: { list: ListedRoom[]; status: 'looking' | 'ready' | 'stuck' };
+  /** Somebody who joined while this tab was in the background. */
+  arrival: string | null;
 }
 
 export interface Kill {
@@ -70,21 +70,22 @@ export interface Kill {
 type Mail =
   | { k: 'invite'; id: string; host: string; code: string }
   | { k: 'invite-yes' | 'invite-no'; id: string }
-  | { k: 'join'; id: string; code: string; v: number; s: Signal; want?: number }
+  | { k: 'join'; id: string; code: string; v: number; s: Signal }
   | { k: 'rtc'; id: string; s: Signal }
   | { k: 'no'; id: string; why: keyof typeof REFUSALS };
 
 const REFUSALS = {
   closed: (host: string) => `${host} is not in a lobby any more.`,
-  full: (host: string) => `${host}'s game is full.`,
+  full: (host: string) => `${host}'s room is full.`,
+  removed: (host: string) => `${host} removed you from the room.`,
   version: () => 'You have different versions of the game. Both reload the page and try again.',
 };
 
 const code = () => Math.random().toString(36).slice(2, 8);
 /** Long enough that nobody can guess it. */
 const secret = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
-/** Where everybody meets who is searching for a game. Different versions cannot play together. */
-const SQUARE = `bomberboom-search-${PROTOCOL}`;
+/** Where open rooms are made known. Different versions cannot play together. */
+const SQUARE = `bomberboom-rooms-${PROTOCOL}`;
 const withoutWins = (seats: Seat[]) => seats.map((seat) => ({ ...seat, wins: 0 }));
 /** Someone who has the page open answers within this time. */
 const ANSWER_TIME = 6000;
@@ -101,8 +102,6 @@ interface GuestComputer {
   link: Link<FromGuest, FromHost>;
   order: number[];
   seated: boolean;
-  /** How many players they were searching for. */
-  want: number;
 }
 
 class App {
@@ -139,13 +138,13 @@ class App {
       toasts: [],
       session: null,
       menu: false,
-      search: null,
-      startsAt: null,
+      rooms: { list: [], status: 'looking' },
+      arrival: null,
     });
     this.mailbox = new Mailbox(
       () => this.nameChanged(),
       (from, body) => this.receive(from, body as Mail),
-      (body) => this.searcher?.hear(body),
+      (body) => this.hearShout(body),
     );
   }
 
@@ -158,15 +157,19 @@ class App {
     addEventListener('hashchange', () => this.readLink());
     addEventListener('pagehide', () => this.leaveRoom());
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) return this.freshen();
+      if (!document.hidden) {
+        this.state.update({ arrival: null });
+        return this.freshen();
+      }
       this.keyboard.clear();
       if (!this.isOnline) this.pause(true);
     });
     if (import.meta.env.PROD) setInterval(() => this.freshen(), 10 * 60_000);
     // For friends who have the game open in another tab.
     this.state.subscribe(() => {
-      const [invite] = this.s.invites;
-      document.title = invite ? `${invite.from} invites you!` : this.s.startsAt !== null ? 'Game found!' : 'BomberBoom';
+      const { invites: [invite], arrival } = this.s;
+      document.title = invite ? `${invite.from} invites you!` : arrival ? `${arrival} joined you!` : 'BomberBoom';
+      this.mindRooms();
     });
     settings.subscribe(() => this.sendOrder());
     setInterval(() => this.updatePings(), 2000);
@@ -287,25 +290,26 @@ class App {
 
   // --- Room ---------------------------------------------------------------------
 
-  openLobby() {
+  /** A new room of our own. An open one is in the room browser, for anybody to join. */
+  openLobby(open = false) {
     this.confirmName();
-    if (!this.s.room) this.openRoom(null);
+    if (!this.s.room) this.makeRoom(open);
     this.go('lobby');
   }
 
-  /** A new room of our own, with nobody else in it yet. */
-  private openRoom(seek: Room['seek']) {
+  private makeRoom(open: boolean) {
+    this.removed.clear();
+    const { mode } = settings.get();
     const room: Room = {
       host: this.username,
       code: code(),
       map: 0,
-      // Strangers play by the ordinary rules.
-      mode: seek ? 0 : settings.get().mode,
-      rules: seek ? MODES[0].rules : rulesOf(settings.get().mode),
+      mode,
+      rules: rulesOf(mode),
       playing: false,
       seats: [],
       lineup: [],
-      seek,
+      open,
       pings: {},
       relayed: [],
     };
@@ -334,7 +338,7 @@ class App {
     for (const g of this.guests.values()) if (g.seated) g.link.send({ t: 'room', room });
   }
 
-  changeRoom(change: Partial<Pick<Room, 'map' | 'mode' | 'rules'>>) {
+  changeRoom(change: Partial<Pick<Room, 'map' | 'mode' | 'rules' | 'open'>>) {
     if (!this.s.room || !this.isHost) return;
     this.setRoom({ ...this.s.room, ...change });
   }
@@ -372,6 +376,7 @@ class App {
       this.setSeats(room.seats.filter((other) => other.id !== seat.id));
     } else if (seat.computer !== 0) {
       const guest = this.guests.get(seat.computer);
+      if (guest) this.removed.add(guest.name.toLowerCase());
       guest?.link.send({ t: 'bye', why: 'removed' });
       this.dropGuest(seat.computer);
     }
@@ -402,10 +407,10 @@ class App {
     this.setRoom({ ...room, pings, relayed });
   }
 
+  /** Back to where we came from: the start page or the room browser. */
   leaveRoom() {
-    this.endSearch();
     this.dropRoom();
-    this.go('home');
+    this.go(this.base);
   }
 
   /** Lets go of the room and of everybody in it. */
@@ -422,119 +427,107 @@ class App {
     }
     this.guests.clear();
     for (const id of [...this.openInvites.keys()]) this.closeInvite(id);
-    this.state.update({ room: null, me: 0, joining: null, startsAt: null, sent: [] });
+    this.state.update({ room: null, me: 0, joining: null, sent: [] });
   }
 
-  // --- Searching for a game -------------------------------------------------------
+  // --- Open rooms -----------------------------------------------------------------
   //
-  // See search.ts for who goes where. Everybody has a room that others can join, or is a guest
-  // in one. A room that is searching has `seek` set.
+  // See search.ts. While our own room is open we tell everybody about it, and while the room
+  // browser is on screen we listen to what others tell.
 
-  private searcher: Searcher | null = null;
-  private stopLooking: (() => void) | null = null;
-  /** When somebody last came or left. */
-  private changedAt = 0;
-  private whereabouts: Whereabouts = { center: '', country: '' };
+  private base: 'home' | 'rooms' = 'home';
+  private crier = new Crier((shout) => this.mailbox.shout(shout));
+  private roomList = new RoomList();
+  /** Who was removed from this room can only come back when invited. */
+  private removed = new Set<string>();
+  private whereabouts: Whereabouts | null = null;
+  private stopMinding: (() => void) | null = null;
+  /** Asking around: how often so far, when to do it again, and how many services there were. */
+  private asks = { count: 0, next: 0, squares: 0 };
+  private browsingSince = 0;
 
-  /** Finds others who want to play with this many people. 0: any number is fine. */
-  startSearch(want: number) {
-    this.confirmName();
-    if (!this.username) return;
-    this.leaveRoom();
-    settings.update({ want });
-    void whereAmI().then((place) => (this.whereabouts = place));
-    this.state.update({ screen: 'search', search: { want, since: performance.now(), people: 1, stuck: false } });
-    this.searcher = new Searcher({
-      now: () => performance.now(),
-      room: () => this.searchRoom(),
-      shout: (shout) => this.mailbox.shout(shout),
-      move: (to, people) => this.moveOn(to, people),
-    });
-    this.mailbox.gather(SQUARE);
-    this.openSearchRoom();
-    this.stopLooking = every(400, () => this.lookAround());
-  }
-
-  cancelSearch() {
-    this.leaveRoom();
-    this.go('search');
-  }
-
-  private endSearch() {
-    if (!this.searcher) return;
-    this.searcher.leave();
-    this.searcher = null;
-    this.stopLooking?.();
-    this.mailbox.gather('');
-    this.state.update({ search: null, startsAt: null });
-  }
-
-  private openSearchRoom() {
-    this.changedAt = performance.now();
-    this.openRoom({ want: this.s.search?.want ?? 0, startsIn: null });
-  }
-
-  private get arriving() {
-    return [...this.guests.values()].filter((g) => !g.seated).length;
-  }
-
-  private searchRoom() {
-    const { room } = this.s;
-    if (!room?.seek || !this.isHost) return null;
-    const echo = Object.fromEntries(this.s.routes.flatMap((r) => (typeof r.echo === 'number' ? [[r.name, r.echo]] : [])));
-    const place: Place = { ...this.whereabouts, zone: -new Date().getTimezoneOffset(), echo };
-    return { host: room.host, code: room.code, want: room.seek.want, count: room.seats.length, arriving: this.arriving > 0, place };
-  }
-
-  /** Runs a few times per second while searching. */
-  private lookAround() {
-    this.searcher?.look();
-    const { search, room } = this.s;
-    if (!search || !this.searcher) return;
-    const people = Math.max(this.searcher.people, room?.seats.length ?? 1);
-    const stuck = !this.mailbox.canShout && performance.now() - search.since > 5000;
-    if (people !== search.people || stuck !== search.stuck) this.state.update({ search: { ...search, people, stuck } });
-    if (!room?.seek || !this.isHost) return;
-
-    // Enough players: count down, and begin.
-    const now = performance.now();
-    const delay = startDelay(room.seek.want, room.seats.length);
-    const startsAt = delay === null ? null : this.changedAt + delay;
-    if (startsAt !== this.s.startsAt) {
-      this.state.update({ startsAt });
-      this.setRoom({ ...room, seek: { ...room.seek, startsIn: startsAt === null ? null : Math.max(0, startsAt - now) } });
-    }
-    // Somebody who is just connecting may still make it.
-    if (startsAt === null || now < startsAt || (this.arriving > 0 && now < startsAt + 6000)) return;
-    this.endSearch();
-    this.setRoom({ ...room, seek: null });
-    this.playRandom();
-  }
-
-  /** People came or left while searching: the game is for as many as they agree on. */
-  private countSeekers() {
-    const { room, search } = this.s;
-    if (!room?.seek || !search) return;
-    this.changedAt = performance.now();
-    const want = search.want || [...this.guests.values()].find((g) => g.want)?.want || 0;
-    if (want !== room.seek.want) this.setRoom({ ...room, seek: { ...room.seek, want } });
-  }
-
-  /** Sends the last ones who came to a better room. If that is everybody, we go there too. */
-  private moveOn(to: Ad, people: number) {
-    const { room } = this.s;
-    if (!room) return;
-    for (const seat of room.seats.slice(-people)) {
-      this.guests.get(seat.computer)?.link.send({ t: 'move', host: to.host, code: to.code });
-    }
-    if (people >= room.seats.length) this.enter(to.host, to.code);
-  }
-
-  /** It did not work out with this one. On with the search, from a room of our own. */
-  private searchOn(host: string, unreachable: boolean) {
+  /** To the room browser. */
+  browse() {
+    this.base = 'rooms';
     this.dropRoom();
-    this.searcher?.failed(host, unreachable);
-    this.openSearchRoom();
+    this.go('rooms');
+  }
+
+  goHome() {
+    this.base = 'home';
+    this.leaveRoom();
+  }
+
+  joinRoom(room: OpenRoom) {
+    this.confirmName();
+    if (this.username) this.enter(room.host, room.code);
+  }
+
+  private get place(): Place {
+    const echo = Object.fromEntries(this.s.routes.flatMap((r) => (typeof r.echo === 'number' ? [[r.name, r.echo]] : [])));
+    return { center: '', country: '', ...this.whereabouts, zone: -new Date().getTimezoneOffset(), echo };
+  }
+
+  /** Our own room, if it is open. */
+  private get openRoom(): OpenRoom | null {
+    const { room } = this.s;
+    if (!room?.open || !this.isHost || !room.host) return null;
+    const { host, code, map, mode, playing, seats } = room;
+    return { host, code, map, mode, playing, players: seats.length, place: this.place };
+  }
+
+  /** Runs after every change, and a few times per second while there is something to do. */
+  private mindRooms() {
+    const isBrowsing = this.s.screen === 'rooms';
+    const now = performance.now();
+    this.crier.look(this.openRoom, now);
+    if (!isBrowsing && !this.openRoom) {
+      this.stopMinding?.();
+      this.stopMinding = null;
+      this.mailbox.gather('');
+      return;
+    }
+    if (!this.whereabouts) {
+      this.whereabouts = { center: '', country: '' };
+      void whereAmI().then((place) => (this.whereabouts = place));
+    }
+    this.mailbox.gather(SQUARE);
+    if (!this.stopMinding) {
+      this.stopMinding = every(400, () => this.mindRooms());
+      this.asks = { count: 0, next: 0, squares: 0 };
+      this.browsingSince = now;
+      this.roomList = new RoomList();
+    }
+    // Whenever one more of the services is there: ask around, and tell about our room again.
+    const { squares } = this.mailbox;
+    if (squares > this.asks.squares) {
+      this.asks = { count: 0, next: now + 300, squares };
+      this.crier.hear({ k: 'ask' }, now);
+    }
+    this.asks.squares = squares;
+    if (isBrowsing) this.lookForRooms(now);
+  }
+
+  private lookForRooms(now: number) {
+    // A few times, because messages can get lost.
+    const { squares } = this.asks;
+    if (squares > 0 && this.asks.count < 4 && now >= this.asks.next) {
+      this.mailbox.shout({ k: 'ask' });
+      this.asks.next = now + 800 * ++this.asks.count;
+    }
+    const own = this.username.toLowerCase();
+    const list = this.roomList.list(this.place, now).filter((room) => room.host.toLowerCase() !== own);
+    const waited = now - this.browsingSince;
+    const status = squares === 0 && waited > 9000 ? 'stuck' : list.length > 0 || (squares > 0 && this.asks.count > 2) ? 'ready' : 'looking';
+    const rooms = { list, status } as const;
+    if (JSON.stringify(rooms) !== JSON.stringify(this.s.rooms)) this.state.update({ rooms });
+  }
+
+  private hearShout(shout: unknown) {
+    const now = performance.now();
+    this.crier.hear(shout, now);
+    this.roomList.hear(shout, now);
+    if (this.s.screen === 'rooms') this.lookForRooms(now);
   }
 
   // --- Playing --------------------------------------------------------------------
@@ -772,6 +765,7 @@ class App {
     }
     for (const [id, open] of this.openInvites) if (open.name.toLowerCase() === name.toLowerCase()) this.closeInvite(id);
 
+    this.removed.delete(name.toLowerCase());
     const id = code();
     const stop = new AbortController();
     this.openInvites.set(id, { name, stop });
@@ -848,13 +842,12 @@ class App {
     if (mail.v !== PROTOCOL) return refuse('version');
     if (!room || !this.isHost || mail.code !== room.code) return refuse('closed');
 
+    if (this.removed.has(name.toLowerCase())) return refuse('removed');
+
     // The same person again, for example after reloading the page: the new connection counts.
     for (const g of this.guests.values()) if (g.name.toLowerCase() === name.toLowerCase()) this.dropGuest(g.number, true);
-    const { arriving } = this;
-    const count = (this.s.room?.seats.length ?? 0) + arriving;
-    if (count >= MAX_PLAYERS) return refuse('full');
-    const want = Number(mail.want) || 0;
-    if (room.seek && spaceFor({ want: room.seek.want, count }, { want, count: 1 }) === 0) return refuse('full');
+    const arriving = [...this.guests.values()].filter((g) => !g.seated).length;
+    if ((this.s.room?.seats.length ?? 0) + arriving >= MAX_PLAYERS) return refuse('full');
 
     let number = 1;
     while (this.guests.has(number)) number++;
@@ -868,7 +861,7 @@ class App {
       },
       onClose: () => this.dropGuest(number),
     });
-    this.guests.set(number, { number, name, id: mail.id, link, order: DEFAULT_ORDER, seated: false, want });
+    this.guests.set(number, { number, name, id: mail.id, link, order: DEFAULT_ORDER, seated: false });
     for (const s of [mail.s, ...(this.early.get(mail.id) ?? [])]) link.signal(s);
   }
 
@@ -881,7 +874,7 @@ class App {
     const seats = this.renumber([...room.seats, this.newSeat(number)]);
     guest.link.send({ t: 'welcome', you: number, room: { ...room, seats } });
     this.setRoom({ ...room, seats });
-    this.countSeekers();
+    if (document.hidden) this.state.update({ arrival: guest.name });
     if (session instanceof HostSession) {
       session.addGuest(number, guest.link, []); // watches this round, plays the next
       this.toast(`${guest.name} is here and plays from the next round.`);
@@ -917,8 +910,7 @@ class App {
     if (session instanceof HostSession) session.removeGuest(number);
     if (room && guest.seated) {
       this.setSeats(room.seats.filter((seat) => seat.computer !== number));
-      if (!quietly && this.s.screen !== 'lobby' && !this.s.search) this.toast(`${guest.name} left.`);
-      this.countSeekers();
+      if (!quietly && this.s.screen !== 'lobby') this.toast(`${guest.name} left.`);
     }
   }
 
@@ -930,18 +922,16 @@ class App {
     this.enter(host, roomCode);
   }
 
-  /** Goes to somebody's room, also in the middle of a search. */
   private enter(host: string, roomCode: string) {
     this.dropRoom();
     const id = secret();
-    const want = this.s.search?.want;
     let called = false;
     const link = new Link<FromHost, FromGuest>(true, id, {
       onSignal: (s) => {
         if (called) return void this.mail(host, { k: 'rtc', id, s });
         called = true;
-        void this.mail(host, { k: 'join', id, code: roomCode, v: PROTOCOL, s, want }).then((arrived) => {
-          if (!arrived && this.uplink?.id === id) this.leaveWith(host, `${host} does not answer. Their page has to be open.`, true);
+        void this.mail(host, { k: 'join', id, code: roomCode, v: PROTOCOL, s }).then((arrived) => {
+          if (!arrived && this.uplink?.id === id) this.leaveWith(host, `${host} does not answer. Their page has to be open.`);
         });
       },
       onOpen: () => {},
@@ -953,7 +943,7 @@ class App {
       onClose: (why) => this.lostHost(host, why),
     });
     this.uplink = { host, id, link };
-    if (!this.s.search) this.state.update({ joining: host });
+    this.state.update({ joining: host });
   }
 
   cancelJoin() {
@@ -968,11 +958,11 @@ class App {
         : why === 'lost'
           ? `Lost the connection to ${host}.`
           : `${host} closed the room.`;
-    this.leaveWith(host, text, why === 'unreachable');
+    this.leaveWith(host, text);
   }
 
-  private leaveWith(host: string, text: string, unreachable = false) {
-    if (this.s.search) return this.searchOn(host, unreachable);
+  private leaveWith(host: string, text: string) {
+    this.roomList.forget(host); // until we hear of it again
     this.leaveRoom();
     this.toast(text, true);
   }
@@ -985,22 +975,13 @@ class App {
     const { session } = this.s;
     switch (message.t) {
       case 'welcome':
-        this.state.update({ room: message.room, me: message.you, joining: null, screen: this.s.search ? 'search' : 'lobby' });
+        this.state.update({ room: message.room, me: message.you, joining: null, screen: 'lobby' });
         this.sendOrder();
         break;
-      case 'room': {
-        const { seek } = message.room;
-        const before = this.s.room?.seek?.startsIn;
+      case 'room':
         this.state.update({ room: message.room });
-        if (!seek || seek.startsIn === null) this.state.update({ startsAt: null });
-        else if (seek.startsIn !== before) this.state.update({ startsAt: performance.now() + seek.startsIn });
-        break;
-      }
-      case 'move':
-        if (this.s.search) this.enter(message.host, message.code);
         break;
       case 'start': {
-        this.endSearch();
         this.endSession();
         const { mine } = message;
         this.attach(

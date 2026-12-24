@@ -9,6 +9,7 @@ import type { Dir } from '../game/types';
 import { keyName, moveKeys } from '../input/keyboard';
 import { HostSession } from '../play/host';
 import type { Frame, Hud, HudPlayer, Session } from '../play/session';
+import { sight } from '../play/sight';
 import { Renderer } from '../render/renderer';
 import { ICONS } from '../render/sprites';
 import { FireButtons, LookPad, WalkPad, isTouch } from './TouchPad';
@@ -232,12 +233,18 @@ function usePointer(session: Session, canvas: { current: HTMLCanvasElement | nul
   };
 }
 
-/** Shows a crosshair where a click would go, before there is a real one. */
-function withPointer(frame: Frame, players: HudPlayer[], tile: number | null): Frame {
-  const me = tile === null ? undefined : players.find((p) => p.mine && p.freeLook && p.alive && hasCrosshair(p));
-  if (!me || tile === null) return frame;
-  const pointed = { aiming: true, ax: tile % GRID_W, ay: Math.floor(tile / GRID_W) };
-  return { ...frame, players: frame.players.map((p) => (p.slot === me.slot && !p.aiming ? { ...p, ...pointed } : p)) };
+/** Adds the crosshair of whoever has a computer to themselves: where a click would go. */
+function withCrosshair(frame: Frame, players: HudPlayer[], tile: number | null): Frame {
+  const me = players.find((p) => p.mine && p.freeLook && p.alive && p.ammo[p.weapon] > 0);
+  const p = me && frame.players[me.slot];
+  if (!me || !p) return frame;
+  if (!isAimed(me.weapon)) {
+    const at = sight(frame, { ...p, weapon: me.weapon });
+    return at ? { ...frame, sight: { slot: me.slot, ...at } } : frame;
+  }
+  if (tile === null || p.aiming) return frame;
+  const pointed = { ...p, aiming: true, ax: tile % GRID_W, ay: Math.floor(tile / GRID_W) };
+  return { ...frame, players: frame.players.map((q) => (q === p ? pointed : q)) };
 }
 
 function Board({ session, hud, tile }: { session: Session; hud: Hud; tile: number }) {
@@ -263,8 +270,7 @@ function Board({ session, hud, tile }: { session: Session; hud: Hud; tile: numbe
       session.advance(now);
       const frame = session.frame(now);
       pointer.update();
-      const pointed = pointer.tile();
-      renderer.current!.draw(withPointer(frame, pointed === null ? [] : session.hud().players, pointed), now);
+      renderer.current!.draw(withCrosshair(frame, session.hud().players, pointer.tile()), now);
       steps(frame);
     };
     loop();

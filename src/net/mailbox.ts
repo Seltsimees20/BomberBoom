@@ -293,9 +293,9 @@ export class Mailbox {
     for (const line of this.lines) line.shout(text);
   }
 
-  /** Whether any service at all can carry what we shout. */
-  get canShout() {
-    return this.lines.some((l) => l.hasSquare);
+  /** How many of the services carry what we shout. */
+  get squares() {
+    return this.lines.filter((l) => l.hasSquare).length;
   }
 
   get state(): NameState {

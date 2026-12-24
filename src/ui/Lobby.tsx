@@ -50,7 +50,7 @@ export function Lobby() {
               </Button>
             )}
           </Panel>
-          <Invites room={room} />
+          <Invites room={room} host={host} />
           {room.seats.length <= 4 && keys}
         </div>
         <div className="grid gap-5">
@@ -135,7 +135,7 @@ const SENT: Record<SentState, { text: string; tone: string }> = {
   declined: { text: 'Said no', tone: 'text-red-400' },
 };
 
-function Invites({ room }: { room: Room }) {
+function Invites({ room, host }: { room: Room; host: boolean }) {
   const { nameState, sent } = useStore(app.state);
   const [friend, setFriend] = useState('');
   const [copied, setCopied] = useState(false);
@@ -212,12 +212,31 @@ function Invites({ room }: { room: Room }) {
           {copied ? 'Copied' : 'Copy link'}
         </Button>
       </div>
+      <div className="mt-4 flex items-center justify-between gap-3 border-t-4 border-gray-800 pt-4">
+        <div>
+          <h3 className="text-xs text-yellow-300">Open room</h3>
+          <p className="text-[10px] leading-5 text-gray-400">
+            {room.open ? 'Anybody can find it under Rooms and join.' : 'Off: only people you invite can join.'}
+          </p>
+        </div>
+        <Button
+          className="shrink-0"
+          role="switch"
+          aria-checked={room.open}
+          aria-label="Open room"
+          disabled={!host}
+          look={room.open ? 'go' : 'stone'}
+          onClick={() => app.changeRoom({ open: !room.open })}
+        >
+          {room.open ? 'On' : 'Off'}
+        </Button>
+      </div>
     </Panel>
   );
 }
 
 /** A fixed picture of each map. Twin Peaks is random, so this shows one possible version. */
-function MapPicture({ map, tile, players, className = '' }: { map: number; tile: number; players: number; className?: string }) {
+export function MapPicture({ map, tile, players, className = '' }: { map: number; tile: number; players: number; className?: string }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const tiles = useMemo(() => {
     let seed = 7;

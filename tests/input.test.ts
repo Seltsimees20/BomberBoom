@@ -123,17 +123,20 @@ describe('keyboard', () => {
       expect(next()).toBe(0);
     });
 
-    it('looks towards the mouse, also while walking, until it has been still for a while', () => {
+    it('looks towards the mouse for as long as the look keys are not used', () => {
       const { k, next } = start();
+      k.turn(UP);
+      expect(next()).toBe(0); // nobody has touched the mouse yet
       k.point(LEFT, null, false);
       k.down('KeyD');
       expect(next()).toBe(RIGHT | btnLook(LEFT));
       k.turn(UP); // walked past it
-      expect(next()).toBe(RIGHT | btnLook(UP));
-      const ticks = Array.from({ length: 300 }, () => looksAt(next())).filter((dir) => dir === UP).length;
-      expect(ticks).toBe(148);
+      k.turn(0); // right on top of it: no change
+      expect(Array.from({ length: 1000 }, next).every((btn) => btn === (RIGHT | btnLook(UP)))).toBe(true);
       k.point(DOWN, null, true);
       expect(next()).toBe(RIGHT | btnLook(DOWN) | BTN_FIRE);
+      k.clear(); // the window lost focus
+      expect(next()).toBe(0);
     });
 
     it('whatever was used last counts, the look keys or the mouse', () => {
@@ -142,33 +145,25 @@ describe('keyboard', () => {
       expect(looksAt(next())).toBe(LEFT);
       k.down('ArrowUp');
       expect(looksAt(next())).toBe(UP);
-      k.turn(LEFT); // lying still does not count
       k.up('ArrowUp');
-      expect(looksAt(next())).toBe(UP);
+      k.turn(LEFT); // a mouse that lies still does not count
+      expect(looksAt(next())).toBe(0);
       k.point(LEFT, null, false);
       expect(looksAt(next())).toBe(LEFT);
     });
 
-    it('keeps looking for a moment after a tap, until you walk another way', () => {
+    it('walking keys never say where to look', () => {
       const { k, next } = start();
-      k.down('KeyD');
-      next();
-      k.down('ArrowUp');
-      next();
-      k.up('ArrowUp');
-      const kept = Array.from({ length: 40 }, () => looksAt(next())).filter((dir) => dir === UP).length;
-      expect(kept).toBe(24);
-      k.down('ArrowUp');
-      next();
-      k.up('ArrowUp');
-      expect(looksAt(next())).toBe(UP);
-      k.down('KeyS');
-      expect(looksAt(next())).toBe(0);
-      k.down('ArrowLeft'); // but a look key that is held wins over walking
-      k.down('KeyA');
+      for (const code of ['KeyW', 'KeyA', 'KeyS', 'KeyD']) {
+        k.down(code);
+        expect(looksAt(next())).toBe(0);
+      }
+      k.down('ArrowLeft');
       expect(looksAt(next())).toBe(LEFT);
-      k.clear();
-      expect(next()).toBe(0);
+      k.up('ArrowLeft');
+      k.down('ArrowRight');
+      k.up('ArrowRight'); // over before the game looked
+      expect([looksAt(next()), looksAt(next())]).toEqual([RIGHT, 0]);
     });
   });
 

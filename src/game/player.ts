@@ -206,11 +206,9 @@ function towards(arena: Arena, p: Player, way: Dir, view: number): Tile | null {
 
 /**
  * Walking for a player who looks around with other keys: no waiting before the first step, and
- * smoothly round corners. `ways` are the directions held, the most wanted one first. Returns the
- * one that was possible.
+ * smoothly round corners. `ways` are the directions held, the most wanted one first.
  */
 function stroll(arena: Arena, p: Player, ways: Dir[], dragged: boolean, view: number) {
-  let taken: Dir = 0;
   let budget = WALK_SPEED * DT;
   while (budget > 1e-9) {
     const near = { x: Math.round(p.x), y: Math.round(p.y) };
@@ -219,9 +217,7 @@ function stroll(arena: Arena, p: Player, ways: Dir[], dragged: boolean, view: nu
       if (!way) continue;
       if (!dragged) to = towards(arena, p, way, view);
       else if (isWalkable(arena, near.x + DX[way], near.y + DY[way], view)) to = { x: near.x + DX[way], y: near.y + DY[way] };
-      if (!to) continue;
-      taken = way;
-      break;
+      if (to) break;
     }
     // No key, or nothing open that way: finish the step, or drift back onto the grid.
     if (!to && !dragged && (p.x !== near.x || p.y !== near.y)) to = p.moving ? { x: p.tx, y: p.ty } : near;
@@ -242,7 +238,6 @@ function stroll(arena: Arena, p: Player, ways: Dir[], dragged: boolean, view: nu
     p.moving = false;
     budget -= distance;
   }
-  return taken;
 }
 
 function moveCrosshair(p: Player, dir: Dir) {
@@ -257,7 +252,8 @@ function aim(p: Player, dir: Dir) {
   p.aimWait = AIM_REPEAT;
 }
 
-const SHOTS: Record<number, ShotKind> = {
+/** What comes out of each weapon that shoots straight ahead. */
+export const SHOTS: Record<number, ShotKind | undefined> = {
   [WEAPON.gun]: ShotKind.Bullet,
   [WEAPON.rocket]: ShotKind.Rocket,
   [WEAPON.blockbuster]: ShotKind.Blockbuster,
@@ -311,7 +307,7 @@ function fire(arena: Arena, p: Player, view: number, act: Actions) {
     act.sfx(p.weapon === WEAPON.gun ? 'shootGun' : 'shootRocket');
     // Shots always fly along the middle of a row or column, even when fired between two tiles.
     const across = DX[p.dir] !== 0;
-    act.shot(SHOTS[p.weapon], across ? p.x + DX[p.dir] * 0.5 : gx, across ? gy : p.y + DY[p.dir] * 0.5, p.dir);
+    act.shot(SHOTS[p.weapon]!, across ? p.x + DX[p.dir] * 0.5 : gx, across ? gy : p.y + DY[p.dir] * 0.5, p.dir);
   }
   if (p.ammo[p.weapon] < INFINITE) p.ammo[p.weapon]--;
 }
@@ -344,9 +340,9 @@ export function stepPlayer(arena: Arena, p: Player, btn: number, view: number, a
   }
 
   const look = ((btn >> 8) & 7) as Dir;
-  const way = stroll(arena, p, [dir, ((btn >> 11) & 7) as Dir], pull !== null, view);
-  // Look where the look keys say, or else where you walk.
-  p.dir = (!p.aiming && look) || way || dir || p.dir;
+  stroll(arena, p, [dir, ((btn >> 11) & 7) as Dir], pull !== null, view);
+  // Only looking turns this player. Walking does not.
+  if (look && !p.aiming) p.dir = look;
   if (p.aiming && btn & BTN_STEP) moveCrosshair(p, look);
 
   // The mouse moves the crosshair, and a click also puts it there in the first place.

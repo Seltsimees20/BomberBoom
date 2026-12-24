@@ -1,6 +1,6 @@
 # BomberBoom
 
-A Bomberman-style arena game for 1 to 8 players. Play online with friends by username, search for other players, or play with up to 4 people on one keyboard. There are 10 weapons, 14 maps, 5 modes and bomb chain reactions.
+A Bomberman-style arena game for 1 to 8 players. Play online with friends by username, join open rooms, or play with up to 4 people on one keyboard. There are 10 weapons, 14 maps, 5 modes and bomb chain reactions.
 
 Players connect straight to each other. You do not run a server, and nobody has to open ports. When a network blocks the direct way, a small relay on your own free Cloudflare account takes over.
 
@@ -157,7 +157,9 @@ To use another address, change `PROJECT: bomberboom` in `.github/workflows/deplo
 Pick a username. The game shows at once whether it is free or taken.
 
 - **With friends:** click **Play**, type a friend's username and click **Invite**. Your friend gets a pop-up and clicks **Join**. If they are not on the site yet, send them the link from **Copy link**.
-- **With anybody:** click **Search game**, pick how many players you want, or **Any number**, and click **Search**. Everybody who searches at the same time is put together, people with the lowest ping first, and the game starts by itself.
+- **With anybody:** click **Rooms**. You see all open rooms, the nearest first, with their map, mode, number of players and ping. Click **Join**, or click **Make a room** so that others can join you. When a round is going on, you watch it and play from the next one.
+
+Any lobby can be open or private: switch **Open room** on or off in it. Private means that only people you invite can join. Whoever you remove from a room can only come back when you invite them.
 
 If you are alone at your computer, online or in practice:
 
@@ -165,9 +167,9 @@ If you are alone at your computer, online or in practice:
 | --- | --- | --- | --- |
 | W A S D | Mouse or arrow keys | Click, Space or Enter | `1` to `0`, or Q / E |
 
-You start walking the moment you press a key, and you can shoot to one side while you walk another way. You look and shoot up, down, left or right, whichever is closest to the mouse. With the airstrike, fortification, teleport and implosion, click on the spot you want. Hold two walking keys to turn at the next opening.
+You start walking the moment you press a key. Walking never turns you: you keep looking where you aimed last, so you can shoot to one side while you walk another way. You look and shoot up, down, left or right, whichever is closest to the mouse. With the gun and everything that flies straight ahead, a crosshair shows what you would hit. With the airstrike, fortification, teleport and implosion, click on the spot you want. Hold two walking keys to turn at the next opening.
 
-Several players at one keyboard each have their own keys, and nobody uses the mouse. A tap turns you, holding the key walks.
+Several players at one keyboard each have their own keys, and there is no mouse and no crosshair for the gun. A tap turns you, holding the key walks.
 
 | | Move | Fire | Previous / next weapon |
 | --- | --- | --- | --- |
@@ -178,7 +180,7 @@ Several players at one keyboard each have their own keys, and nobody uses the mo
 
 The number keys `1` to `0` pick a weapon at once: `1` is the first one in your list, `0` the tenth. They belong to the first player at the keyboard. You can also click a weapon, or tap it on a phone.
 
-Pause is `P` or `Esc`. Sound is off at first: press `M` or click the button to switch it on. All keys, also the ones for the weapons, and the order of the weapons can be changed in Settings. Phones and tablets get two pads on the screen: the left one walks, the right one looks and aims. Use a current version of Chrome, Edge, Firefox or Safari.
+Pause is `P` or `Esc`. Sound is off at first: press `M` or click the button to switch it on. All keys, also the ones for the weapons, and the order of the weapons can be changed in Settings. Phones and tablets get two pads on the screen: the left one walks, the right one looks and aims, and there too walking does not turn you. Use a current version of Chrome, Edge, Firefox or Safari.
 
 The host picks the map and the mode in the lobby:
 
@@ -213,9 +215,9 @@ Everything that flies can be shot down with the gun or a rocket. A rocket explod
 - The player who makes the lobby is the **host**. Their browser runs the game, and everyone else connects to them. When the host leaves, the game ends.
 - **Straight if possible, over the relay if not.** The lobby shows "relay" next to the ping of whoever needs it. If a network changes or starts blocking in the middle of a game, the game changes over by itself within a few seconds.
 - **A username is yours while the page is open.** There are no accounts, so when you close the page the name is free again.
-- Two browsers cannot find each other with nothing in between. For that, the game uses four free public services side by side: the [PeerJS](https://peerjs.com) matchmaker, and three message services (EMQX, HiveMQ and Mosquitto). With the relay switched on, your own site is the fifth. Only usernames, invites, searches and connection details go through them, never the game itself. One that works is enough.
-- **Search game** needs no server either. Everybody who searches tells the others, and the browsers work out among themselves who plays with whom.
-- As with any direct connection, the players in a game can find out each other's IP address. That goes for strangers from **Search game** too.
+- Two browsers cannot find each other with nothing in between. For that, the game uses four free public services side by side: the [PeerJS](https://peerjs.com) matchmaker, and three message services (EMQX, HiveMQ and Mosquitto). With the relay switched on, your own site is the fifth. Only usernames, invites, open rooms and connection details go through them, never the game itself. One that works is enough.
+- **There is no list of rooms on a server.** Whoever has an open room tells everybody who is looking at the room browser. The ping in the list is a guess, the real one is in the lobby. For the guess, an open room also tells roughly where its host is: the country, the time zone and the nearest Cloudflare data center. Private rooms tell nothing.
+- As with any direct connection, the players in a game can find out each other's IP address. That goes for strangers in an open room too.
 
 ### If an invite does not arrive
 
@@ -248,7 +250,7 @@ npm install
 npm run dev
 ```
 
-This has no relay, everything else works. `npm test` runs the tests: the game rules, whole 8-player games over simulated bad connections, and 100 people searching for a game.
+This has no relay, everything else works. `npm test` runs the tests: the game rules, whole 8-player games over simulated bad connections, and a room browser with 60 rooms.
 
 ## Change things
 
@@ -262,7 +264,7 @@ This has no relay, everything else works. `npm test` runs the tests: the game ru
 | Sounds and music | `src/audio/` |
 | The rules themselves | `src/game/engine.ts` and `src/game/player.ts` |
 | Online play | `src/net/` (connection) and `src/play/` (host and guest) |
-| Who plays with whom in **Search game** | `src/app/search.ts` |
+| The room browser | `src/app/search.ts` and `src/ui/Search.tsx` |
 | The relay | `relay/worker.js`, with its door in `functions/relay.js` |
 | How the game fills the screen | `src/ui/layout.ts` |
 

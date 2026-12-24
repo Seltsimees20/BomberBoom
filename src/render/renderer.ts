@@ -2,7 +2,7 @@
 // repainted where a tile changed, so a full board with 8 players stays smooth.
 
 import { AIRSTRIKE_RADIUS, BOMB_FUSE, CELLS, FORT_RADIUS, FORT_WALL, GRID_H, GRID_W, ITEM_FLAME, TPS, VORTEX_RADIUS, WEAPON, WEAPONS } from '../game/constants';
-import { FLOOR, ShotKind, StrikeKind, WALL, hpOf, isBrick, isFort, type BlastKind, type GameEvent } from '../game/types';
+import { DX, DY, FLOOR, ShotKind, StrikeKind, WALL, hpOf, isBrick, isFort, type BlastKind, type GameEvent } from '../game/types';
 import type { Frame, FramePlayer } from '../play/session';
 import { HOT_BOMB, ICONS, SPRITES, angleOf, dataUrl, playerSvg } from './sprites';
 
@@ -547,6 +547,21 @@ export class Renderer {
     ctx.restore();
   }
 
+  /** Faint dots along the way of the next shot, one per tile, up to the crosshair. */
+  private dots(p: FramePlayer, to: { x: number; y: number }) {
+    const { ctx, t } = this;
+    const dx = DX[p.dir];
+    const dy = DY[p.dir];
+    const size = Math.max(2, Math.round(t * 0.1));
+    ctx.fillStyle = 'rgba(255,255,255,.45)';
+    // Shots fly along the middle of a row or column, also when the player is between two of them.
+    let x = Math.round(p.x) + dx;
+    let y = Math.round(p.y) + dy;
+    for (; (to.x - x) * dx + (to.y - y) * dy > 0.5; x += dx, y += dy) {
+      ctx.fillRect(Math.round((x + 0.5) * t - size / 2), Math.round((y + 0.5) * t - size / 2), size, size);
+    }
+  }
+
   /** Four arrows pointing at the tile. */
   private crosshair(x: number, y: number, color: string) {
     const { ctx, t } = this;
@@ -571,6 +586,11 @@ export class Renderer {
 
   private paintAims(frame: Frame) {
     const { ctx, t } = this;
+    const shooter = frame.sight && frame.players[frame.sight.slot];
+    if (frame.sight && shooter) {
+      this.dots(shooter, frame.sight);
+      this.crosshair(frame.sight.x, frame.sight.y, shooter.color);
+    }
     for (const p of frame.players) {
       if (!p.alive || !p.aiming) continue;
       const { ax: x, ay: y } = p;

@@ -5,7 +5,7 @@ import { Home } from './Home';
 import { Lobby } from './Lobby';
 import { Modes } from './Modes';
 import { Popups } from './Popups';
-import { Search } from './Search';
+import { RoomBrowser } from './Search';
 import { Settings } from './Settings';
 import { Arena } from './screen';
 
@@ -28,9 +28,9 @@ export function App() {
         <Arena height={620}>
           <Modes />
         </Arena>
-      ) : screen === 'search' ? (
+      ) : screen === 'rooms' ? (
         <Arena height={620}>
-          <Search />
+          <RoomBrowser />
         </Arena>
       ) : (
         <Arena height={620}>

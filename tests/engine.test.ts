@@ -122,7 +122,7 @@ describe('walking with free look', () => {
     for (const [key, dx, dy] of [[UP, 0, -1], [DOWN, 0, 1], [LEFT, -1, 0], [RIGHT, 1, 0]]) {
       const { w, p } = free(10, 8);
       run(w, 1, () => [key]);
-      expect([p.x, p.y, p.dir]).toEqual([10 + dx * STEP, 8 + dy * STEP, key]);
+      expect([p.x, p.y]).toEqual([10 + dx * STEP, 8 + dy * STEP]);
       run(w, 59, () => [key]);
       expect(Math.abs(p.x - 10) + Math.abs(p.y - 8)).toBeCloseTo(key === UP || key === DOWN ? 7 + (key === DOWN ? 1 : 0) : 9, 9);
     }
@@ -149,15 +149,10 @@ describe('walking with free look', () => {
   it('with two keys held it takes the way that is open, until the other one opens too', () => {
     const { w, p } = free(3, 8);
     for (let x = 1; x < GRID_W - 1; x++) if (x !== 9) w.tiles[at(x, 7)] = WALL;
-    const seen = new Set<string>();
-    run(w, 70, () => {
-      seen.add(`${p.dir} ${Math.round(p.y)}`);
-      return [UP | btnElse(RIGHT)];
-    });
+    run(w, 70, () => [UP | btnElse(RIGHT)]);
     // 6 tiles along the wall, then up, in 70 ticks: not a moment lost.
     expect(p.x).toBe(9);
     expect(p.y).toBeCloseTo(8 - (70 * STEP - 6), 9);
-    expect([...seen]).toEqual(['2 8', '4 8', '1 8', '1 7', '1 6', '1 5', '1 4']);
   });
 
   it('turns back halfway, but never onto a bomb it has already left', () => {
@@ -173,16 +168,20 @@ describe('walking with free look', () => {
     expect(p.x).toBeCloseTo(10 + 2 * STEP, 9);
     run(w, 3, () => [RIGHT]);
     run(w, 20, () => [LEFT]);
-    expect([p.x, p.dir]).toEqual([11, LEFT]);
+    expect(p.x).toBe(11);
   });
 
-  it('faces a wall it cannot walk through, to shoot at what is there', () => {
-    const { w, p } = free(10, 8);
-    w.tiles[at(10, 7)] = brick(5);
-    p.weapon = WEAPON.gun;
-    run(w, 20, (t) => [UP | FIRE(t)]);
-    expect([p.x, p.y, p.dir, p.moving]).toEqual([10, 8, UP, false]);
-    expect(w.tiles[at(10, 7)]).toBe(brick(4));
+  it('is never turned by walking, not in any direction, nor against a wall', () => {
+    for (const look of [UP, DOWN, LEFT, RIGHT]) {
+      const { w, p } = free(10, 8, look);
+      w.tiles[at(9, 8)] = brick(5);
+      for (const way of [RIGHT, UP, LEFT, DOWN, LEFT, LEFT]) {
+        run(w, 25, () => [way, 0]);
+        expect(p.dir).toBe(look);
+      }
+      p.weapon = WEAPON.gun;
+      expect(of(run(w, 1, () => [RIGHT | BTN_FIRE]), 'shot')[0][5]).toBe(look);
+    }
   });
 
   it('looks one way while walking another, and shoots where it looks', () => {
@@ -195,8 +194,8 @@ describe('walking with free look', () => {
     expect(p.x).toBeCloseTo(10 + 4 * STEP, 9);
     run(w, 5, () => [RIGHT | btnLook(UP)]);
     expect([p.dir, p.moving]).toEqual([UP, true]);
-    run(w, 1, () => [RIGHT]);
-    expect(p.dir).toBe(RIGHT);
+    run(w, 30, () => [RIGHT]);
+    expect(p.dir).toBe(UP); // let go of the look key: it stays that way
   });
 
   it('turns on the spot with the look keys, and stays that way', () => {
@@ -212,7 +211,7 @@ describe('walking with free look', () => {
     run(w, 1, () => [BTN_FIRE]);
     expect([p.aiming, p.ax, p.ay]).toEqual([true, 10, 8]);
     run(w, 20, (t) => [LEFT | btnLook(RIGHT) | (t % 5 === 0 ? BTN_STEP : 0)]);
-    expect([p.ax, p.ay, p.dir]).toEqual([14, 8, LEFT]);
+    expect([p.ax, p.ay, p.dir]).toEqual([14, 8, DOWN]); // moving a crosshair does not turn it either
     expect(p.x).toBeCloseTo(7, 9);
     const [[, strike]] = of(run(w, 1, () => [LEFT | btnLook(DOWN) | BTN_STEP | BTN_FIRE]), 'strike');
     expect([strike.sx, strike.ex, strike.ey]).toEqual([p.x, 14, 9]);

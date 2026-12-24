@@ -45,6 +45,24 @@
   position: static;
 }
 
+/* The menu always fits the window, so a long list of rooms scrolls by itself. The last room in
+   view is cut in half and the scroll bar is always there, to show that there are more. */
+.fit .room-list {
+  max-height: 426px;
+  overflow-y: auto;
+}
+.room-list::-webkit-scrollbar {
+  width: 14px;
+}
+.room-list::-webkit-scrollbar-track {
+  background: #1f2937;
+  border-left: 4px solid #111827;
+}
+.room-list::-webkit-scrollbar-thumb {
+  background: #a16207;
+  border-left: 4px solid #111827;
+}
+
 @media (max-width: 640px) {
   .arena {
     border-width: 14px;

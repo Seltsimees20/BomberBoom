@@ -4,7 +4,7 @@ import type { Rules } from '../game/modes';
 import type { Bomb, GameEvent, Item, Player, Shot, Strike, Vortex } from '../game/types';
 
 /** Bumped whenever old and new versions of the game could not play together. */
-export const PROTOCOL = 4;
+export const PROTOCOL = 5;
 
 export interface Seat {
   /** Stays the same for as long as this player is in the room. */
@@ -27,9 +27,8 @@ export interface Room {
   seats: Seat[];
   /** Ids of the seats that play this round, in the order of the players in the game. */
   lineup: number[];
-  /** While searching for more players: how many the game is for (0: any number), and how many
-   *  milliseconds from now it starts, once there are enough. */
-  seek: { want: number; startsIn: number | null } | null;
+  /** Listed in the room browser, for anybody to join. Otherwise only for people who are invited. */
+  open: boolean;
   /** Round trip time to each guest, in milliseconds, and who is connected through the relay. */
   pings: Record<number, number>;
   relayed: number[];
@@ -55,8 +54,6 @@ export type FromHost =
   | { t: 'ev'; round: number; list: [tick: number, events: GameEvent[]][] }
   | { t: 'pause'; on: boolean }
   | { t: 'lobby' }
-  /** Everybody goes on to another room, where more people are searching. */
-  | { t: 'move'; host: string; code: string }
   | { t: 'bye'; why: 'closed' | 'removed' };
 
 export type FromGuest =
