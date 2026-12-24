@@ -19,6 +19,10 @@ export const SFX = [
   'blockPlace',
   'projectileHit',
   'airstrikeConfirm',
+  'placeC4',
+  'throw',
+  'flashbang',
+  'ringing',
 ] as const;
 
 export type SfxName = (typeof SFX)[number];

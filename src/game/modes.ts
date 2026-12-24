@@ -16,8 +16,8 @@ const NORMAL: Rules = { start: each((item) => WEAPONS[item]?.start ?? 1), drops:
 
 export const MODES: { name: string; rules: Rules }[] = [
   { name: 'Normal', rules: NORMAL },
-  // Bombs still count. More of them are the only thing left to find, so not in every block.
-  { name: 'Infinite', rules: { start: each((item) => (item === WEAPON.bomb ? 1 : INFINITE)), drops: 10 } },
+  // Bombs still count, and so do flashbangs, or nobody would ever see anything.
+  { name: 'Infinite', rules: { start: each((item) => (item === WEAPON.bomb ? 1 : item === WEAPON.flashbang ? 3 : INFINITE)), drops: 10 } },
   { name: 'Hard', rules: { start: each((item) => (item === WEAPON.bomb || item === ITEM_FLAME ? 1 : 0)), drops: 80 } },
   { name: 'Custom 1', rules: NORMAL },
   { name: 'Custom 2', rules: NORMAL },

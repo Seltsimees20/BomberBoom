@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_CONTROLS, allSlots, isOrder, keyAt, readControls, rebind, settings } from '../src/app/settings';
-import { BTN_FIRE, BTN_NEXT, BTN_PREV, BTN_STEP, btnElse, btnLook, btnTile, btnWeapon } from '../src/game/types';
+import { DEFAULT_CONTROLS, allSlots, isLoadout, keyAt, readControls, readSettings, rebind, settings } from '../src/app/settings';
+import { BTN_FIRE, BTN_NEXT, BTN_PREV, BTN_SECOND, BTN_STEP, btnElse, btnLook, btnTile, btnWeapon, DX, DY } from '../src/game/types';
 import { Keyboard, keyName } from '../src/input/keyboard';
 import { addressOf, isValidName } from '../src/net/mailbox';
+import { MODES } from '../src/game/modes';
 import { DOWN, LEFT, RIGHT, UP } from './helpers';
 
 const [p1, p2, , p4] = DEFAULT_CONTROLS.players;
@@ -42,10 +43,10 @@ describe('keyboard', () => {
   it('goes straight to a weapon, one change per tick, and fires with it', () => {
     const k = new Keyboard();
     const weapons = DEFAULT_CONTROLS.weapons.map((key) => [key]);
-    for (const code of ['Digit3', 'Space', 'KeyE', 'Digit0']) k.down(code);
+    for (const code of ['Digit3', 'Space', 'KeyE', 'Digit6']) k.down(code);
     expect(k.sample([p1], weapons)).toBe(BTN_FIRE | BTN_NEXT);
     expect(k.sample([p1], weapons)).toBe(btnWeapon(2));
-    expect(k.sample([p1], weapons)).toBe(btnWeapon(9));
+    expect(k.sample([p1], weapons)).toBe(btnWeapon(5));
     expect(k.sample([p1], weapons)).toBe(0);
     k.tap('Digit1');
     expect(k.sample([p1])).toBe(0); // another player's turn: the press is not theirs
@@ -58,6 +59,16 @@ describe('keyboard', () => {
     for (const code of ['KeyS', 'ArrowUp', 'KeyJ', 'Numpad6', 'Numpad0', 'KeyY']) k.down(code);
     expect(DEFAULT_CONTROLS.players.map((keys) => k.sample([keys]))).toEqual([DOWN, UP, LEFT | BTN_PREV, RIGHT | BTN_FIRE]);
     expect(p4.up).toBe('Numpad8');
+  });
+
+  it('everybody has their own key for secondary fire, once per press', () => {
+    const k = new Keyboard();
+    const all = () => DEFAULT_CONTROLS.players.map((keys) => k.sample([keys]));
+    ['KeyF', 'Slash', 'KeyH', 'NumpadDecimal'].forEach((code, player) => {
+      k.down(code);
+      expect(all()).toEqual([0, 1, 2, 3].map((i) => (i === player ? BTN_SECOND : 0)));
+      expect(all()).toEqual([0, 0, 0, 0]);
+    });
   });
 
   describe('for someone alone at it', () => {
@@ -107,49 +118,103 @@ describe('keyboard', () => {
       expect(steps(3)).toBe('100');
     });
 
-    it('passes on where the mouse is once, and never loses a click', () => {
+    it('moves a crosshair both ways when two look keys are down, each in its own time', () => {
       const { k, next } = start();
-      k.point(0, 7, false);
-      k.point(0, 8, false);
-      expect(next()).toBe(btnTile(8));
-      expect(next()).toBe(0);
-      k.point(0, 9, true);
-      k.point(0, 10, false); // already moving on
-      expect(next()).toBe(btnTile(9) | BTN_FIRE);
-      k.point(0, null, true); // a weapon without a crosshair
-      expect(next()).toBe(BTN_FIRE);
-      k.point(0, 10, true);
+      /** Where a crosshair gets to in some ticks, sideways and down. */
+      const travel = (ticks: number) => {
+        let [x, y] = [0, 0];
+        for (let t = 0; t < ticks; t++) {
+          const btn = next();
+          for (const d of [btn & BTN_STEP ? looksAt(btn) : 0, (btn >>> 26) & 7]) {
+            x += DX[d];
+            y += DY[d];
+          }
+        }
+        return [x, y];
+      };
+      for (const code of ['ArrowLeft', 'ArrowDown']) {
+        k.down(code);
+        k.up(code);
+      }
+      expect(travel(3)).toEqual([-1, 1]); // two taps in the same moment: neither gets lost
+      k.down('ArrowLeft');
+      expect(travel(4)).toEqual([-1, 0]);
+      k.down('ArrowDown'); // the second one before the first is let go: one tile each
+      expect(travel(3)).toEqual([0, 1]);
+      k.up('ArrowLeft');
+      k.up('ArrowDown');
+      expect(travel(30)).toEqual([0, 0]);
+      k.down('ArrowRight');
+      k.down('ArrowUp');
+      const [x, y] = travel(72);
+      expect([x, y]).toEqual([16, -16]);
+      k.down('ArrowLeft'); // the opposite of a key that is still down: the newer one counts
+      expect(travel(1)[0]).toBe(-1);
+    });
+
+    it('tells where the mouse is for as long as it is used to aim, and never loses a click', () => {
+      const { k, next } = start();
+      expect(k.followsMouse).toBe(false);
+      k.point(0, 7);
+      k.point(0, 8);
+      expect([next(), next(), next()]).toEqual([btnTile(8), btnTile(8), btnTile(8)]);
+      k.point(LEFT, 9);
+      k.shoot(9);
+      k.point(LEFT, 10); // already moving on
+      expect(next()).toBe(btnTile(9) | btnLook(LEFT) | BTN_FIRE);
+      expect(next()).toBe(btnTile(10) | btnLook(LEFT));
+      k.point(UP, null); // beside the board
+      expect(next()).toBe(btnLook(UP));
+      k.shoot(null);
+      expect(next()).toBe(btnLook(UP) | BTN_FIRE);
+      expect(k.followsMouse).toBe(true);
+      k.shoot(3);
       k.clear();
-      expect(next()).toBe(0);
+      expect([next(), k.followsMouse]).toEqual([0, false]);
+      k.shoot(3); // a finger
+      expect([next(), next(), k.followsMouse]).toEqual([btnTile(3) | BTN_FIRE, 0, false]);
     });
 
     it('looks towards the mouse for as long as the look keys are not used', () => {
       const { k, next } = start();
       k.turn(UP);
       expect(next()).toBe(0); // nobody has touched the mouse yet
-      k.point(LEFT, null, false);
+      k.point(LEFT, null);
       k.down('KeyD');
       expect(next()).toBe(RIGHT | btnLook(LEFT));
       k.turn(UP); // walked past it
       k.turn(0); // right on top of it: no change
       expect(Array.from({ length: 1000 }, next).every((btn) => btn === (RIGHT | btnLook(UP)))).toBe(true);
-      k.point(DOWN, null, true);
-      expect(next()).toBe(RIGHT | btnLook(DOWN) | BTN_FIRE);
       k.clear(); // the window lost focus
       expect(next()).toBe(0);
     });
 
     it('whatever was used last counts, the look keys or the mouse', () => {
       const { k, next } = start();
-      k.point(LEFT, null, false);
-      expect(looksAt(next())).toBe(LEFT);
+      k.point(LEFT, 5);
+      expect(next()).toBe(btnLook(LEFT) | btnTile(5));
       k.down('ArrowUp');
-      expect(looksAt(next())).toBe(UP);
+      expect(next()).toBe(btnLook(UP) | BTN_STEP);
       k.up('ArrowUp');
       k.turn(LEFT); // a mouse that lies still does not count
-      expect(looksAt(next())).toBe(0);
-      k.point(LEFT, null, false);
-      expect(looksAt(next())).toBe(LEFT);
+      expect([next(), k.followsMouse]).toEqual([0, false]);
+      k.point(LEFT, 6);
+      expect(next()).toBe(btnLook(LEFT) | btnTile(6));
+    });
+
+    it('secondary fire: both keys, or a right click, which does not count after a pause', () => {
+      const { k, next } = start();
+      for (const code of ['KeyF', 'Slash']) {
+        k.down(code);
+        expect([next(), next()]).toEqual([BTN_SECOND, 0]);
+      }
+      k.point(UP, 7);
+      k.shootSecond();
+      expect(next()).toBe(btnLook(UP) | btnTile(7) | BTN_SECOND);
+      expect(next()).toBe(btnLook(UP) | btnTile(7));
+      k.shootSecond();
+      k.flush();
+      expect(next()).toBe(btnLook(UP) | btnTile(7));
     });
 
     it('walking keys never say where to look', () => {
@@ -181,10 +246,10 @@ describe('settings', () => {
   });
 
   it('can change weapon keys, also to and from other actions', () => {
-    rebind({ weapon: 0 }, 'KeyF');
+    rebind({ weapon: 0 }, 'KeyG');
     rebind({ weapon: 1 }, 'KeyP');
     const { controls } = settings.get();
-    expect(keyAt(controls, { weapon: 0 })).toBe('KeyF');
+    expect(keyAt(controls, { weapon: 0 })).toBe('KeyG');
     expect(keyAt(controls, { weapon: 1 })).toBe('KeyP');
     expect(controls.pause).toBe('Digit2');
   });
@@ -202,14 +267,59 @@ describe('settings', () => {
     const own = [{ ...players[0], action: 'Digit5' }, ...players.slice(1)];
     const read = readControls({ players: own, pause: 'KeyX', mute: 'Digit2' });
     expect([read.players[0].action, read.pause, read.mute]).toEqual(['Digit5', 'KeyX', 'KeyM']);
-    expect(read.weapons).toEqual(['Digit1', 'Digit2', 'Digit3', 'Digit4', '', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0']);
+    expect(read.weapons).toEqual(['Digit1', 'Digit2', 'Digit3', 'Digit4', '', 'Digit6']);
     expect(readControls({ pause: 5 } as never)).toEqual(DEFAULT_CONTROLS);
   });
 
-  it('only accepts complete weapon orders', () => {
-    expect(isOrder([9, 8, 7, 6, 5, 4, 3, 2, 1, 0])).toBe(true);
-    expect(isOrder([0, 0, 1, 2, 3, 4, 5, 6, 7, 8])).toBe(false);
-    expect(isOrder([0, 1])).toBe(false);
+  it('gives secondary fire a key in settings from before there was any, but never takes one away', () => {
+    const { players, weapons, pause, mute } = DEFAULT_CONTROLS;
+    const before = players.map(({ second, ...keys }) => keys);
+    // As the last version saved it: no secondary fire, and ten weapon keys.
+    const ten = [...weapons, 'Digit7', 'Digit8', 'Digit9', 'Digit0'];
+    expect(readControls({ players: before, weapons: ten, pause, mute } as never)).toEqual(DEFAULT_CONTROLS);
+    // F already does something else, and H is a weapon key.
+    const own = [{ ...before[0], action: 'KeyF' }, ...before.slice(1)];
+    const read = readControls({ players: own, weapons: ['KeyH', ...ten.slice(1)], pause, mute } as never);
+    expect(read.players.map((keys) => keys.second)).toEqual(['', 'Slash', '', 'NumpadDecimal']);
+    expect([read.players[0].action, read.weapons[0]]).toEqual(['KeyF', 'KeyH']);
+    // The same goes for the buy menu.
+    expect(read.buy).toBe('KeyB');
+    expect(readControls({ players: before, weapons: ten, pause: 'KeyB', mute } as never)).toMatchObject({ buy: '', pause: 'KeyB' });
+    // Somebody who wants no key for it keeps it that way.
+    const none = [{ ...players[0], second: '' }, ...players.slice(1)];
+    expect(readControls({ ...DEFAULT_CONTROLS, players: none }).players[0].second).toBe('');
+  });
+
+  it('only accepts loadouts of up to six different weapons', () => {
+    for (const good of [[5, 4, 3, 2, 1, 0], [12, 1, 11, 3, 10, 0], [7], [3, 9]]) expect(isLoadout(good)).toBe(true);
+    const wrong = [null, 5, [], [0, 0, 1, 2, 3, 4], [0, 1, 2, 3, 4, 5, 6], [0, 1, 2, 3, 4, 13], [0, 1, 2, 3, 4, '5'], [0, 1, 2, 3, 4, 5.5], [0, 1, 2, 3, 4, -1]];
+    for (const bad of wrong) expect(isLoadout(bad), JSON.stringify(bad)).toBe(false);
+  });
+
+  it('understands what earlier versions have saved', () => {
+    const fresh = readSettings({});
+    const usual = [0, 1, 2, 11, 6, 8];
+    expect(fresh.loadouts).toEqual(Array(4).fill(usual));
+    expect(fresh.modes).toEqual([null, null, null, null, null]);
+
+    // One order of ten weapons for everybody at the keyboard, and one drop chance.
+    const first = readSettings({ order: [9, 8, 7, 6, 5, 4, 3, 2, 1, 0], drops: 45, name: 'Martin' } as never);
+    expect(first.loadouts).toEqual(Array(4).fill([9, 8, 7, 6, 5, 4]));
+    expect(first.modes[0]).toEqual({ ...MODES[0].rules, drops: 45 });
+    expect(first.name).toBe('Martin');
+    // Never changed: then the new choice is better than the first six of the old one.
+    expect(readSettings({ order: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] } as never).loadouts).toEqual(fresh.loadouts);
+
+    // Modes from when there were ten weapons, and the blast size.
+    const old = { start: [3, 60, 2, 5, 1, 1, 1, 0, 999, 2, 4], drops: 35 };
+    const second = readSettings({ mode: 3, modes: [null, null, null, old, { start: [1], drops: 5 }] } as never);
+    expect(second.mode).toBe(3);
+    expect(second.modes).toEqual([null, null, null, { start: [3, 60, 2, 5, 1, 1, 1, 0, 999, 2, 1, 2, 2, 4], drops: 35 }, null]);
+
+    // And from now on: everything comes back as it was.
+    const own = readSettings({ loadouts: [[5, 4, 3, 2, 1, 0], [10, 1, 2, 3, 4, 12], 'x', [1, 1]], modes: second.modes } as never);
+    expect(own.loadouts).toEqual([[5, 4, 3, 2, 1, 0], [10, 1, 2, 3, 4, 12], usual, usual]);
+    expect(readSettings(JSON.parse(JSON.stringify(own)))).toEqual(own);
   });
 });
 

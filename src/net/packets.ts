@@ -40,10 +40,10 @@ export function encodeKeys(round: number, ticks: KeyTick[]) {
   for (const t of send) {
     w.i32(t.view);
     for (const b of t.btns) {
-      // Most of the time the mouse has nothing to say, so its part is left out.
-      const tile = b >>> 16;
-      w.u16((b & 0x7fff) | (tile ? 0x8000 : 0));
-      if (tile) w.u16(tile);
+      // The upper half is only needed for aiming, so most of the time it is left out.
+      const upper = b >>> 16;
+      w.u16((b & 0x7fff) | (upper ? 0x8000 : 0));
+      if (upper) w.u16(upper);
     }
   }
   return w.done();

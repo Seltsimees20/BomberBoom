@@ -5,6 +5,7 @@
 // both run the same code on the same key presses, they agree.
 
 import {
+  AIM_AHEAD,
   AIM_REPEAT,
   CELLS,
   DT,
@@ -19,8 +20,10 @@ import {
   WEAPON,
   isAimed,
 } from './constants';
+import { isBorder } from './maps';
 import {
   BTN_FIRE,
+  BTN_SECOND,
   BTN_STEP,
   DX,
   DY,
@@ -30,6 +33,7 @@ import {
   WALL,
   isBrick,
   type Bomb,
+  type Charge,
   type Dir,
   type Player,
   type Strike,
@@ -41,6 +45,7 @@ import type { SfxName } from '../audio/names';
 export interface Arena {
   tiles: Uint8Array;
   bombs: Pick<Bomb, 'x' | 'y' | 'owner'>[];
+  charges: Pick<Charge, 'x' | 'y' | 'owner'>[];
   strikes: Strike[];
   vortexes: Vortex[];
   /** Host only: when each recently cleared tile became free. */
@@ -54,6 +59,10 @@ export interface Actions {
   shot(kind: ShotKind, x: number, y: number, dir: Dir): void;
   strike(kind: StrikeKind, sx: number, sy: number, ex: number, ey: number): void;
   warp(x0: number, y0: number, x1: number, y1: number): void;
+  kamikaze(x: number, y: number): void;
+  charge(x: number, y: number): void;
+  /** Secondary fire. */
+  detonate(): void;
 }
 
 export const tileAt = (x: number, y: number) => Math.round(y) * GRID_W + Math.round(x);
@@ -245,6 +254,16 @@ function moveCrosshair(p: Player, dir: Dir) {
   p.ay = Math.max(0, Math.min(GRID_H - 1, p.ay + DY[dir]));
 }
 
+/** Where a crosshair first appears: some way ahead, or in another direction if there is no room. */
+function startAiming(p: Player) {
+  const gx = Math.round(p.x);
+  const gy = Math.round(p.y);
+  const hasRoom = (d: Dir) => !isBorder(gx + DX[d] * AIM_AHEAD, gy + DY[d] * AIM_AHEAD);
+  const dir = ([p.dir, 1, 2, 3, 4] as Dir[]).find(hasRoom) ?? 0;
+  p.ax = gx + DX[dir] * AIM_AHEAD;
+  p.ay = gy + DY[dir] * AIM_AHEAD;
+}
+
 function aim(p: Player, dir: Dir) {
   if (p.aimWait > 0) p.aimWait--;
   if (!dir || p.aimWait > 0) return;
@@ -287,14 +306,19 @@ function fire(arena: Arena, p: Player, view: number, act: Actions) {
       p.aimWait = 0;
       return;
     }
-    p.aiming = false;
+    p.aiming = p.freeLook; // then the crosshair stays, for the next shot
     if (p.weapon === WEAPON.teleport) {
       if (!isWalkable(arena, p.ax, p.ay, view)) return; // blocked: nothing happens, nothing is spent
+      p.aiming = false;
       act.sfx('teleport');
       act.warp(p.x, p.y, p.ax, p.ay);
       p.x = p.tx = p.ax;
       p.y = p.ty = p.ay;
       p.moving = false;
+    } else if (p.weapon === WEAPON.flashbang) {
+      if (arena.tiles[p.ay * GRID_W + p.ax] !== FLOOR) return; // inside a block nobody would see it
+      act.sfx('throw');
+      act.strike(StrikeKind.Flash, p.x, p.y, p.ax, p.ay);
     } else if (p.weapon === WEAPON.airstrike) {
       act.sfx('airstrikeConfirm');
       act.strike(StrikeKind.Plane, p.x, p.y, p.ax, p.ay);
@@ -303,6 +327,12 @@ function fire(arena: Arena, p: Player, view: number, act: Actions) {
       const kind = p.weapon === WEAPON.implosion ? StrikeKind.Implosion : StrikeKind.Fortify;
       act.strike(kind, p.x, p.y, p.ax, p.ay);
     }
+  } else if (p.weapon === WEAPON.kamikaze) {
+    act.kamikaze(gx, gy);
+  } else if (p.weapon === WEAPON.c4) {
+    if (arena.charges.some((c) => c.owner === p.slot && c.x === gx && c.y === gy)) return;
+    act.sfx('placeC4');
+    act.charge(gx, gy);
   } else {
     act.sfx(p.weapon === WEAPON.gun ? 'shootGun' : 'shootRocket');
     // Shots always fly along the middle of a row or column, even when fired between two tiles.
@@ -312,11 +342,12 @@ function fire(arena: Arena, p: Player, view: number, act: Actions) {
   if (p.ammo[p.weapon] < INFINITE) p.ammo[p.weapon]--;
 }
 
-/** `change` is 1 for the next weapon, 2 for the previous, and from 3 up a place in the order. */
+/** `change` is 1 for the next weapon, 2 for the previous, and from 3 up a place in the loadout. */
 function switchWeapon(p: Player, change: number, act: Actions) {
-  const at = p.order.indexOf(p.weapon);
+  if (change > p.loadout.length + 2) return; // an empty slot
+  const at = p.loadout.indexOf(p.weapon);
   const to = change === 1 ? at + 1 : change === 2 ? at - 1 : change - 3;
-  const weapon = p.order[(to + p.order.length) % p.order.length];
+  const weapon = p.loadout[(to + p.loadout.length) % p.loadout.length];
   // Picking the weapon you already hold only puts the crosshair away.
   if (weapon === p.weapon && !p.aiming) return;
   p.weapon = weapon;
@@ -327,6 +358,7 @@ function switchWeapon(p: Player, change: number, act: Actions) {
 export function stepPlayer(arena: Arena, p: Player, btn: number, view: number, act: Actions) {
   const change = (btn >> 4) & 15;
   if (change) switchWeapon(p, change, act);
+  if (btn & BTN_SECOND) act.detonate(); // whatever weapon is in hand
   if (btn & BTN_FIRE && !p.freeLook) fire(arena, p, view, act);
 
   const pull = vortexPull(arena, p.x, p.y, view);
@@ -339,19 +371,24 @@ export function stepPlayer(arena: Arena, p: Player, btn: number, view: number, a
     return;
   }
 
-  const look = ((btn >> 8) & 7) as Dir;
   stroll(arena, p, [dir, ((btn >> 11) & 7) as Dir], pull !== null, view);
-  // Only looking turns this player. Walking does not.
-  if (look && !p.aiming) p.dir = look;
-  if (p.aiming && btn & BTN_STEP) moveCrosshair(p, look);
 
-  // The mouse moves the crosshair, and a click also puts it there in the first place.
-  const tile = (btn >>> 16) - 1;
-  const click = btn & BTN_FIRE && p.ammo[p.weapon] > 0;
-  if (tile >= 0 && tile < CELLS && isAimed(p.weapon) && (p.aiming || click)) {
+  // Weapons with a crosshair show it for as long as they are in hand. The mouse puts it where it
+  // points, and the look keys move it on from there.
+  const look = ((btn >> 8) & 7) as Dir;
+  const tile = ((btn >>> 16) & 1023) - 1;
+  const isMouse = tile >= 0 && tile < CELLS;
+  if (isAimed(p.weapon) && p.ammo[p.weapon] > 0) {
+    if (isMouse) {
+      p.ax = tile % GRID_W;
+      p.ay = Math.floor(tile / GRID_W);
+    } else if (!p.aiming) startAiming(p);
+    if (btn & BTN_STEP) moveCrosshair(p, look);
+    moveCrosshair(p, ((btn >>> 26) & 7) as Dir);
     p.aiming = true;
-    p.ax = tile % GRID_W;
-    p.ay = Math.floor(tile / GRID_W);
-  }
+  } else p.aiming = false;
+
+  // Only looking turns this player, walking does not. Nor does moving a crosshair with the keys.
+  if (look && (isMouse || !p.aiming)) p.dir = look;
   if (btn & BTN_FIRE) fire(arena, p, view, act); // last, so that turning and firing at once works
 }

@@ -16,14 +16,19 @@ export const MAX_LOCAL = 4; // players sharing one keyboard
 export const WALK_SPEED = 9; // tiles per second
 export const TURN_DELAY = ms(100); // several players at one keyboard turn first, then step
 export const RESPAWN_TICKS = ms(1500); // practice mode only
+/** Buy time: what you change in the buy menu this long after the start still counts for this round. */
+export const BUY_TICKS = ms(10_000);
 
 // --- Bombs ---------------------------------------------------------------
 export const BOMB_FUSE = ms(3000);
 export const BLAST_TICKS = ms(500);
 
 /** What sets off other bombs. A bomb caught in a blast goes off CHAIN_DELAY later. */
-export const CHAIN_REACTION = { bomb: true, rocket: false, airstrike: false };
+export const CHAIN_REACTION = { bomb: true, c4: true, kamikaze: true, rocket: false, airstrike: false };
 export const CHAIN_DELAY = ms(80);
+
+/** C4 waits until somebody sets it off: its owner, a shot, or any other explosion. */
+export const C4_RADIUS = 2; // 5 x 5 tiles
 
 // --- Projectiles ---------------------------------------------------------
 export const BULLET_SPEED = 10;
@@ -39,8 +44,15 @@ export const TOUCH_DISTANCE = 0.6;
 export const AIM_REPEAT = ms(80);
 export const PLANE_SPEED = 10;
 export const AIRSTRIKE_RADIUS = 4; // 9 x 9 tiles
+export const KAMIKAZE_RADIUS = 2; // 5 x 5 tiles, and on and on in all four directions
+/** For players alone at a computer the crosshair starts this far away, where it cannot hit them. */
+export const AIM_AHEAD = AIRSTRIKE_RADIUS + 1;
 export const STRIKE_MISSILE_SPEED = 8; // implosion and fortification
 export const STRIKE_LAUNCH_TICKS = ms(100); // from then on they can be shot down
+export const FLASHBANG_SPEED = 12;
+/** How long a flashbang blinds, in seconds: right next to it, and from FLASH_FAR tiles on. */
+export const FLASH_TIME = { near: 4, far: 2 };
+export const FLASH_FAR = 20;
 export const FORT_RADIUS = 4;
 export const FORT_WALL = 3;
 
@@ -54,20 +66,25 @@ export const BRICK_HP = 5;
 export const FORT_HP = 10;
 export const EXPLOSION_DAMAGE = 10;
 
+/** What one power-up gives you, whatever it is for. */
+export const PICKUP = 1;
 /** An amount that never gets less. */
 export const INFINITE = 999;
 
 export const WEAPONS = [
-  { id: 'bomb', name: 'Bomb', start: 1, pickup: 1 },
-  { id: 'gun', name: 'Gun', start: 25, pickup: 10 },
-  { id: 'rocket', name: 'Rocket', start: 2, pickup: 2 },
-  { id: 'blockbuster', name: 'Blockbuster', start: 5, pickup: 1 },
-  { id: 'blocklayer', name: 'Block layer', start: 1, pickup: 5 },
-  { id: 'carpet', name: 'Carpet bomb', start: 1, pickup: 1 },
-  { id: 'airstrike', name: 'Airstrike', start: 1, pickup: 1 },
-  { id: 'fortify', name: 'Fortification', start: 1, pickup: 1 },
-  { id: 'teleport', name: 'Teleport', start: 1, pickup: 1 },
-  { id: 'implosion', name: 'Implosion', start: 2, pickup: 2 },
+  { id: 'bomb', name: 'Bomb', start: 1 },
+  { id: 'gun', name: 'Gun', start: 25 },
+  { id: 'rocket', name: 'Rocket', start: 2 },
+  { id: 'blockbuster', name: 'Blockbuster', start: 5 },
+  { id: 'blocklayer', name: 'Block layer', start: 1 },
+  { id: 'carpet', name: 'Carpet bomb', start: 1 },
+  { id: 'airstrike', name: 'Airstrike', start: 1 },
+  { id: 'fortify', name: 'Fortification', start: 1 },
+  { id: 'teleport', name: 'Teleport', start: 1 },
+  { id: 'implosion', name: 'Implosion', start: 2 },
+  { id: 'kamikaze', name: 'Kamikaze', start: 1 },
+  { id: 'c4', name: 'C4', start: 2 },
+  { id: 'flashbang', name: 'Flashbang', start: 2 },
 ] as const;
 
 export type WeaponId = (typeof WEAPONS)[number]['id'];
@@ -75,9 +92,14 @@ export type WeaponId = (typeof WEAPONS)[number]['id'];
 /** Weapons are referred to by their index in WEAPONS everywhere in the game. */
 export const WEAPON = Object.fromEntries(WEAPONS.map((w, i) => [w.id, i])) as Record<WeaponId, number>;
 /** Weapons with a crosshair that can be put anywhere on the board. */
-const AIMED: number[] = [WEAPON.airstrike, WEAPON.fortify, WEAPON.teleport, WEAPON.implosion];
+const AIMED: number[] = [WEAPON.airstrike, WEAPON.fortify, WEAPON.teleport, WEAPON.implosion, WEAPON.flashbang];
 export const isAimed = (weapon: number) => AIMED.includes(weapon);
-export const DEFAULT_ORDER: number[] = WEAPONS.map((_, i) => i);
+/** On a screen that everybody shares, it would blind the one who throws it as well. */
+export const isOnlineOnly = (item: number) => item === WEAPON.flashbang;
+
+/** How many different weapons a player can carry at most, and which ones they are unless they choose. */
+export const LOADOUT_SIZE = 6;
+export const DEFAULT_LOADOUT: number[] = [WEAPON.bomb, WEAPON.gun, WEAPON.rocket, WEAPON.c4, WEAPON.airstrike, WEAPON.teleport];
 
 /** Items are numbered like the weapons (item 1 = gun ammo ...), plus one for bigger blasts. */
 export const ITEM_FLAME = WEAPONS.length;
@@ -93,6 +115,9 @@ export const ITEM_WEIGHTS: [item: number, weight: number][] = [
   [WEAPON.blocklayer, 8],
   [WEAPON.fortify, 6],
   [WEAPON.blockbuster, 5],
+  [WEAPON.kamikaze, 5],
+  [WEAPON.c4, 8],
+  [WEAPON.flashbang, 6],
 ];
 
 export const PLAYER_COLORS = [

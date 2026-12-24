@@ -83,6 +83,36 @@ export const SPRITES = {
      <path d="M22.5 11 A5 5 0 0 1 27.5 16 M22.5 21 A5 5 0 0 1 17.5 16" stroke="#c4b5fd" stroke-width="2" fill="none" stroke-linecap="round"/><circle cx="22.5" cy="16" r="1.9" fill="#f5f3ff"/>`,
     vertical('i', [0, '#a78bfa'], [1, '#6d28d9']),
   ),
+  kamikaze: svg(
+    `<path d="M16 0.8 L19.6 9 H12.4 Z M16 31.2 L12.4 23 H19.6 Z M0.8 16 L9 12.4 V19.6 Z M31.2 16 L23 19.6 V12.4 Z" fill="#f97316" stroke="${INK}" stroke-width="1.2" stroke-linejoin="round"/>
+     <path d="M7.2 7.2 L13 9.4 L9.4 13 Z M24.8 7.2 L22.6 13 L19 9.4 Z M7.2 24.8 L9.4 19 L13 22.6 Z M24.8 24.8 L19 22.6 L22.6 19 Z" fill="#fde047" stroke="${INK}" stroke-width="1" stroke-linejoin="round"/>
+     <circle cx="16" cy="16" r="8.2" fill="#fff7ed" stroke="${INK}" stroke-width="1.5"/>
+     <path d="M11 12.6 L14.2 15.8 M14.2 12.6 L11 15.8 M17.8 12.6 L21 15.8 M21 12.6 L17.8 15.8" stroke="${INK}" stroke-width="1.7" stroke-linecap="round"/>
+     <path d="M12.8 20.4 Q16 18 19.2 20.4" stroke="${INK}" stroke-width="1.6" fill="none" stroke-linecap="round"/>`,
+  ),
+  c4: svg(
+    `<path d="M22 11 C27.5 8 28 4.5 23.5 3.2 M10 11 C4.5 8 4 4.5 8.5 3.2" stroke="#dc2626" stroke-width="1.8" fill="none" stroke-linecap="round"/>
+     <rect x="3" y="8.5" width="26" height="18.5" rx="2.2" fill="url(#p)" stroke="${INK}" stroke-width="1.5"/>
+     <path d="M3.8 14.6 H28.2 M3.8 20.9 H28.2" stroke="#8d7b4a" stroke-width="1.1"/>
+     <path d="M7.6 9.2 V26.3 M24.4 9.2 V26.3" stroke="#334155" stroke-width="2.8"/>
+     <rect x="10.6" y="11.6" width="10.8" height="11.8" rx="1.4" fill="#1f2937" stroke="${INK}" stroke-width="1.2"/>
+     <rect x="12.4" y="13.4" width="7.2" height="4" fill="#052e16"/>
+     <path d="M13.6 14.4 V16.4 M15.4 14.4 V16.4 M16.6 14.4 H18.4 M16.6 16.4 H18.4" stroke="#4ade80" stroke-width="1"/>
+     <circle cx="13.8" cy="20.4" r="1.3" fill="#ef4444"/><circle cx="18" cy="20.4" r="1.3" fill="#94a3b8"/>`,
+    vertical('p', [0, '#efe3b4'], [1, '#bfab6e']),
+  ),
+  flashbang: svg(
+    `<g transform="rotate(24 16 16)">
+       <circle cx="9.4" cy="5.4" r="3" fill="none" stroke="#facc15" stroke-width="1.8"/>
+       <path d="M19 5.4 H24.6 L26.4 17" stroke="${INK}" stroke-width="4" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+       <path d="M19 5.4 H24.6 L26.4 17" stroke="#cbd5e1" stroke-width="2" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+       <rect x="12.2" y="2.6" width="7.6" height="6.6" rx="1.2" fill="#64748b" stroke="${INK}" stroke-width="1.3"/>
+       <rect x="9.4" y="8.6" width="13.2" height="20.6" rx="2.6" fill="url(#h)" stroke="${INK}" stroke-width="1.5"/>
+       <path d="M10.2 13.2 H21.8 M10.2 24.6 H21.8" stroke="#475569" stroke-width="1.6"/>
+       <g fill="${INK}"><circle cx="13" cy="17" r="1.25"/><circle cx="19" cy="17" r="1.25"/><circle cx="16" cy="20.8" r="1.25"/></g>
+     </g>`,
+    vertical('h', [0, '#e2e8f0'], [1, '#7c8ba1']),
+  ),
   flame: svg(
     `<path d="M16 2 C18 9 26 12 26 20 A10 10 0 0 1 6 20 C6 15 9 13.5 10 9.5 C12.5 11 13 13 13 14.5 C15.5 11 16.5 7 16 2 Z" fill="#ea580c" stroke="${INK}" stroke-width="1.4" stroke-linejoin="round"/>
      <path d="M16.4 12.5 C17.4 16.4 21.5 17.6 21.5 22 A5.5 5.5 0 0 1 10.5 22 C10.5 19.4 12.3 18.6 13 16.6 C14.2 17.4 14.6 18.4 14.6 19 C15.9 17.2 16.7 15 16.4 12.5 Z" fill="#fde047"/>`,

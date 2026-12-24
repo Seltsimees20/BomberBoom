@@ -21,6 +21,8 @@ export const hpOf = (t: number) => (t >= 7 ? t - 6 : t - 1);
 
 export interface Player {
   slot: number;
+  /** Players with the same number play together. Without teams it is their slot. */
+  team: number;
   name: string;
   color: string;
   alive: boolean;
@@ -35,7 +37,7 @@ export interface Player {
   /** Alone at their computer: one set of keys walks, the other looks around and aims. */
   freeLook: boolean;
   turnWait: number;
-  /** Aiming a crosshair at ax/ay. Without freeLook the player stands still meanwhile. */
+  /** There is a crosshair at ax/ay. Without freeLook the player stands still meanwhile. */
   aiming: boolean;
   ax: number;
   ay: number;
@@ -44,7 +46,8 @@ export interface Player {
   /** By weapon index. ammo[0] is how many bombs can be down at once. */
   ammo: number[];
   flame: number;
-  order: number[];
+  /** The weapons this player carries, in the order they are switched through. */
+  loadout: number[];
   /** Newest tick of the world this player had on screen (guests see it slightly late). */
   seen: number;
   respawnAt: number;
@@ -62,6 +65,16 @@ export interface Bomb {
   hot: boolean;
   /** Being dragged by a vortex, or sliding back onto the grid. */
   adrift: boolean;
+}
+
+/** C4 on the floor. Everybody can walk over it. */
+export interface Charge {
+  id: number;
+  x: number;
+  y: number;
+  owner: number;
+  /** Ticks left once something has set it off. Until then: Infinity. */
+  fuse: number;
 }
 
 export const ShotKind = { Bullet: 0, Rocket: 1, Blockbuster: 2, BlockLayer: 3, Carpet: 4 } as const;
@@ -83,7 +96,7 @@ export interface Shot {
   hit: number[];
 }
 
-export const StrikeKind = { Plane: 0, Implosion: 1, Fortify: 2 } as const;
+export const StrikeKind = { Plane: 0, Implosion: 1, Fortify: 2, Flash: 3 } as const;
 export type StrikeKind = (typeof StrikeKind)[keyof typeof StrikeKind];
 
 export interface Strike {
@@ -114,7 +127,7 @@ export interface Item {
   kind: number;
 }
 
-export type BlastKind = 'bomb' | 'rocket' | 'air';
+export type BlastKind = 'bomb' | 'rocket' | 'air' | 'kamikaze' | 'c4';
 export type DeathCause = BlastKind | 'gun' | 'left';
 
 /** A blast that players still have to be checked against, see Player.seen. */
@@ -133,6 +146,8 @@ export type GameEvent =
   | [type: 'hot', id: number, fuse: number]
   | [type: 'rest', id: number, x: number, y: number]
   | [type: 'bomb-', id: number]
+  | [type: 'c4', id: number, x: number, y: number, owner: number]
+  | [type: 'c4-', id: number]
   | [type: 'shot', id: number, kind: ShotKind, x: number, y: number, dir: Dir, owner: number]
   | [type: 'shot-', id: number]
   | [type: 'strike', strike: Strike]
@@ -140,29 +155,43 @@ export type GameEvent =
   | [type: 'strike-', id: number]
   | [type: 'fizzle', x: number, y: number]
   | [type: 'vortex', vortex: Vortex]
+  /** A flashbang went off. Who is blinded is up to each screen, see sight.ts. */
+  | [type: 'flash', x: number, y: number, by: number]
   | [type: 'blast', kind: BlastKind, tiles: number[], by: number]
   | [type: 'item', id: number, i: number, kind: number]
   | [type: 'item-', id: number, slot: number, i: number, kind: number]
   | [type: 'warp', slot: number, x0: number, y0: number, x1: number, y1: number]
   | [type: 'die', slot: number, by: number, cause: DeathCause, x: number, y: number]
   | [type: 'spawn', slot: number, x: number, y: number]
+  | [type: 'loadout', slot: number, loadout: number[]]
   | [type: 'end', winner: number];
 
 export interface World {
   tick: number;
   map: number;
   rules: Rules;
+  /** How many teams there are, 0 when everybody plays for themselves. */
+  teams: number;
+  /** Whether you can hurt your own team. */
+  friendlyFire: boolean;
+  /** People play on more than one screen, so that a flashbang makes sense. */
+  online: boolean;
   tiles: Uint8Array;
   players: Player[];
   bombs: Bomb[];
+  charges: Charge[];
   shots: Shot[];
   strikes: Strike[];
   vortexes: Vortex[];
   items: Item[];
   hazards: Hazard[];
+  /** Players who blow themselves up in the next tick, and where. */
+  leaps: { slot: number; x: number; y: number }[];
+  /** The last one who did, and which of the enemies that were alive then have not died of it (yet). */
+  kamikaze: { by: number; left: number[] } | null;
   /** Tiles that became free recently, and when. See isWalkable. */
   opened: Map<number, number>;
-  /** Winner's slot, -1 for a draw, null while playing. */
+  /** The team that has won, -1 for a draw, null while playing. */
   winner: number | null;
   /** Tick of the most recent death. */
   lastDeath: number;
@@ -178,16 +207,22 @@ export interface World {
 //   8 - 10   direction to look
 //   11 - 13  another direction to walk, for when the first one is blocked
 //   14       move the crosshair one tile in the direction to look
-//   16 - 25  the tile the mouse points at, counting from 1. With fire: a click on that tile
+//   16 - 25  the tile the mouse points at, counting from 1, as long as it is used to aim
+//   26 - 28  another direction to move the crosshair in, for two look keys at the same time
+// and for everybody:
+//   29       secondary fire
+// Bit 15 is taken: on its way to the host it says whether there is an upper half, see packets.ts.
 export const BTN_FIRE = 8;
 export const BTN_NEXT = 1 << 4;
 export const BTN_PREV = 2 << 4;
-/** Straight to the nth weapon in the player's own order, counting from 0. */
+/** Straight to the nth weapon of the player's loadout, counting from 0. */
 export const btnWeapon = (n: number) => (n + 3) << 4;
 export const btnLook = (dir: Dir) => dir << 8;
 export const btnElse = (dir: Dir) => dir << 11;
 export const BTN_STEP = 1 << 14;
 export const btnTile = (tile: number) => (tile + 1) << 16;
+export const btnStepToo = (dir: Dir) => dir << 26;
+export const BTN_SECOND = 1 << 29;
 
 export interface TickInput {
   btn: number;

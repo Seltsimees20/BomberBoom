@@ -1,8 +1,8 @@
-import { useEffect, useState, type DragEvent } from 'react';
+import { useEffect, useState } from 'react';
 import { app } from '../app/app';
 import { ACTIONS, DEFAULT_CONTROLS, keyAt, readControls, rebind, settings, type KeySlot } from '../app/settings';
 import { useStore } from '../app/store';
-import { DEFAULT_ORDER, WEAPONS } from '../game/constants';
+import { DEFAULT_LOADOUT, WEAPONS } from '../game/constants';
 import { keyName, type PlayerKeys } from '../input/keyboard';
 import { checkReach, type Reach } from '../net/check';
 import type { Route } from '../net/mailbox';
@@ -17,6 +17,7 @@ const ACTION_NAMES: Record<keyof PlayerKeys, string> = {
   left: 'Left',
   right: 'Right',
   action: 'Fire',
+  second: 'Secondary fire',
   prevWeapon: 'Weapon back',
   nextWeapon: 'Weapon next',
 };
@@ -94,7 +95,7 @@ function Controls({ capture }: { capture: Capture }) {
       </p>
       <p className="mb-4 border-l-4 border-yellow-600 pl-3 text-[10px] leading-5 text-gray-300">
         Alone at this computer, you walk with Player 1's keys, and look and aim with Player 2's or with the mouse. Walking
-        does not turn you. Both fire keys work, and so does a click.
+        does not turn you. Both fire keys work, and so does a click. Secondary fire sets off your C4: both keys or a right click.
       </p>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[540px] border-separate border-spacing-x-2 border-spacing-y-1.5 text-left text-[10px]">
@@ -130,7 +131,7 @@ function Controls({ capture }: { capture: Capture }) {
         </table>
       </div>
       <div className="mt-4 flex flex-wrap items-center gap-x-10 gap-y-2 border-t-4 border-gray-800 pt-4 text-[10px] text-gray-300">
-        {([['pause', 'Pause'], ['mute', 'Sound on or off']] as const).map(([global, label]) => (
+        {([['buy', 'Buy menu'], ['pause', 'Pause'], ['mute', 'Sound']] as const).map(([global, label]) => (
           <span key={global} className="flex items-center gap-4">
             {label}
             <KeyButton slot={{ global }} label={label} capture={capture} className="w-24" />
@@ -259,64 +260,93 @@ function Connection() {
   );
 }
 
+/** The loadout of each player at this computer: in which order, and with which keys. What is in it is
+ *  chosen in the buy menu. */
 function Weapons({ capture }: { capture: Capture }) {
-  const { order, controls } = useStore(settings);
+  const { loadouts, controls } = useStore(settings);
+  const [player, setPlayer] = useState(0);
+  const loadout = loadouts[player];
   const [dragging, setDragging] = useState<number | null>(null);
 
   const move = (from: number, to: number) => {
-    if (to < 0 || to >= order.length || from === to) return;
-    const next = [...order];
+    if (to < 0 || to >= loadout.length || from === to) return;
+    const next = [...loadout];
     next.splice(to, 0, ...next.splice(from, 1));
-    settings.update({ order: next });
-  };
-  const over = (e: DragEvent, index: number) => {
-    e.preventDefault();
-    if (dragging === null || dragging === index) return;
-    move(dragging, index);
-    setDragging(index);
+    settings.update({ loadouts: loadouts.map((old, i) => (i === player ? next : old)) });
   };
   const reset = () =>
-    settings.update({ order: DEFAULT_ORDER, controls: readControls({ ...controls, weapons: DEFAULT_CONTROLS.weapons }) });
+    settings.update({
+      loadouts: loadouts.map((old, i) => (i === player ? DEFAULT_LOADOUT : old)),
+      ...(player === 0 && { controls: readControls({ ...controls, weapons: DEFAULT_CONTROLS.weapons }) }),
+    });
 
   return (
-    <Panel title="Weapons" side={<Button onClick={reset}>Reset</Button>}>
-      <p className="mb-4 text-[10px] leading-5 text-gray-400">
-        {isTouch
-          ? 'Drag to change the order.'
-          : 'Drag to change the order. Each place has its own key, which picks that weapon at once. Click a key to change it.'}
-      </p>
+    <Panel title="Loadout" side={<Button onClick={reset}>Reset</Button>}>
+      {!isTouch && (
+        <div role="radiogroup" aria-label="Whose loadout" className="mb-4 grid grid-cols-4 gap-1.5">
+          {loadouts.map((_, i) => (
+            <button
+              key={i}
+              type="button"
+              role="radio"
+              aria-checked={i === player}
+              aria-label={`Player ${i + 1}`}
+              className={`tile-edge py-1.5 text-[10px] ${i === player ? 'border-yellow-600 bg-yellow-500 text-gray-950' : 'border-gray-800 bg-gray-700 text-white hover:bg-gray-600'}`}
+              onClick={() => {
+                app.click();
+                setPlayer(i);
+              }}
+            >
+              {`P${i + 1}`}
+            </button>
+          ))}
+        </div>
+      )}
+      {!isTouch && (
+        <p className="mb-3 text-[10px] leading-5 text-gray-400">
+          Drag to change the order.{player === 0 && ' Click a key to change it.'}
+        </p>
+      )}
       <ol className="grid gap-1.5">
-        {order.map((weapon, index) => (
+        {loadout.map((weapon, place) => (
           <li
             key={weapon}
             draggable
             onDragStart={(e) => {
               e.dataTransfer.effectAllowed = 'move';
               e.dataTransfer.setData('text/plain', WEAPONS[weapon].name);
-              setDragging(index);
+              setDragging(place);
             }}
-            onDragOver={(e) => over(e, index)}
+            onDragOver={(e) => {
+              e.preventDefault();
+              if (dragging === null || dragging === place) return;
+              move(dragging, place);
+              setDragging(place);
+            }}
             onDrop={(e) => e.preventDefault()}
             onDragEnd={() => setDragging(null)}
-            className={`flex cursor-grab items-center gap-2.5 border-2 px-2 py-1 text-[10px] ${
-              dragging === index ? 'border-yellow-400 bg-yellow-400/20' : 'border-gray-700 bg-gray-800'
+            className={`flex cursor-grab items-center gap-2 border-2 px-2 py-1 text-[10px] ${
+              dragging === place ? 'border-yellow-400 bg-yellow-400/20' : 'border-gray-700 bg-gray-800'
             }`}
           >
-            {!isTouch && (
-              <KeyButton slot={{ weapon: index }} label={`Weapon ${index + 1}, now ${WEAPONS[weapon].name}`} capture={capture} className="w-14 shrink-0 !bg-gray-950" />
-            )}
-            <Icon name={ICONS[weapon]} className="size-6 shrink-0" />
+            {!isTouch &&
+              (player === 0 ? (
+                <KeyButton slot={{ weapon: place }} label={`Weapon ${place + 1}, now ${WEAPONS[weapon].name}`} capture={capture} className="w-14 shrink-0 !bg-gray-950" />
+              ) : (
+                <span className="w-6 shrink-0 text-center text-gray-400">{place + 1}</span>
+              ))}
+            <Icon name={ICONS[weapon]} className="size-7 shrink-0" />
             <span className="min-w-0 flex-1 truncate">{WEAPONS[weapon].name}</span>
             {([['↑', -1, 'up'], ['↓', 1, 'down']] as const).map(([sign, step, word]) => (
               <button
                 key={word}
                 type="button"
                 aria-label={`Move ${WEAPONS[weapon].name} ${word}`}
-                disabled={index + step < 0 || index + step >= order.length}
-                className="grid size-7 shrink-0 place-items-center bg-gray-700 text-xs hover:bg-gray-600 disabled:opacity-30"
+                disabled={place + step < 0 || place + step >= loadout.length}
+                className="grid size-7 place-items-center bg-gray-700 text-xs hover:bg-gray-600 disabled:opacity-30"
                 onClick={() => {
                   app.click();
-                  move(index, index + step);
+                  move(place, place + step);
                 }}
               >
                 {sign}
@@ -325,6 +355,9 @@ function Weapons({ capture }: { capture: Capture }) {
           </li>
         ))}
       </ol>
+      <Button look="main" className="mt-4 w-full" onClick={() => app.openBuyMenu(player)}>
+        Buy menu
+      </Button>
     </Panel>
   );
 }

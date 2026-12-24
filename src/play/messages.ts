@@ -1,10 +1,10 @@
 // Messages on the reliable channel between the host and a guest, sent as JSON.
 
 import type { Rules } from '../game/modes';
-import type { Bomb, GameEvent, Item, Player, Shot, Strike, Vortex } from '../game/types';
+import type { Bomb, Charge, GameEvent, Item, Player, Shot, Strike, Vortex } from '../game/types';
 
 /** Bumped whenever old and new versions of the game could not play together. */
-export const PROTOCOL = 5;
+export const PROTOCOL = 6;
 
 export interface Seat {
   /** Stays the same for as long as this player is in the room. */
@@ -12,6 +12,9 @@ export interface Seat {
   name: string;
   /** 0 is the host, guests count up from 1. */
   computer: number;
+  /** Counts from 0. Below 0 there is none (yet). */
+  team: number;
+  /** Rounds won without teams. */
   wins: number;
 }
 
@@ -23,6 +26,11 @@ export interface Room {
   /** The game mode, and what the host has made of it. */
   mode: number;
   rules: Rules;
+  /** How many teams, 0 for none. */
+  teams: number;
+  friendlyFire: boolean;
+  /** Rounds won by each team. */
+  teamWins: number[];
   playing: boolean;
   seats: Seat[];
   /** Ids of the seats that play this round, in the order of the players in the game. */
@@ -37,9 +45,12 @@ export interface Room {
 export interface WorldCopy {
   tick: number;
   map: number;
+  teams: number;
+  friendlyFire: boolean;
   tiles: number[];
   players: Player[];
   bombs: Bomb[];
+  charges: Pick<Charge, 'id' | 'x' | 'y' | 'owner'>[];
   shots: Shot[];
   strikes: Strike[];
   vortexes: Vortex[];
@@ -58,6 +69,9 @@ export type FromHost =
 
 export type FromGuest =
   | { t: 'players'; count: number }
-  | { t: 'order'; order: number[] }
+  /** The weapons of each player at this computer. */
+  | { t: 'loadouts'; loadouts: number[][] }
+  /** One of their own players would like to change teams. */
+  | { t: 'team'; seat: number; team: number }
   | { t: 'reset' }
   | { t: 'bye' };

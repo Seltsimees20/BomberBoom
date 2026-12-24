@@ -40,8 +40,8 @@ export const COLUMN = 116;
 export const THUMB = 152;
 const TOOLS = 32;
 const RIVAL = 27;
-const WEAPON_COLUMN = 356; // name and 11 cells
-const WEAPON_GRID = 226; // name and 6 rows of 2
+const WEAPON_COLUMN = 244; // name and 7 cells
+const WEAPON_GRID = 164; // name and 4 rows of 2
 const TOP = 34;
 
 /** Whether a board with this size of tile fits, together with everything around it. */
@@ -66,8 +66,7 @@ function fits(kind: Arrangement, tile: number, scale: number, s: Situation) {
     width += 2 * (THUMB + GAP);
     height += TOP + GAP;
   } else {
-    const narrow = s.width < 640;
-    const bar = s.locals <= 1 ? (narrow ? 88 : 62) : 54 * (s.width < 1000 ? s.locals : Math.ceil(s.locals / 2));
+    const bar = s.locals <= 1 ? 66 : 54 * (s.width < 1000 ? s.locals : Math.ceil(s.locals / 2));
     height += TOP * scale + gap + bar * scale + gap;
     if (s.touch && s.locals > 0) height += THUMB + GAP;
   }

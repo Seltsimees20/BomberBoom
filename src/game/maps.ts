@@ -1,7 +1,7 @@
 import { BRICK_HP, CELLS, GRID_H as H, GRID_W as W } from './constants';
 import { FLOOR, WALL, brick } from './types';
 
-type Point = { x: number; y: number };
+export type Point = { x: number; y: number };
 /** Returns '#' wall, 'B' brick or ' ' floor for every tile inside the outer border. */
 type Layout = (x: number, y: number, random: () => number) => string;
 
@@ -121,7 +121,8 @@ export function clearSpawn(tiles: Uint8Array, at: Point, changed?: (i: number) =
   }
 }
 
-export function buildTiles(map: number, players: number, random: () => number): Uint8Array {
+/** `starts` is where players begin, which has to be free. */
+export function buildTiles(map: number, starts: Point[], random: () => number): Uint8Array {
   const tiles = new Uint8Array(CELLS);
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
@@ -129,6 +130,6 @@ export function buildTiles(map: number, players: number, random: () => number): 
       tiles[y * W + x] = c === '#' ? WALL : c === 'B' ? brick(BRICK_HP) : FLOOR;
     }
   }
-  for (const spawn of spawnsFor(map).slice(0, players)) clearSpawn(tiles, spawn);
+  for (const start of starts) clearSpawn(tiles, start);
   return tiles;
 }

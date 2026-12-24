@@ -4,9 +4,10 @@
 // simply a room that nobody else has joined.
 
 import { audio } from '../audio/audio';
-import { DEFAULT_ORDER, MAX_LOCAL, MAX_PLAYERS } from '../game/constants';
+import { DEFAULT_LOADOUT, MAX_LOCAL, MAX_PLAYERS } from '../game/constants';
 import { MAPS } from '../game/maps';
 import type { Rules } from '../game/modes';
+import { fillTeams, teamSize } from '../game/teams';
 import type { DeathCause, Dir, GameEvent } from '../game/types';
 import { Keyboard, type PlayerKeys } from '../input/keyboard';
 import { isTouch } from '../input/touch';
@@ -18,8 +19,9 @@ import { GuestSession } from '../play/guest';
 import { HostSession } from '../play/host';
 import { PROTOCOL, type FromGuest, type FromHost, type Room, type Seat } from '../play/messages';
 import type { Session } from '../play/session';
+import { blinded } from '../play/sight';
 import { Crier, RoomList, type ListedRoom, type OpenRoom, type Place } from './search';
-import { allSlots, isOrder, keyAt, rulesOf, settings } from './settings';
+import { allSlots, isLoadout, keyAt, rulesOf, settings } from './settings';
 import { Store } from './store';
 import { loadNewerVersion } from './update';
 
@@ -56,6 +58,8 @@ export interface AppState {
   menu: boolean;
   /** What the room browser shows. stuck: none of the services that carry the news is there. */
   rooms: { list: ListedRoom[]; status: 'looking' | 'ready' | 'stuck' };
+  /** The buy menu is open for this player at this computer, counting from 0. */
+  buying: number | null;
   /** Somebody who joined while this tab was in the background. */
   arrival: string | null;
 }
@@ -86,7 +90,11 @@ const code = () => Math.random().toString(36).slice(2, 8);
 const secret = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
 /** Where open rooms are made known. Different versions cannot play together. */
 const SQUARE = `bomberboom-rooms-${PROTOCOL}`;
-const withoutWins = (seats: Seat[]) => seats.map((seat) => ({ ...seat, wins: 0 }));
+const withoutWins = (room: Room): Room => ({
+  ...room,
+  seats: room.seats.map((seat) => ({ ...seat, wins: 0 })),
+  teamWins: room.teamWins.map(() => 0),
+});
 /** Someone who has the page open answers within this time. */
 const ANSWER_TIME = 6000;
 /** An invite keeps trying for this long, in case their page opens or wakes up. */
@@ -100,7 +108,8 @@ interface GuestComputer {
   /** Identifies this connection attempt in the mail. */
   id: string;
   link: Link<FromGuest, FromHost>;
-  order: number[];
+  /** One for each of the players there. */
+  loadouts: number[][];
   seated: boolean;
 }
 
@@ -139,6 +148,7 @@ class App {
       session: null,
       menu: false,
       rooms: { list: [], status: 'looking' },
+      buying: null,
       arrival: null,
     });
     this.mailbox = new Mailbox(
@@ -171,7 +181,7 @@ class App {
       document.title = invite ? `${invite.from} invites you!` : arrival ? `${arrival} joined you!` : 'BomberBoom';
       this.mindRooms();
     });
-    settings.subscribe(() => this.sendOrder());
+    settings.subscribe(() => this.sendLoadouts());
     setInterval(() => this.updatePings(), 2000);
     if (isTouch && 'wakeLock' in navigator) {
       addEventListener('pointerdown', () => (this.touched = performance.now()));
@@ -229,6 +239,38 @@ class App {
     this.state.update({ screen });
   }
 
+  // --- Buy menu -----------------------------------------------------------------
+
+  /** The game waits while the buy menu is open. Not online, where it would be in the way of others. */
+  private isWaiting = false;
+
+  /** For one of the players at this computer. In the lobby, in the settings, or during the game. */
+  openBuyMenu(player = 0) {
+    const { session } = this.s;
+    this.keyboard.clear();
+    if (session instanceof HostSession && !this.isOnline && !session.hud().paused) {
+      session.setPaused(true);
+      this.isWaiting = true;
+    }
+    this.state.update({ buying: player });
+  }
+
+  closeBuyMenu() {
+    const { session } = this.s;
+    if (this.isWaiting && session instanceof HostSession) session.setPaused(false);
+    this.isWaiting = false;
+    this.keyboard.clear();
+    this.state.update({ buying: null });
+  }
+
+  /** What our players carry has changed: tell the game, on this computer or at the host. */
+  private sendLoadouts() {
+    const { loadouts } = settings.get();
+    const { session } = this.s;
+    this.uplink?.link.send({ t: 'loadouts', loadouts });
+    if (session instanceof HostSession) session.setLoadouts(0, loadouts);
+  }
+
   // --- Username ---------------------------------------------------------------
 
   private typing: ReturnType<typeof setTimeout> | undefined;
@@ -268,7 +310,7 @@ class App {
     if (!name) return;
     const { room } = this.s;
     if (room && this.isHost && !this.isOnline && room.host !== name) {
-      this.setRoom({ ...room, host: name, seats: this.renumber(room.seats, name) });
+      this.setRoom({ ...room, host: name, seats: this.arrange(room.seats, { ...room, host: name }) });
     }
     if (this.invited) {
       const { host, code } = this.invited;
@@ -306,6 +348,9 @@ class App {
       map: 0,
       mode,
       rules: rulesOf(mode),
+      teams: 0,
+      friendlyFire: false,
+      teamWins: [],
       playing: false,
       seats: [],
       lineup: [],
@@ -314,22 +359,24 @@ class App {
       relayed: [],
     };
     this.state.update({ me: 0 });
-    this.setRoom({ ...room, seats: this.renumber([this.newSeat(0)], room.host) });
+    this.setRoom({ ...room, seats: this.arrange([this.newSeat(0)], room) });
   }
 
   private newSeat(computer: number): Seat {
-    return { id: this.counter++, name: '', computer, wins: 0 };
+    return { id: this.counter++, name: '', computer, team: -1, wins: 0 };
   }
 
-  /** Names seats after their computer: Martin, Martin 2 ... or Player 1, Player 2 ... */
-  private renumber(seats: Seat[], host = this.s.room?.host ?? '') {
+  /** Names seats after their computer: Martin, Martin 2 ... or Player 1, Player 2 ... Newcomers get
+   *  a team too, if there are teams. */
+  private arrange(seats: Seat[], { host, teams }: Room) {
     const count = new Map<number, number>();
-    return seats.map((seat) => {
+    const named = seats.map((seat) => {
       const n = (count.get(seat.computer) ?? 0) + 1;
       count.set(seat.computer, n);
       const name = seat.computer === 0 ? host : (this.guests.get(seat.computer)?.name ?? '');
       return { ...seat, name: name ? (n === 1 ? name : `${name} ${n}`) : `Player ${n}` };
     });
+    return fillTeams(named, teams);
   }
 
   /** Host only: changes the room and tells everyone. */
@@ -338,7 +385,7 @@ class App {
     for (const g of this.guests.values()) if (g.seated) g.link.send({ t: 'room', room });
   }
 
-  changeRoom(change: Partial<Pick<Room, 'map' | 'mode' | 'rules' | 'open'>>) {
+  changeRoom(change: Partial<Pick<Room, 'map' | 'mode' | 'rules' | 'open' | 'friendlyFire'>>) {
     if (!this.s.room || !this.isHost) return;
     this.setRoom({ ...this.s.room, ...change });
   }
@@ -355,6 +402,36 @@ class App {
     settings.update({ modes: settings.get().modes.map((old, mode) => (mode === room.mode ? rules : old)) });
     this.changeRoom({ rules: rulesOf(room.mode) });
   }
+
+  // --- Teams ---
+
+  /** Host only: so many teams, or 0 for none. Everybody is dealt out anew, one after the other. */
+  setTeams(teams: number) {
+    const { room } = this.s;
+    if (!room || !this.isHost || teams === room.teams) return;
+    const seats = fillTeams(room.seats.map((seat) => ({ ...seat, team: -1 })), teams);
+    this.setRoom({ ...room, teams, teamWins: Array.from({ length: teams }, () => 0), seats });
+  }
+
+  /** To a team with space. Everybody can do this with their own players, the host with all of them. */
+  changeTeam(seat: Seat, team: number) {
+    const { room } = this.s;
+    if (!room) return;
+    if (!this.isHost) return void this.uplink?.link.send({ t: 'team', seat: seat.id, team });
+    const isTeam = Number.isInteger(team) && team >= 0 && team < room.teams;
+    if (!isTeam || room.seats.filter((other) => other.team === team).length >= teamSize(room.teams)) return;
+    this.setRoom({ ...room, seats: room.seats.map((other) => (other.id === seat.id ? { ...other, team } : other)) });
+  }
+
+  /** Host only: two players trade places, which always works. */
+  swapTeams(a: Seat, b: Seat) {
+    const { room } = this.s;
+    if (!room || !this.isHost) return;
+    const teams = new Map([[a.id, b.team], [b.id, a.team]]);
+    this.setRoom({ ...room, seats: room.seats.map((seat) => ({ ...seat, team: teams.get(seat.id) ?? seat.team })) });
+  }
+
+  // --- Players ---
 
   /** Another player on this keyboard. */
   addLocalPlayer() {
@@ -387,14 +464,15 @@ class App {
     if (!room) return;
     // When somebody leaves, the score starts over.
     const gone = room.seats.some((old) => !seats.some((seat) => seat.id === old.id));
-    this.setRoom({ ...room, seats: this.renumber(gone ? withoutWins(seats) : seats) });
+    const next = { ...room, seats: this.arrange(seats, room) };
+    this.setRoom(gone ? withoutWins(next) : next);
   }
 
   /** Anybody in the room can do this. */
   resetScore() {
     const { room } = this.s;
     if (!room) return;
-    if (this.isHost) this.setRoom({ ...room, seats: withoutWins(room.seats) });
+    if (this.isHost) this.setRoom(withoutWins(room));
     else this.uplink?.link.send({ t: 'reset' });
   }
 
@@ -427,7 +505,7 @@ class App {
     }
     this.guests.clear();
     for (const id of [...this.openInvites.keys()]) this.closeInvite(id);
-    this.state.update({ room: null, me: 0, joining: null, sent: [] });
+    this.state.update({ room: null, me: 0, joining: null, sent: [], buying: null });
   }
 
   // --- Open rooms -----------------------------------------------------------------
@@ -472,8 +550,8 @@ class App {
   private get openRoom(): OpenRoom | null {
     const { room } = this.s;
     if (!room?.open || !this.isHost || !room.host) return null;
-    const { host, code, map, mode, playing, seats } = room;
-    return { host, code, map, mode, playing, players: seats.length, place: this.place };
+    const { host, code, map, mode, teams, playing, seats } = room;
+    return { host, code, map, mode, teams, playing, players: seats.length, place: this.place };
   }
 
   /** Runs after every change, and a few times per second while there is something to do. */
@@ -536,10 +614,18 @@ class App {
   play(map?: number) {
     let { room } = this.s;
     if (!room || !this.isHost) return;
+    if (room.teams && room.seats.length > 1 && new Set(room.seats.map((seat) => seat.team)).size < 2) {
+      this.toast('Everybody is in the same team. Somebody has to change.', true);
+      if (this.s.session) this.backToLobby();
+      return;
+    }
     this.endSession();
     room = { ...room, map: map ?? room.map, playing: true, lineup: room.seats.map((seat) => seat.id) };
 
-    const orders = new Map([...this.guests].map(([number, g]) => [number, g.order]));
+    const loadoutOf = (seat: Seat) => {
+      const player = room.seats.filter((other) => other.computer === seat.computer).indexOf(seat);
+      return (this.guests.get(seat.computer)?.loadouts ?? settings.get().loadouts)[player] ?? DEFAULT_LOADOUT;
+    };
     const slotsOf = (computer: number) => room.seats.flatMap((seat, slot) => (seat.computer === computer ? [slot] : []));
     this.round = (this.round + 1) & 255;
     const session = new HostSession({
@@ -548,10 +634,14 @@ class App {
       rules: room.rules,
       seats: room.seats.map((seat) => ({
         name: seat.name,
-        order: orders.get(seat.computer) ?? settings.get().order,
+        team: seat.team,
+        loadout: loadoutOf(seat),
         // Whoever has a keyboard to themselves gets the arrow keys to look around with.
         freeLook: slotsOf(seat.computer).length === 1,
       })),
+      teams: room.teams,
+      friendlyFire: room.friendlyFire,
+      online: room.seats.some((seat) => seat.computer !== 0),
       mine: slotsOf(0),
       seed: Math.floor(Math.random() * 2 ** 31),
       keys: (index) => this.readKeys(index, slotsOf(0).length === 1),
@@ -584,6 +674,7 @@ class App {
     this.stopClock?.();
     this.stopClock = null;
     audio.playMusic(null);
+    this.isWaiting = false;
     if (this.s.session) this.state.update({ session: null, menu: false });
   }
 
@@ -600,18 +691,33 @@ class App {
     this.keyboard.tap(`pick ${place}`);
   }
 
-  /** The mouse, or a finger, moved or clicked. See Keyboard.point. */
-  point(dir: Dir, tile: number | null, click: boolean) {
-    this.keyboard.point(dir, tile, click);
+  /** The mouse aims, see Keyboard. */
+  point(dir: Dir, tile: number | null) {
+    this.keyboard.point(dir, tile);
   }
 
   turn(dir: Dir) {
     this.keyboard.turn(dir);
   }
 
+  shoot(tile: number | null) {
+    this.keyboard.shoot(tile);
+  }
+
+  shootSecond() {
+    this.keyboard.shootSecond();
+  }
+
+  get followsMouse() {
+    return this.keyboard.followsMouse;
+  }
+
   private countWin(winner: number) {
     const { room } = this.s;
     if (!room || winner < 0) return;
+    if (room.teams) {
+      return this.setRoom({ ...room, teamWins: room.teamWins.map((wins, team) => (team === winner ? wins + 1 : wins)) });
+    }
     const id = room.lineup[winner];
     this.setRoom({ ...room, seats: room.seats.map((seat) => (seat.id === id ? { ...seat, wins: seat.wins + 1 } : seat)) });
   }
@@ -650,6 +756,14 @@ class App {
       case 'blast':
         audio.play('explosion');
         break;
+      case 'flash': {
+        audio.play('flashbang');
+        const frame = session?.frame(performance.now());
+        if (!frame) break;
+        const slots = blinded(frame, e[1], e[2], e[3]);
+        if (frame.players.some((p) => p.mine && slots.has(p.slot))) audio.play('ringing');
+        break;
+      }
       case 'item-':
         audio.play('powerUp');
         break;
@@ -680,6 +794,7 @@ class App {
       return;
     }
     if (e.target instanceof HTMLInputElement && e.target.type === 'text') return;
+    if (!e.code) return; // some phones do not say which key it was
     const { controls, muted } = settings.get();
     const { session, screen } = this.s;
 
@@ -688,7 +803,13 @@ class App {
       audio.play('uiClick');
       return;
     }
-    if (screen !== 'game' || !session || e.ctrlKey || e.metaKey) return;
+    if (e.code === controls.buy || (e.code === 'Escape' && this.s.buying !== null)) {
+      if (e.repeat || e.ctrlKey || e.metaKey) return;
+      if (this.s.buying !== null) this.closeBuyMenu();
+      else if (this.s.room && (screen === 'lobby' || screen === 'game')) this.openBuyMenu();
+      return;
+    }
+    if (screen !== 'game' || !session || this.s.buying !== null || e.ctrlKey || e.metaKey) return;
     // On the pause and result screens, a selected button works as usual. During play it must not
     // catch the fire key.
     const { paused, winner } = session.hud();
@@ -861,7 +982,7 @@ class App {
       },
       onClose: () => this.dropGuest(number),
     });
-    this.guests.set(number, { number, name, id: mail.id, link, order: DEFAULT_ORDER, seated: false });
+    this.guests.set(number, { number, name, id: mail.id, link, loadouts: [], seated: false });
     for (const s of [mail.s, ...(this.early.get(mail.id) ?? [])]) link.signal(s);
   }
 
@@ -871,7 +992,7 @@ class App {
     if (!guest || !room) return;
     guest.seated = true;
     this.setSent(guest.name, null);
-    const seats = this.renumber([...room.seats, this.newSeat(number)]);
+    const seats = this.arrange([...room.seats, this.newSeat(number)], room);
     guest.link.send({ t: 'welcome', you: number, room: { ...room, seats } });
     this.setRoom({ ...room, seats });
     if (document.hidden) this.state.update({ arrival: guest.name });
@@ -886,8 +1007,13 @@ class App {
     const guest = this.guests.get(number);
     if (!guest || !room) return;
     if (message.t === 'bye') this.dropGuest(number);
-    else if (message.t === 'order') {
-      if (isOrder(message.order)) guest.order = message.order;
+    else if (message.t === 'loadouts') {
+      if (!Array.isArray(message.loadouts) || !message.loadouts.every(isLoadout)) return;
+      guest.loadouts = message.loadouts;
+      if (this.s.session instanceof HostSession) this.s.session.setLoadouts(number, guest.loadouts);
+    } else if (message.t === 'team') {
+      const seat = room.seats.find((other) => other.id === message.seat && other.computer === number);
+      if (seat) this.changeTeam(seat, message.team);
     } else if (message.t === 'reset') {
       this.resetScore();
       this.toast(`${guest.name} reset the score.`);
@@ -967,16 +1093,12 @@ class App {
     this.toast(text, true);
   }
 
-  private sendOrder() {
-    this.uplink?.link.send({ t: 'order', order: settings.get().order });
-  }
-
   private fromHost(message: FromHost) {
     const { session } = this.s;
     switch (message.t) {
       case 'welcome':
         this.state.update({ room: message.room, me: message.you, joining: null, screen: 'lobby' });
-        this.sendOrder();
+        this.sendLoadouts();
         break;
       case 'room':
         this.state.update({ room: message.room });

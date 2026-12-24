@@ -1,4 +1,4 @@
-import { GRID_W } from '../src/game/constants';
+import { GRID_W, WEAPONS } from '../src/game/constants';
 import { createWorld, stepWorld } from '../src/game/engine';
 import { MAPS } from '../src/game/maps';
 import { MODES } from '../src/game/modes';
@@ -8,9 +8,13 @@ export const mapIndex = (name: string) => MAPS.findIndex((m) => m.name === name)
 
 export const rules = (mode: string) => MODES.find((m) => m.name === mode)!.rules;
 
-export function world(players = 2, { map = 'Empty Box', mode = 'Normal', seed = 1 } = {}) {
-  const seats = Array.from({ length: players }, (_, i) => ({ name: `P${i + 1}` }));
-  return createWorld(mapIndex(map), rules(mode), seats, seed);
+/** Every weapon there is, in the order of its number. More than a real player can carry. */
+export const EVERYTHING: number[] = WEAPONS.map((_, i) => i);
+
+/** Everybody carries everything. With teams, the players are dealt out one after the other. */
+export function world(players = 2, { map = 'Empty Box', mode = 'Normal', seed = 1, teams = 0, friendlyFire = false, online = false } = {}) {
+  const seats = Array.from({ length: players }, (_, i) => ({ name: `P${i + 1}`, team: i % teams, loadout: EVERYTHING }));
+  return createWorld(mapIndex(map), rules(mode), seats, seed, { teams, friendlyFire, online });
 }
 
 /** Runs ticks. `buttons(tick)` gives each player's input byte for that tick (tick counts from 0). */

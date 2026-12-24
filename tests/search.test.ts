@@ -21,7 +21,7 @@ const placeOf = (city: string): Place => {
   return { center, country, zone, echo: { frankfurt, oregon, singapore } };
 };
 const roomOf = (host: string, city = 'Tallinn', change: Partial<OpenRoom> = {}): OpenRoom => ({
-  host, code: 'abc123', map: 2, mode: 0, players: 1, playing: false, place: placeOf(city), ...change,
+  host, code: 'abc123', map: 2, mode: 0, teams: 0, players: 1, playing: false, place: placeOf(city), ...change,
 });
 const random = (seed: number) => () => (seed = (seed * 48271) % 2147483647) / 2147483647;
 
@@ -108,7 +108,7 @@ describe('the room browser', () => {
     const wrong: unknown[] = [
       null, 7, 'room', {}, { k: 'room' }, { ...good }, { k: 'room', ...good, host: '<b>x</b>' }, { k: 'room', ...good, host: 5 },
       { k: 'room', ...good, code: 'A B' }, { k: 'room', ...good, code: undefined }, { k: 'room', ...good, map: MAPS.length }, { k: 'room', ...good, map: 1.5 },
-      { k: 'room', ...good, map: -1 }, { k: 'room', ...good, mode: MODES.length }, { k: 'room', ...good, mode: '0' }, { k: 'room', ...good, players: 0 },
+      { k: 'room', ...good, map: -1 }, { k: 'room', ...good, mode: MODES.length }, { k: 'room', ...good, mode: '0' }, { k: 'room', ...good, teams: 1 }, { k: 'room', ...good, teams: undefined }, { k: 'room', ...good, players: 0 },
       { k: 'room', ...good, players: MAX_PLAYERS + 1 }, { k: 'room', ...good, playing: 'yes' }, { k: 'room', ...good, place: null }, { k: 'room', ...good, place: { center: 'TLL' } },
       { k: 'gone' }, { k: 'gone', host: {} },
     ];

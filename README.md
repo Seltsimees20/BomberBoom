@@ -1,6 +1,6 @@
 # BomberBoom
 
-A Bomberman-style arena game for 1 to 8 players. Play online with friends by username, join open rooms, or play with up to 4 people on one keyboard. There are 10 weapons, 14 maps, 5 modes and bomb chain reactions.
+A Bomberman-style arena game for 1 to 8 players. Play online with friends by username, join open rooms, or play with up to 4 people on one keyboard. There are 13 weapons, a buy menu to choose yours, 14 maps, 5 modes, teams and bomb chain reactions.
 
 Players connect straight to each other. You do not run a server, and nobody has to open ports. When a network blocks the direct way, a small relay on your own free Cloudflare account takes over.
 
@@ -157,37 +157,63 @@ To use another address, change `PROJECT: bomberboom` in `.github/workflows/deplo
 Pick a username. The game shows at once whether it is free or taken.
 
 - **With friends:** click **Play**, type a friend's username and click **Invite**. Your friend gets a pop-up and clicks **Join**. If they are not on the site yet, send them the link from **Copy link**.
-- **With anybody:** click **Rooms**. You see all open rooms, the nearest first, with their map, mode, number of players and ping. Click **Join**, or click **Make a room** so that others can join you. When a round is going on, you watch it and play from the next one.
+- **With anybody:** click **Rooms**. You see all open rooms, the nearest first, with their map, mode, teams, number of players and ping. Click **Join**, or click **Make a room** so that others can join you. When a round is going on, you watch it and play from the next one.
 
 Any lobby can be open or private: switch **Open room** on or off in it. Private means that only people you invite can join. Whoever you remove from a room can only come back when you invite them.
 
 If you are alone at your computer, online or in practice:
 
-| Walk | Look and aim | Fire | Weapons |
-| --- | --- | --- | --- |
-| W A S D | Mouse or arrow keys | Click, Space or Enter | `1` to `0`, or Q / E |
+| Walk | Look and aim | Fire | Secondary fire | Weapons | Buy menu |
+| --- | --- | --- | --- | --- | --- |
+| W A S D | Mouse or arrow keys | Click, Space or Enter | Right click, F or / | `1` to `6`, or Q / E | B |
 
-You start walking the moment you press a key. Walking never turns you: you keep looking where you aimed last, so you can shoot to one side while you walk another way. You look and shoot up, down, left or right, whichever is closest to the mouse. With the gun and everything that flies straight ahead, a crosshair shows what you would hit. With the airstrike, fortification, teleport and implosion, click on the spot you want. Hold two walking keys to turn at the next opening.
+You start walking the moment you press a key. Walking never turns you: you keep looking where you aimed last, so you can shoot to one side while you walk another way. Hold two walking keys to turn at the next opening.
 
-Several players at one keyboard each have their own keys, and there is no mouse and no crosshair for the gun. A tap turns you, holding the key walks.
+The crosshair is always where your mouse is. You look and shoot up, down, left or right, whichever is closest to it. Small dots show the way of your next shot, and a small square marks what it would hit. When you aim with the arrow keys instead, the crosshair itself is on that spot.
 
-| | Move | Fire | Previous / next weapon |
-| --- | --- | --- | --- |
-| Player 1 | W A S D | Space | Q / E |
-| Player 2 | Arrow keys | Enter | , / . |
-| Player 3 | I J K L | U | Y / O |
-| Player 4 | Number pad 8 4 5 6 | Number pad 0 | Number pad 7 / 9 |
+With the airstrike, fortification, teleport, implosion and flashbang you can aim anywhere. Their crosshair is there as soon as you hold the weapon. Move it with the mouse or with the arrow keys (two at once go diagonally). One click, or Space, fires.
 
-The number keys `1` to `0` pick a weapon at once: `1` is the first one in your list, `0` the tenth. They belong to the first player at the keyboard. You can also click a weapon, or tap it on a phone.
+Secondary fire sets off your C4, whatever you hold.
 
-Pause is `P` or `Esc`. Sound is off at first: press `M` or click the button to switch it on. All keys, also the ones for the weapons, and the order of the weapons can be changed in Settings. Phones and tablets get two pads on the screen: the left one walks, the right one looks and aims, and there too walking does not turn you. Use a current version of Chrome, Edge, Firefox or Safari.
+Several players at one keyboard each have their own keys, and there is no mouse and no crosshair for the gun. A tap turns you, holding the key walks. For the airstrike and its like, the first press of the fire key shows the crosshair, and the second one fires.
+
+| | Move | Fire | Secondary fire | Previous / next weapon |
+| --- | --- | --- | --- | --- |
+| Player 1 | W A S D | Space | F | Q / E |
+| Player 2 | Arrow keys | Enter | / | , / . |
+| Player 3 | I J K L | U | H | Y / O |
+| Player 4 | Number pad 8 4 5 6 | Number pad 0 | Number pad . | Number pad 7 / 9 |
+
+The number keys `1` to `6` pick a weapon at once. They belong to the first player at the keyboard. You can also click a weapon, or tap it on a phone.
+
+Pause is `P` or `Esc`. Sound is off at first: press `M` or click the button to switch it on. All keys can be changed in Settings, and so can the order of your weapons. Phones and tablets get two pads on the screen: the left one walks, the right one looks and aims, and there too walking does not turn you. Use a current version of Chrome, Edge, Firefox or Safari.
+
+### Loadout and buy menu
+
+You carry up to 6 of the 13 weapons. Choose them in the **buy menu**: press `B` in the lobby or during the game, or click the cart. Click a weapon to take it, click it again to put it back, or drag it into a slot. It also works with number keys: first the column, then the weapon, and if all slots are full, the slot.
+
+- Everybody at one keyboard has a loadout of their own. Click a name at the top of the menu.
+- During the first 10 seconds of a round (**buy time**) a change counts at once. You can only not trade in what you have already used. After that, it counts from the next round. In practice you can always change.
+- At one keyboard and in practice the game waits while the menu is open. Online it goes on.
+- If you would have nothing at all at the start (in Hard mode without the bomb), you get a bomb instead of your last weapon.
+- You only pick up power-ups for weapons that you carry. The others stay there for somebody else, and blocks never drop anything that nobody in the round carries.
+
+### Teams
+
+Next to **Teams** in the lobby, the host picks 2 teams of up to 4 players, 3 teams of up to 3, or 4 teams of 2. The last team with somebody alive wins, and the score counts for teams.
+
+- Click **Join** to change to another team, if there is space in it.
+- If it is full, the host can swap two players: click one of them, then the two arrows next to the other one. The host can also move players to a team with space.
+- **Friendly fire** is off at first: your team's shots go past you, and their explosions do not hurt you. Your own always do. The host can switch it on.
+
+### Modes and score
 
 The host picks the map and the mode in the lobby:
 
 | Mode | Everybody starts with | Drop chance |
 | --- | --- | --- |
 | Normal | The amounts in the table below | 80 % |
-| Infinite | 1 bomb. Everything else never runs out, so blocks only drop more bombs. | 10 % |
+| Infinite | 1 bomb and 3 flashbangs. Everything else never runs out, so blocks only drop more of these two. | 10 % |
 | Hard | 1 bomb and nothing else. Find the rest in the blocks. | 80 % |
 | Custom 1 and Custom 2 | Whatever you like. They come as a copy of Normal. | 80 % |
 
@@ -195,20 +221,25 @@ The drop chance is how often a broken block drops something. The host can change
 
 The score counts the rounds everybody has won. It starts over when somebody clicks **Reset score** or leaves.
 
-| Weapon | At the start (Normal) | Per pickup | What it does |
-| --- | --- | --- | --- |
-| Bomb | 1 at a time | +1 | Goes off after 3 seconds in a cross and sets off every other bomb it reaches. |
-| Gun | 25 | +10 | Breaks a brick in 5 shots. Sets off bombs. |
-| Rocket | 2 | +2 | Blows a 7 x 7 hole when it hits something or touches a player. One bullet from behind sets it off in mid-air. |
-| Blockbuster | 5 | +1 | Flies through everything and breaks every brick on its way. Strong bricks take two. |
-| Block layer | 1 | +5 | Leaves a row of bricks behind it. |
-| Carpet bomb | 1 | +1 | Leaves a row of live bombs behind it, until it touches a player. |
-| Airstrike | 1 | +1 | Aim it anywhere. Clears 9 x 9 tiles, even solid walls. |
-| Fortification | 1 | +1 | Aim it. Builds a thick ring of strong bricks. |
-| Teleport | 1 | +1 | Aim at a free tile and jump there. |
-| Implosion | 2 | +2 | Aim it. Pulls players and bombs in for 5 seconds. |
+| Weapon | At the start (Normal) | What it does |
+| --- | --- | --- |
+| Bomb | 1 at a time | Goes off after 3 seconds in a cross and sets off every other bomb it reaches. |
+| C4 | 2 | Lies on the floor, where the others can hardly see it. Clears 5 x 5 tiles when you press secondary fire, when anybody shoots it, or when another explosion reaches it. |
+| Kamikaze | 1 | Blows you up, with 5 x 5 tiles around you, even solid walls, and everything in all four directions up to the next wall. If it gets everybody else, you win. If not, the game goes on without you. |
+| Gun | 25 | Breaks a brick in 5 shots. Sets off bombs and C4. |
+| Rocket | 2 | Blows a 7 x 7 hole when it hits something or touches a player. One bullet from behind sets it off in mid-air. |
+| Blockbuster | 5 | Flies through everything and breaks every brick on its way. Strong bricks take two. |
+| Block layer | 1 | Leaves a row of bricks behind it. |
+| Carpet bomb | 1 | Leaves a row of live bombs behind it, until it touches a player. |
+| Airstrike | 1 | Aim it anywhere. Clears 9 x 9 tiles, even solid walls. |
+| Fortification | 1 | Aim it. Builds a thick ring of strong bricks. |
+| Teleport | 1 | Aim at a free tile and jump there. |
+| Implosion | 2 | Aim it. Pulls players and bombs in for 5 seconds. |
+| Flashbang | 2 | Only online. Blinds everybody who has a clear view of it for 2 to 4 seconds, whichever way they look, and the closer the longer. You too, if you can see it. |
 
-Everything that flies can be shot down with the gun or a rocket. A rocket explodes, all other missiles vanish. Only the plane of the airstrike flies too high.
+Every power-up gives you one more of what is on it: one bomb, one bullet, one rocket, or one tile more of blast.
+
+Everything that flies can be shot down with the gun or a rocket. A rocket explodes, everything else vanishes. Only the plane of the airstrike flies too high.
 
 ## How online play works
 
@@ -256,8 +287,10 @@ This has no relay, everything else works. `npm test` runs the tests: the game ru
 
 | What | Where |
 | --- | --- |
-| Speeds, damage, ammo per pickup, what drops, colours | `src/game/constants.ts` |
+| Speeds, damage, what drops, how much a power-up gives, number of slots, buy time, colours | `src/game/constants.ts` |
 | The modes as they come | `src/game/modes.ts` |
+| Teams: names, colours, who starts where | `src/game/teams.ts` |
+| What the buy menu says and in which column | `src/game/shop.ts` |
 | Whether rockets and airstrikes set off bombs too | `CHAIN_REACTION` in `src/game/constants.ts` |
 | Maps | `src/game/maps.ts` |
 | Pictures | `src/render/sprites.ts` |
@@ -283,7 +316,7 @@ This has no relay, everything else works. `npm test` runs the tests: the game ru
 - Keys no longer get stuck when the window loses focus, and work with Shift, Caps Lock and any language layout.
 - When you hold two directions, the one you pressed last wins.
 - Changing a key can no longer give one key two jobs, and changed keys no longer scroll the page.
-- Controls, volume, weapon order and username are remembered.
+- Controls, volume, loadouts and username are remembered.
 - The board and the menus fill any window, from a phone to a big monitor.
 - On The Tunnels, players can reach each other. Every strip used to be walled off.
 - With infinite ammo, bricks no longer drop items that do nothing.

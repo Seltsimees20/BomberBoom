@@ -1,4 +1,4 @@
-// The 19 sound effects. There are no sound files: each one is synthesized once when the sound
+// The sound effects. There are no sound files: each one is synthesized once when the sound
 // is first switched on, and kept. Playing a finished recording costs next to nothing, and no
 // browser can cut off the start of a very short one, such as a footstep.
 
@@ -43,12 +43,16 @@ const TONES: Partial<Record<SfxName, Tone>> = {
   blockPlace: { wave: 'sine', from: 250, to: 100, slide: 'exponential', volume: 0.3, length: 0.1 },
   projectileHit: { wave: 'square', from: 2000, volume: 0.15, length: 0.1 },
   airstrikeConfirm: { wave: 'sine', from: 1500, volume: 0.2, length: 0.1 }, // followed by a whoosh
+  placeC4: { wave: 'square', steps: [[1400, 0], [1900, 0.05]], volume: 0.06, length: 0.1 },
+  ringing: { wave: 'sine', from: 3400, volume: 0.07, length: 3 },
 };
 
 const BURSTS: Partial<Record<SfxName, Burst>> = {
   explosion: { length: 0.8, volume: 0.5, filter: 'lowpass', from: 1000, to: 100 },
   shootGun: { length: 0.1, volume: 0.3 },
   weaponEmpty: { length: 0.05, volume: 0.2, filter: 'bandpass', from: 4000 },
+  throw: { length: 0.22, volume: 0.25, filter: 'bandpass', from: 500, to: 1800 },
+  flashbang: { length: 0.45, volume: 0.4, filter: 'highpass', from: 700 },
 };
 
 const WHOOSH = { at: 0.1, length: 0.4 };

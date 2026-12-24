@@ -5,41 +5,62 @@ import { useRef, type PointerEvent, type ReactNode } from 'react';
 import { app } from '../app/app';
 import type { PlayerKeys } from '../input/keyboard';
 import { Glyph } from './Glyph';
+import { Icon } from './parts';
 
 export { isTouch } from '../input/touch';
 
 type Way = 'up' | 'down' | 'left' | 'right';
 
-/** Fire, and the previous and next weapon. `flat` puts them side by side, to save height. */
-export function FireButtons({ flat }: { flat?: boolean }) {
+/** Fire, and the previous and next weapon. `flat` puts them side by side, to save height. Whoever
+ *  carries C4 also gets a button to set it off. */
+export function FireButtons({ flat, c4 }: { flat?: boolean; c4: boolean }) {
+  const change = flat ? (c4 ? 'h-[38px] w-8' : 'h-20 w-8') : 'size-9';
   const previous = (
-    <Press key="previous" action="prevWeapon" label="Previous weapon" className={flat ? 'h-20 w-8' : 'size-9'}>
+    <Press key="previous" action="prevWeapon" label="Previous weapon" className={change}>
       {'<'}
     </Press>
   );
   const next = (
-    <Press key="next" action="nextWeapon" label="Next weapon" className={flat ? 'h-20 w-8' : 'size-9'}>
+    <Press key="next" action="nextWeapon" label="Next weapon" className={change}>
       {'>'}
     </Press>
   );
   const fire = (
-    <Press key="fire" action="action" label="Fire" className="size-20 max-w-[21vw] !border-red-900 !bg-red-700 text-xs">
+    <Press
+      key="fire"
+      action="action"
+      label="Fire"
+      className={`w-20 max-w-[21vw] !border-red-900 !bg-red-700 text-xs ${c4 && !flat ? 'h-14' : 'h-20'}`}
+    >
       Fire
+    </Press>
+  );
+  const second = c4 && (
+    <Press key="second" action="second" label="Set off C4" className={`grid place-items-center ${flat ? 'h-20 w-8' : 'h-9 w-20 max-w-[21vw]'}`}>
+      <Icon name="c4" className="size-6" />
     </Press>
   );
   return flat ? (
     <div className="flex shrink-0 gap-1">
-      {previous}
+      {c4 ? (
+        <div className="grid gap-1">
+          {previous}
+          {next}
+        </div>
+      ) : (
+        previous
+      )}
       {fire}
-      {next}
+      {second || next}
     </div>
   ) : (
-    <div className="grid shrink-0 justify-items-center gap-2">
+    <div className={`grid shrink-0 justify-items-center ${c4 ? 'gap-1' : 'gap-2'}`}>
       <div className="flex w-full justify-between">
         {previous}
         {next}
       </div>
       {fire}
+      {second}
     </div>
   );
 }

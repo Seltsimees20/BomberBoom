@@ -9,17 +9,23 @@ export interface Frame {
   tiles: Uint8Array;
   items: { id: number; i: number; kind: number }[];
   bombs: { x: number; y: number; fuse: number; hot: boolean; owner: number }[];
+  charges: { x: number; y: number; owner: number }[];
   shots: { kind: ShotKind; x: number; y: number; dir: Dir }[];
   strikes: { kind: StrikeKind; x: number; y: number; sx: number; sy: number; ex: number; ey: number; owner: number }[];
   vortexes: { x: number; y: number; left: number }[];
   blasts: { kind: BlastKind; tiles: number[]; age: number }[];
   players: FramePlayer[];
-  /** Where the next shot of the player at this computer goes, if there is only one. */
+  friendlyFire: boolean;
+  /** For the only player at this computer: where their next shot goes, and where their mouse is. */
   sight?: { slot: number; x: number; y: number };
+  pointer?: { slot: number; x: number; y: number };
+  /** The tiles that their kamikaze would reach. */
+  reach?: number[];
 }
 
 export interface FramePlayer {
   slot: number;
+  team: number;
   name: string;
   color: string;
   mine: boolean;
@@ -41,12 +47,18 @@ export interface Hud {
   paused: boolean;
   /** The host has gone quiet. */
   waiting: boolean;
+  /** Whole seconds in which the loadout can still be changed for this round. */
+  buyTime: number;
+  /** The team that has won, -1 for a draw. */
   winner: number | null;
+  /** How many teams there are, 0 when everybody plays for themselves. */
+  teams: number;
   players: HudPlayer[];
 }
 
 export interface HudPlayer {
   slot: number;
+  team: number;
   name: string;
   color: string;
   mine: boolean;
@@ -54,7 +66,7 @@ export interface HudPlayer {
   weapon: number;
   ammo: number[];
   flame: number;
-  order: number[];
+  loadout: number[];
   freeLook: boolean;
 }
 

@@ -2,14 +2,14 @@
 // connection with delay, jitter and packet loss, and checks that everybody sees the same game.
 
 import { describe, expect, it } from 'vitest';
-import { WEAPON } from '../src/game/constants';
+import { DEFAULT_LOADOUT, WEAPON } from '../src/game/constants';
 import { MAPS, isBorder } from '../src/game/maps';
-import { BTN_FIRE, BTN_NEXT, BTN_STEP, FLOOR, ShotKind, WALL, brick, btnElse, btnLook, btnTile, btnWeapon, type Dir, type GameEvent } from '../src/game/types';
+import { BTN_FIRE, BTN_NEXT, BTN_SECOND, BTN_STEP, FLOOR, ShotKind, WALL, brick, btnElse, btnLook, btnTile, btnWeapon, type Dir, type GameEvent } from '../src/game/types';
 import { decodeKeys, decodeSnapshot, encodeKeys, encodeSnapshot } from '../src/net/packets';
 import { GuestSession } from '../src/play/guest';
 import { HostSession } from '../src/play/host';
 import type { FromHost } from '../src/play/messages';
-import { DOWN, LEFT, at, mapIndex, rules, world } from './helpers';
+import { DOWN, EVERYTHING, LEFT, at, mapIndex, rules, world } from './helpers';
 
 interface Conditions {
   /** One way, in milliseconds. */
@@ -34,9 +34,12 @@ function player(seed: number, fire = 0.03) {
       dir = any() | btnElse(any()) | btnLook(any());
       left = 5 + Math.floor(rnd() * 40);
     }
-    return dir | (rnd() < 0.1 ? BTN_STEP : 0) | (rnd() < 0.1 ? btnTile(Math.floor(rnd() * 540)) : 0) | (rnd() < fire ? BTN_FIRE : 0) | (rnd() < fire / 2 ? (rnd() < 0.5 ? BTN_NEXT : btnWeapon(Math.floor(rnd() * 10))) : 0);
+    return dir | (rnd() < 0.1 ? BTN_STEP : 0) | (rnd() < 0.1 ? btnTile(Math.floor(rnd() * 540)) : 0) | (rnd() < fire ? BTN_FIRE : 0) | (rnd() < fire / 2 ? (rnd() < 0.5 ? BTN_NEXT : btnWeapon(Math.floor(rnd() * 12))) : 0) | (rnd() < fire / 9 ? BTN_SECOND : 0);
   };
 }
+
+/** Everything but the kamikaze, which would end every round within seconds. */
+const PEACEFUL = EVERYTHING.filter((weapon) => weapon !== WEAPON.kamikaze);
 
 class Table {
   now = 1000;
@@ -52,7 +55,7 @@ class Table {
     count: number,
     private net: Conditions,
     keys: (slot: number) => () => number,
-    options: { map?: string; mode?: string; seed?: number; freeLook?: (slot: number) => boolean } = {},
+    options: { map?: string; mode?: string; seed?: number; freeLook?: (slot: number) => boolean; loadout?: number[]; teams?: number; friendlyFire?: boolean } = {},
   ) {
     this.rnd = random(options.seed ?? 5);
     const hostKeys = keys(0);
@@ -61,7 +64,15 @@ class Table {
       map: mapIndex(options.map ?? 'Classic'),
       rules: rules(options.mode ?? 'Normal'),
       // Most people have a keyboard to themselves, some share one.
-      seats: Array.from({ length: count }, (_, i) => ({ name: `P${i}`, freeLook: (options.freeLook ?? ((slot) => slot % 3 !== 2))(i) })),
+      seats: Array.from({ length: count }, (_, i) => ({
+        name: `P${i}`,
+        freeLook: (options.freeLook ?? ((slot) => slot % 3 !== 2))(i),
+        loadout: options.loadout ?? PEACEFUL,
+        team: options.teams && i % options.teams,
+      })),
+      teams: options.teams,
+      friendlyFire: options.friendlyFire,
+      online: true,
       mine: [0],
       seed: options.seed ?? 5,
       keys: () => hostKeys(),
@@ -143,7 +154,7 @@ const NETWORKS: Record<string, Conditions> = {
 
 describe('packets', () => {
   it('survive the trip', () => {
-    const ticks = [{ seq: 70000, view: -3, btns: [1, 32767] }, { seq: 70001, view: 123456, btns: [btnTile(539) | 32767, btnTile(0) | 9] }];
+    const ticks = [{ seq: 70000, view: -3, btns: [1, 32767] }, { seq: 70001, view: 123456, btns: [btnTile(539) | 32767, btnTile(0) | 9 | BTN_SECOND] }, { seq: 70002, view: 1, btns: [BTN_SECOND | 1, 0] }];
     expect(decodeKeys(encodeKeys(3, ticks))).toEqual({ round: 3, ticks });
 
     const w = world(8, { mode: 'Infinite' });
@@ -181,6 +192,7 @@ describe('online games', () => {
         expect(seen.alive).toEqual(w.players.map((p) => p.alive));
         expect(seen.winner).toBe(w.winner);
         expect(seen.shots.size).toBe(w.shots.length);
+      expect(seen.charges.map((c: any) => [c.id, c.x, c.y, c.owner])).toEqual(w.charges.map((c) => [c.id, c.x, c.y, c.owner]));
         const me = seen.own[0].player;
         if (me.alive) expect([me.x, me.y, me.ammo]).toEqual([w.players[me.slot].x, w.players[me.slot].y, w.players[me.slot].ammo]);
       }
@@ -212,6 +224,7 @@ describe('online games', () => {
       expect(seen.items.map((it: any) => it.id).sort()).toEqual(w.items.map((it) => it.id).sort());
       expect(seen.bombs).toHaveLength(w.bombs.length);
       expect(seen.shots.size).toBe(w.shots.length);
+      expect(seen.charges.map((c: any) => [c.id, c.x, c.y, c.owner])).toEqual(w.charges.map((c) => [c.id, c.x, c.y, c.owner]));
       expect(seen.alive).toEqual(w.players.map((p) => p.alive));
       expect(seen.ghosts).toHaveLength(0);
     }
@@ -254,11 +267,18 @@ describe('online games', () => {
     expect(g.hud().players[1].alive).toBe(false);
   });
 
-  it('what you saw is what happened: deaths on your screen match the host', () => {
+  it.each([
+    ['without teams', {}],
+    ['with the kamikaze', { loadout: EVERYTHING }],
+    ['with what everybody carries at first', { loadout: DEFAULT_LOADOUT }],
+    ['in teams', { teams: 2 }],
+    ['in teams with friendly fire and the kamikaze', { teams: 2, friendlyFire: true, loadout: EVERYTHING }],
+  ])('what you saw is what happened: deaths on your screen match the host, %s', (_, options) => {
     let shown = 0;
     let wrong = 0;
+    const winners = new Set<number>();
     for (let seed = 1; seed <= 12; seed++) {
-      const table = new Table(4, NETWORKS['across Europe on wifi'], (slot) => player(slot * 7 + seed * 100, 0.05), { map: 'Open Arena', mode: 'Infinite', seed });
+      const table = new Table(4, NETWORKS['across Europe on wifi'], (slot) => player(slot * 7 + seed * 100, 0.05), { map: 'Open Arena', mode: 'Infinite', seed, ...options });
       table.play(20, () => {
         table.guests.forEach((g) => {
           const me = (g as any).own[0];
@@ -271,11 +291,16 @@ describe('online games', () => {
       for (const g of table.guests) {
         const me = (g as any).own[0];
         if (me.checked && table.host.world.players[me.player.slot].alive) wrong++;
+        expect(g.hud().winner).toBe(table.host.world.winner);
+        expect(g.hud().players.map((p) => p.alive)).toEqual(table.host.world.players.map((p) => p.alive));
       }
+      if (table.host.world.winner !== null) winners.add(table.host.world.winner);
     }
-    console.log(`deaths shown early: ${shown}, taken back: ${wrong}`);
+    console.log(`deaths shown early: ${shown}, taken back: ${wrong}, winners: ${[...winners].sort()}`);
     expect(shown).toBeGreaterThan(10);
     expect(wrong).toBe(0);
+    expect(winners.size).toBeGreaterThan(1);
+    if ('teams' in options) expect([-1, 0, 1]).toEqual(expect.arrayContaining([...winners]));
   });
 
   it('your screen answers a key in the same tick, however slow the connection', () => {
@@ -305,6 +330,27 @@ describe('online games', () => {
     expect(w.tiles[at(20, 1)]).toBe(FLOOR);
     expect(w.players[1].x).toBeLessThan(18);
     expect(Math.max(...table.corrections)).toBeLessThan(0.05);
+  });
+
+  it('the buy menu works for guests: at once in buy time, and everybody sees the same', () => {
+    const table = new Table(3, NETWORKS['across Europe on wifi'], () => () => 0, { map: 'Empty Box', loadout: DEFAULT_LOADOUT });
+    table.play(2);
+    const g = table.guests.find((other) => (other as any).own[0].player.slot === 1)!;
+    const carried = () => [table.host.world.players[1].loadout, ...table.guests.map((other) => other.hud().players[1].loadout)];
+    expect(g.hud().buyTime).toBe(10);
+    const next = [WEAPON.kamikaze, ...DEFAULT_LOADOUT.slice(1)];
+    table.host.setLoadouts(1, [next]);
+    table.play(0.5);
+    expect(carried()).toEqual([next, next, next]);
+    expect((g as any).own[0].player.loadout).toEqual(next);
+    expect(g.hud().players[1].weapon).toBe(WEAPON.gun); // the bomb it had in hand is gone
+    expect(g.hud().players[0].loadout).toEqual(DEFAULT_LOADOUT);
+    table.play(10);
+    expect([g.hud().buyTime, table.host.hud().buyTime]).toEqual([0, 0]);
+    table.host.setLoadouts(1, [DEFAULT_LOADOUT]);
+    table.host.setLoadouts(9, [DEFAULT_LOADOUT]); // somebody who is not there
+    table.play(0.5);
+    expect(carried()).toEqual([next, next, next]);
   });
 
   it('carries on when a guest leaves, and lets a late guest watch', () => {
@@ -341,6 +387,7 @@ describe('online games', () => {
       expect(seen.items.map((i: any) => i.id).sort()).toEqual(w.items.map((i) => i.id).sort());
       expect(seen.bombs).toHaveLength(w.bombs.length);
       expect(seen.shots.size).toBe(w.shots.length);
+      expect(seen.charges.map((c: any) => [c.id, c.x, c.y, c.owner])).toEqual(w.charges.map((c) => [c.id, c.x, c.y, c.owner]));
       expect(seen.alive).toEqual(w.players.map((p) => p.alive));
     }
   });

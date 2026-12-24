@@ -1,5 +1,6 @@
 import { app } from '../app/app';
 import { useStore } from '../app/store';
+import { BuyMenu } from './BuyMenu';
 import { Game } from './Game';
 import { Home } from './Home';
 import { Lobby } from './Lobby';
@@ -37,6 +38,7 @@ export function App() {
           <Home />
         </Arena>
       )}
+      <BuyMenu />
       <Popups />
     </>
   );

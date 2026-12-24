@@ -1,9 +1,10 @@
 // Paints the board on a canvas. The floor and bricks are kept as one finished picture and only
 // repainted where a tile changed, so a full board with 8 players stays smooth.
 
-import { AIRSTRIKE_RADIUS, BOMB_FUSE, CELLS, FORT_RADIUS, FORT_WALL, GRID_H, GRID_W, ITEM_FLAME, TPS, VORTEX_RADIUS, WEAPON, WEAPONS } from '../game/constants';
+import { AIRSTRIKE_RADIUS, BOMB_FUSE, CELLS, FORT_RADIUS, FORT_WALL, GRID_H, GRID_W, ITEM_FLAME, PICKUP, TPS, VORTEX_RADIUS, WEAPON, WEAPONS } from '../game/constants';
 import { DX, DY, FLOOR, ShotKind, StrikeKind, WALL, hpOf, isBrick, isFort, type BlastKind, type GameEvent } from '../game/types';
 import type { Frame, FramePlayer } from '../play/session';
+import { blinded, inView } from '../play/sight';
 import { HOT_BOMB, ICONS, SPRITES, angleOf, dataUrl, playerSvg } from './sprites';
 
 const FONT = '"Press Start 2P", monospace';
@@ -27,6 +28,18 @@ interface Ring {
   age: number;
   size: number;
 }
+
+/** The light of a flashbang, for a moment, on all the tiles it reaches. */
+interface Flare {
+  x: number;
+  y: number;
+  tiles: number[];
+  age: number;
+}
+const FLARE_TIME = 0.5;
+
+/** A blinded player sees nothing at first, and then more and more. */
+const BLIND_PART = 0.55;
 
 interface Label {
   x: number;
@@ -128,6 +141,8 @@ const FIRE: Record<BlastKind, [edge: string, middle: string, core: string]> = {
   bomb: ['#ea580c', '#facc15', '#fffbeb'],
   rocket: ['#b91c1c', '#f97316', '#fde68a'],
   air: ['#7f1d1d', '#dc2626', '#fca5a5'],
+  kamikaze: ['#be123c', '#fb923c', '#ffffff'],
+  c4: ['#9a3412', '#fb923c', '#fef3c7'],
 };
 
 export class Renderer {
@@ -140,6 +155,9 @@ export class Renderer {
   private particles: Particle[] = [];
   private rings: Ring[] = [];
   private labels: Label[] = [];
+  private flares: Flare[] = [];
+  /** Who cannot see anything at the moment: since when, and for how long. */
+  private blind = new Map<number, { from: number; time: number }>();
   private shake = 0;
   private lastTime = 0;
   private seconds = 0;
@@ -207,7 +225,7 @@ export class Renderer {
         break;
       }
       case 'blast':
-        this.shake = Math.min(1, this.shake + { bomb: 0.3, rocket: 0.55, air: 0.8 }[e[1]]);
+        this.shake = Math.min(1, this.shake + { bomb: 0.3, rocket: 0.55, air: 0.8, kamikaze: 1, c4: 0.5 }[e[1]]);
         this.scatter(e[2][0] % GRID_W, Math.floor(e[2][0] / GRID_W), ['#fde047', '#f97316'], 6, 7, 0.07, 0.5);
         break;
       case 'die': {
@@ -228,13 +246,19 @@ export class Renderer {
       case 'spawn':
         this.rings.push({ x: e[2], y: e[3], color: '#fff', age: 0, size: 1.3 });
         break;
+      case 'flash': {
+        const [, x, y, by] = e;
+        this.flares.push({ x, y, tiles: inView(frame.tiles, x, y), age: 0 });
+        for (const [slot, time] of blinded(frame, x, y, by)) this.blind.set(slot, { from: this.seconds, time });
+        break;
+      }
       case 'item-': {
         const [, , slot, i, kind] = e;
         const x = i % GRID_W;
         const y = Math.floor(i / GRID_W);
         this.scatter(x, y, ['#fde047', '#fff'], 7, 3.5, 0.06, 0.4);
         if (!frame.players[slot]?.mine) break;
-        const text = kind === ITEM_FLAME ? '+1 Blast' : `+${WEAPONS[kind].pickup} ${WEAPONS[kind].name}`;
+        const text = `+${PICKUP} ${WEAPONS[kind]?.name ?? 'Blast'}`;
         this.labels.push({ x, y, text, color: '#fde047', age: 0 });
         break;
       }
@@ -280,6 +304,7 @@ export class Renderer {
     ctx.drawImage(this.ground, 0, 0);
 
     this.paintItems(frame);
+    this.paintCharges(frame);
     this.paintBombs(frame);
     this.paintVortexes(frame);
     this.paintShots(frame);
@@ -288,6 +313,11 @@ export class Renderer {
     this.paintStrikes(frame);
     this.paintAims(frame);
     this.paintParticles(dt);
+    this.paintFlares(dt);
+    ctx.setTransform(1, 0, 0, 1, 0, 0); // when the board shakes, the mouse does not
+    const owner = frame.pointer && frame.players[frame.pointer.slot];
+    if (frame.pointer && owner) this.crosshair(frame.pointer.x, frame.pointer.y, owner.color);
+    this.paintBlindness(frame);
   }
 
   private paintGround(tiles: Uint8Array) {
@@ -321,6 +351,22 @@ export class Renderer {
       });
       const bob = this.calm ? 0 : Math.sin(this.seconds * 4 + item.id) * 0.03;
       this.put(plate, item.i % GRID_W, Math.floor(item.i / GRID_W) + bob);
+    }
+  }
+
+  /** C4 is meant to be overlooked. Only your own, and that of your team, is easy to find again. */
+  private paintCharges(frame: Frame) {
+    const { ctx, t } = this;
+    const mine = frame.players.filter((p) => p.mine);
+    const picture = this.sprite('c4', SPRITES.c4, 0.8);
+    for (const c of frame.charges) {
+      const isOurs = mine.length > 0 && mine.every((p) => p.team === frame.players[c.owner]?.team);
+      this.put(picture, c.x, c.y, { alpha: isOurs ? 0.7 : 0.13 });
+      if (!isOurs || Math.floor(this.seconds * 2) % 2) continue;
+      ctx.fillStyle = '#f87171';
+      ctx.beginPath();
+      ctx.arc((c.x + 0.44) * t, (c.y + 0.61) * t, t * 0.06, 0, Math.PI * 2);
+      ctx.fill();
     }
   }
 
@@ -519,8 +565,9 @@ export class Renderer {
       }
     }
     for (const s of frame.strikes) {
-      const angle = Math.atan2(s.ey - s.sy, s.ex - s.sx);
-      const [name, scale] = ([['airstrike', 1.7], ['implosion', 1.2], ['fortify', 1.2]] as const)[s.kind];
+      const isThrown = s.kind === StrikeKind.Flash;
+      const angle = isThrown ? this.seconds * 13 : Math.atan2(s.ey - s.sy, s.ex - s.sx);
+      const [name, scale] = ([['airstrike', 1.7], ['implosion', 1.2], ['fortify', 1.2], ['flashbang', 0.8]] as const)[s.kind];
       const picture = this.sprite(name, SPRITES[name], scale);
       if (!picture) continue;
       ctx.save();
@@ -549,17 +596,30 @@ export class Renderer {
 
   /** Faint dots along the way of the next shot, one per tile, up to the crosshair. */
   private dots(p: FramePlayer, to: { x: number; y: number }) {
-    const { ctx, t } = this;
     const dx = DX[p.dir];
     const dy = DY[p.dir];
-    const size = Math.max(2, Math.round(t * 0.1));
-    ctx.fillStyle = 'rgba(255,255,255,.45)';
     // Shots fly along the middle of a row or column, also when the player is between two of them.
     let x = Math.round(p.x) + dx;
     let y = Math.round(p.y) + dy;
     for (; (to.x - x) * dx + (to.y - y) * dy > 0.5; x += dx, y += dy) {
-      ctx.fillRect(Math.round((x + 0.5) * t - size / 2), Math.round((y + 0.5) * t - size / 2), size, size);
+      this.dot(x, y);
     }
+  }
+
+  private dot(x: number, y: number) {
+    const { ctx, t } = this;
+    const size = Math.max(2, Math.round(t * 0.1));
+    ctx.fillStyle = 'rgba(255,255,255,.45)';
+    ctx.fillRect(Math.round((x + 0.5) * t - size / 2), Math.round((y + 0.5) * t - size / 2), size, size);
+  }
+
+  /** Marks what the next shot will hit, while the crosshair itself is at the mouse. */
+  private target(x: number, y: number) {
+    const { ctx, t } = this;
+    ctx.strokeStyle = 'rgba(255,255,255,.75)';
+    ctx.lineWidth = Math.max(1.5, t * 0.06);
+    const size = t * 0.34;
+    ctx.strokeRect((x + 0.5) * t - size / 2, (y + 0.5) * t - size / 2, size, size);
   }
 
   /** Four arrows pointing at the tile. */
@@ -587,18 +647,24 @@ export class Renderer {
   private paintAims(frame: Frame) {
     const { ctx, t } = this;
     const shooter = frame.sight && frame.players[frame.sight.slot];
+    for (const i of frame.reach ?? []) this.dot(i % GRID_W, Math.floor(i / GRID_W));
     if (frame.sight && shooter) {
       this.dots(shooter, frame.sight);
-      this.crosshair(frame.sight.x, frame.sight.y, shooter.color);
+      if (frame.pointer) this.target(frame.sight.x, frame.sight.y);
+      else this.crosshair(frame.sight.x, frame.sight.y, shooter.color);
     }
     for (const p of frame.players) {
-      if (!p.alive || !p.aiming) continue;
+      if (!p.mine || !p.alive || !p.aiming) continue; // nobody else has to know
       const { ax: x, ay: y } = p;
       if (p.weapon === WEAPON.airstrike) {
         this.area(x, y, AIRSTRIKE_RADIUS, p.color, 0.8);
         this.crosshair(x, y, p.color);
       } else if (p.weapon === WEAPON.teleport) {
         this.crosshair(x, y, TELEPORT_COLOR);
+      } else if (p.weapon === WEAPON.flashbang) {
+        ctx.fillStyle = 'rgba(255,255,255,.13)'; // whoever is here would see it
+        for (const i of inView(frame.tiles, x, y)) ctx.fillRect((i % GRID_W) * t, Math.floor(i / GRID_W) * t, t, t);
+        this.crosshair(x, y, p.color);
       } else if (p.weapon === WEAPON.fortify) {
         this.area(x, y, FORT_RADIUS, p.color, 0.8);
         this.area(x, y, FORT_RADIUS - FORT_WALL, p.color, 0.5);
@@ -631,6 +697,65 @@ export class Renderer {
         ctx.restore();
       }
     }
+  }
+
+  private paintFlares(dt: number) {
+    const { ctx, t } = this;
+    this.flares = this.flares.filter((f) => (f.age += dt) < FLARE_TIME);
+    for (const f of this.flares) {
+      const left = (1 - f.age / FLARE_TIME) ** 2;
+      ctx.fillStyle = `rgba(255,255,255,${(this.calm ? 0.35 : 0.75) * left})`;
+      for (const i of f.tiles) ctx.fillRect((i % GRID_W) * t, Math.floor(i / GRID_W) * t, t, t);
+      const [x, y, r] = [(f.x + 0.5) * t, (f.y + 0.5) * t, t * (1.6 + 2.4 * f.age)];
+      const glow = ctx.createRadialGradient(x, y, 0, x, y, r);
+      glow.addColorStop(0, `rgba(255,255,255,${left})`);
+      glow.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = glow;
+      ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
+    }
+  }
+
+  /** Stars around the heads of others who are blinded. If it is somebody at this screen: no picture. */
+  private paintBlindness(frame: Frame) {
+    const { ctx, t } = this;
+    let white = 0;
+    for (const [slot, { from, time }] of this.blind) {
+      const p = frame.players[slot];
+      const past = (this.seconds - from) / time;
+      if (!p?.alive || past >= 1) {
+        this.blind.delete(slot);
+        continue;
+      }
+      if (p.mine) {
+        white = Math.max(white, past < BLIND_PART ? 1 : (1 - (past - BLIND_PART) / (1 - BLIND_PART)) ** 1.4);
+        continue;
+      }
+      ctx.fillStyle = '#fde047';
+      ctx.strokeStyle = '#0b0f17';
+      ctx.lineWidth = Math.max(1, t * 0.03);
+      for (let n = 0; n < 3; n++) {
+        const angle = this.seconds * 5 + (n * Math.PI * 2) / 3;
+        this.star((p.x + 0.5 + Math.cos(angle) * 0.42) * t, (p.y + 0.12 + Math.sin(angle) * 0.13) * t, t * 0.13);
+      }
+    }
+    if (white === 0) return;
+    ctx.globalAlpha = white;
+    ctx.fillStyle = this.calm ? '#9ca3af' : '#fff';
+    ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+    ctx.globalAlpha = 1;
+  }
+
+  private star(x: number, y: number, r: number) {
+    const { ctx } = this;
+    ctx.beginPath();
+    for (let n = 0; n < 10; n++) {
+      const angle = (n * Math.PI) / 5 - Math.PI / 2;
+      const reach = n % 2 ? r * 0.45 : r;
+      ctx.lineTo(x + Math.cos(angle) * reach, y + Math.sin(angle) * reach);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
   }
 
   private paintParticles(dt: number) {

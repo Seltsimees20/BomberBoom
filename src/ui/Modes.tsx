@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { app } from '../app/app';
 import { settings } from '../app/settings';
 import { useStore } from '../app/store';
-import { INFINITE, ITEM_FLAME, WEAPONS } from '../game/constants';
+import { INFINITE, ITEM_FLAME, WEAPONS, isOnlineOnly } from '../game/constants';
 import { MAX_START, MODES, minStart, type Rules } from '../game/modes';
 import type { Room } from '../play/messages';
 import { ICONS } from '../render/sprites';
@@ -104,12 +104,13 @@ export function Modes() {
         }
       >
         <h2 className="mb-3 text-[10px] text-gray-300">Everybody starts with</h2>
-        <ul className="grid grid-cols-[minmax(0,1fr)] gap-x-10 gap-y-2 sm:grid-flow-col sm:grid-cols-2 sm:grid-rows-6">
+        <ul className="grid grid-cols-[minmax(0,1fr)] gap-x-10 gap-y-2 sm:grid-flow-col sm:grid-cols-2 sm:grid-rows-7">
           {rules.start.map((amount, item) => (
             <li key={`${mode} ${item}`} className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1.5 bg-gray-800 px-3 py-1.5">
               <span className="flex min-w-[170px] flex-1 items-center gap-3 text-[10px] leading-4 text-white">
                 <Icon name={iconOf(item)} className="size-7 shrink-0" />
                 {nameOf(item)}
+                {isOnlineOnly(item) && <span className="text-gray-400">(online)</span>}
               </span>
               <Amount name={nameOf(item)} item={item} value={amount} onChange={(n) => set(item, n)} />
             </li>

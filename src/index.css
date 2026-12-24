@@ -5,6 +5,9 @@
   --color-soot: #1a1a1a;
 }
 
+/* A phone held sideways. */
+@custom-variant short (@media (max-height: 480px));
+
 @layer base {
   html {
     background: var(--color-soot);

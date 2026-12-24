@@ -1,7 +1,7 @@
 // Runs the real game. Used for local games (no guests) and by the player who hosts online.
 
 import { DT, TPS } from '../game/constants';
-import { createWorld, removePlayer, shotSpeed, stepWorld, strikeSpeed, type Seat } from '../game/engine';
+import { buyTime, changeLoadout, createWorld, removePlayer, shotSpeed, stepWorld, strikeSpeed, type GameOptions, type Seat } from '../game/engine';
 import type { Rules } from '../game/modes';
 import { strikePosition } from '../game/player';
 import { DX, DY, type GameEvent, type TickInput, type World } from '../game/types';
@@ -45,7 +45,7 @@ const UPDATE_EVERY_VIA_RELAY = 3;
 /** With no keys arriving for this long, a guest's player stands still but stays in the game. */
 const QUIET_TICKS = 15;
 
-export interface HostOptions {
+export interface HostOptions extends GameOptions {
   round: number;
   map: number;
   rules: Rules;
@@ -72,7 +72,7 @@ export class HostSession implements Session {
   constructor(private options: HostOptions) {
     this.round = options.round;
     this.map = options.map;
-    this.world = createWorld(options.map, options.rules, options.seats, options.seed);
+    this.world = createWorld(options.map, options.rules, options.seats, options.seed, options);
     this.world.tick = -COUNTDOWN_TICKS;
     this.movers = this.world.players.map((p) => new Mover(p.x, p.y, !options.mine.includes(p.slot)));
   }
@@ -105,14 +105,23 @@ export class HostSession implements Session {
     }
   }
 
+  /** From the buy menu of one of the computers, 0 is this one: a loadout for each player there. */
+  setLoadouts(computer: number, loadouts: number[][]) {
+    const slots = computer === 0 ? this.options.mine : (this.guests.get(computer)?.slots ?? []);
+    slots.forEach((slot, i) => loadouts[i] && this.publish(changeLoadout(this.world, slot, loadouts[i])));
+  }
+
   private copyWorld(): WorldCopy {
     const w = this.world;
     return {
       tick: w.tick,
       map: w.map,
+      teams: w.teams,
+      friendlyFire: w.friendlyFire,
       tiles: [...w.tiles],
       players: w.players,
       bombs: w.bombs,
+      charges: w.charges,
       shots: w.shots,
       strikes: w.strikes,
       vortexes: w.vortexes,
@@ -209,6 +218,7 @@ export class HostSession implements Session {
       tiles: w.tiles,
       items: w.items,
       bombs: w.bombs.map((b) => ({ x: b.x, y: b.y, fuse: b.fuse + 1 - alpha, hot: b.hot, owner: b.owner })),
+      charges: w.charges,
       shots: w.shots.map((s) => {
         const back = (1 - alpha) * shotSpeed(s.kind) * DT;
         return { kind: s.kind, dir: s.dir, x: s.x - DX[s.dir] * back, y: s.y - DY[s.dir] * back };
@@ -218,6 +228,7 @@ export class HostSession implements Session {
         .map((s) => ({ ...s, ...strikePosition(s, tick, strikeSpeed(s.kind)) })),
       vortexes: w.vortexes.filter((v) => w.tick <= v.t1).map((v) => ({ x: v.x, y: v.y, left: v.t1 - tick })),
       blasts: this.blasts.visible(tick),
+      friendlyFire: w.friendlyFire,
       players: w.players.map((p, i) => ({ ...p, ...this.movers[i].at(alpha), mine: this.options.mine.includes(p.slot) })),
     };
   }
@@ -228,9 +239,12 @@ export class HostSession implements Session {
       countdown: Math.max(0, -w.tick / TPS),
       paused: this.paused,
       waiting: false,
+      buyTime: Math.ceil(buyTime(w.players, w.tick)),
       winner: w.winner,
+      teams: w.teams,
       players: w.players.map((p) => ({
         slot: p.slot,
+        team: p.team,
         name: p.name,
         color: p.color,
         mine: this.options.mine.includes(p.slot),
@@ -238,13 +252,13 @@ export class HostSession implements Session {
         weapon: p.weapon,
         ammo: p.ammo,
         flame: p.flame,
-        order: p.order,
+        loadout: p.loadout,
         freeLook: p.freeLook,
       })),
     };
   }
 }
 
-/** Clicks that only matter to the person pressing the keys. */
-const isPrivate = (e: GameEvent): e is ['sfx', 'weaponSwitch' | 'weaponEmpty', number] =>
-  e[0] === 'sfx' && (e[1] === 'weaponSwitch' || e[1] === 'weaponEmpty');
+const PRIVATE = ['weaponSwitch', 'weaponEmpty', 'placeC4'] as const;
+/** Sounds that only matter to the person pressing the keys, or are nobody else's business. */
+const isPrivate = (e: GameEvent): e is ['sfx', (typeof PRIVATE)[number], number] => e[0] === 'sfx' && PRIVATE.some((name) => name === e[1]);
