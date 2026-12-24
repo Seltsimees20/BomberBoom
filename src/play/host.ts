@@ -2,6 +2,7 @@
 
 import { DT, TPS } from '../game/constants';
 import { createWorld, removePlayer, shotSpeed, stepWorld, strikeSpeed, type Seat } from '../game/engine';
+import type { Rules } from '../game/modes';
 import { strikePosition } from '../game/player';
 import { DX, DY, type GameEvent, type TickInput, type World } from '../game/types';
 import { decodeKeys, encodeSnapshot, type KeyTick } from '../net/packets';
@@ -21,6 +22,8 @@ import type { FromHost, WorldCopy } from './messages';
 export interface GuestPipe {
   send(message: FromHost): void;
   sendFast(data: ArrayBuffer): void;
+  /** Goes through the relay, where fewer messages are better. */
+  readonly viaRelay?: boolean;
 }
 
 interface Guest {
@@ -31,18 +34,21 @@ interface Guest {
   ack: number;
   received: number;
   quiet: number;
-  /** Event messages sent so far. */
+  /** Events waiting for the next update, and how many event messages went out so far. */
+  outbox: [tick: number, events: GameEvent[]][];
   sent: number;
 }
 
-const SNAPSHOT_EVERY = 2;
+/** Ticks from one update to the next. */
+const UPDATE_EVERY = 2;
+const UPDATE_EVERY_VIA_RELAY = 3;
 /** With no keys arriving for this long, a guest's player stands still but stays in the game. */
 const QUIET_TICKS = 15;
 
 export interface HostOptions {
   round: number;
   map: number;
-  infinite: boolean;
+  rules: Rules;
   seats: Seat[];
   /** Which slots are played on this keyboard. */
   mine: number[];
@@ -57,7 +63,6 @@ export class HostSession implements Session {
   readonly map: number;
   readonly world: World;
   private guests = new Map<number, Guest>();
-  private outbox: [tick: number, events: GameEvent[]][] = [];
   private movers: Mover[];
   private blasts = new BlastList();
   private last: number | null = null;
@@ -67,7 +72,7 @@ export class HostSession implements Session {
   constructor(private options: HostOptions) {
     this.round = options.round;
     this.map = options.map;
-    this.world = createWorld(options.map, options.infinite, options.seats, options.seed);
+    this.world = createWorld(options.map, options.rules, options.seats, options.seed);
     this.world.tick = -COUNTDOWN_TICKS;
     this.movers = this.world.players.map((p) => new Mover(p.x, p.y, !options.mine.includes(p.slot)));
   }
@@ -76,9 +81,7 @@ export class HostSession implements Session {
 
   /** Adds a guest. With no slots they just watch, for example when they join mid-round. */
   addGuest(id: number, pipe: GuestPipe, slots: number[]) {
-    // The copy below already contains what is still waiting to be sent, so send that first.
-    if (this.outbox.length > 0) this.sendUpdates();
-    this.guests.set(id, { pipe, slots, queue: [], ack: 0, received: 0, quiet: 0, sent: 0 });
+    this.guests.set(id, { pipe, slots, queue: [], ack: 0, received: 0, quiet: 0, outbox: [], sent: 0 });
     pipe.send({ t: 'start', round: this.round, mine: slots, world: this.copyWorld() });
     if (this.paused) pipe.send({ t: 'pause', on: true });
   }
@@ -107,7 +110,6 @@ export class HostSession implements Session {
     return {
       tick: w.tick,
       map: w.map,
-      infinite: w.infinite,
       tiles: [...w.tiles],
       players: w.players,
       bombs: w.bombs,
@@ -167,7 +169,9 @@ export class HostSession implements Session {
     w.players.forEach((p, i) => this.movers[i].step(p.x, p.y));
     this.publish(events);
 
-    if (w.tick % SNAPSHOT_EVERY === 0) this.sendUpdates();
+    for (const g of this.guests.values()) {
+      if (w.tick % (g.pipe.viaRelay ? UPDATE_EVERY_VIA_RELAY : UPDATE_EVERY) === 0) this.sendUpdate(g);
+    }
   }
 
   /** Shows events here and queues them for the guests. */
@@ -175,7 +179,7 @@ export class HostSession implements Session {
     if (events.length === 0) return;
     const w = this.world;
     const forGuests = events.filter((e) => !isPrivate(e));
-    if (this.guests.size > 0 && forGuests.length > 0) this.outbox.push([w.tick, forGuests]);
+    if (forGuests.length > 0) for (const g of this.guests.values()) g.outbox.push([w.tick, forGuests]);
     for (const e of events) {
       if (e[0] === 'blast') this.blasts.add(e[1], e[2], w.tick);
       if (isPrivate(e) && !this.options.mine.includes(e[2])) continue;
@@ -184,18 +188,13 @@ export class HostSession implements Session {
     }
   }
 
-  private sendUpdates() {
-    if (this.outbox.length > 0) {
-      const message: FromHost = { t: 'ev', round: this.round, list: this.outbox };
-      for (const g of this.guests.values()) {
-        g.pipe.send(message);
-        g.sent++;
-      }
-      this.outbox = [];
+  private sendUpdate(g: Guest) {
+    if (g.outbox.length > 0) {
+      g.pipe.send({ t: 'ev', round: this.round, list: g.outbox });
+      g.sent++;
+      g.outbox = [];
     }
-    for (const g of this.guests.values()) {
-      g.pipe.sendFast(encodeSnapshot(this.round, this.world, g.ack, g.sent, g.slots));
-    }
+    g.pipe.sendFast(encodeSnapshot(this.round, this.world, g.ack, g.sent, g.slots));
   }
 
   // --- Picture --------------------------------------------------------------
@@ -240,6 +239,7 @@ export class HostSession implements Session {
         ammo: p.ammo,
         flame: p.flame,
         order: p.order,
+        freeLook: p.freeLook,
       })),
     };
   }

@@ -4,10 +4,11 @@ import { settings } from '../app/settings';
 import { useStore } from '../app/store';
 import { MAX_LOCAL, MAX_PLAYERS, PLAYER_COLORS } from '../game/constants';
 import { MAPS, buildTiles, spawnsFor } from '../game/maps';
-import { keyName, type PlayerKeys } from '../input/keyboard';
+import { keyName, moveKeys } from '../input/keyboard';
 import { NAME_MAX, cleanName, isValidName } from '../net/mailbox';
 import type { Room, Seat } from '../play/messages';
 import { paintMap } from '../render/renderer';
+import { DropChance, ModePicker, StartLine } from './Modes';
 import { NameField } from './NameField';
 import { isTouch } from './TouchPad';
 import { Button, Face, Panel } from './parts';
@@ -18,6 +19,7 @@ export function Lobby() {
   const host = me === 0;
   const mine = room.seats.filter((seat) => seat.computer === me).length;
   const open = MAX_PLAYERS - room.seats.length;
+  const keys = !isTouch && <KeyHints count={mine} />; // goes where there is room
   return (
     <main className="@container flex w-full flex-col">
       <div className="grid flex-1 content-start items-start gap-5 @3xl:grid-cols-2">
@@ -33,6 +35,11 @@ export function Lobby() {
                 </li>
               )}
             </ul>
+            {room.seats.some((seat) => seat.wins > 0) && (
+              <Button className="mt-3 w-full" onClick={() => app.resetScore()}>
+                Reset score
+              </Button>
+            )}
             {!isTouch && (
               <Button
                 className="mt-3 w-full"
@@ -44,26 +51,12 @@ export function Lobby() {
             )}
           </Panel>
           <Invites room={room} />
+          {room.seats.length <= 4 && keys}
         </div>
         <div className="grid gap-5">
           <MapPanel room={room} host={host} />
-          <div className="flex items-center justify-between gap-4 border-4 border-gray-700 bg-gray-900 px-4 py-3">
-            <div>
-              <h2 className="text-xs text-yellow-300">Infinite ammo</h2>
-              <p className="text-[10px] leading-4 text-gray-400">Unlimited weapons and blasts.</p>
-            </div>
-            <Button
-              role="switch"
-              aria-checked={room.infinite}
-              aria-label="Infinite ammo"
-              disabled={!host}
-              look={room.infinite ? 'go' : 'stone'}
-              onClick={() => app.changeRoom({ infinite: !room.infinite })}
-            >
-              {room.infinite ? 'On' : 'Off'}
-            </Button>
-          </div>
-          {!isTouch && <KeyHints count={mine} />}
+          <ModePanel room={room} host={host} />
+          {room.seats.length > 4 && keys}
         </div>
       </div>
       {/* Stays in view on small screens, so starting never needs scrolling. */}
@@ -83,6 +76,18 @@ export function Lobby() {
   );
 }
 
+function ModePanel({ room, host }: { room: Room; host: boolean }) {
+  return (
+    <Panel title="Mode" side={host ? <Button onClick={() => app.go('modes')}>Change</Button> : undefined}>
+      <ModePicker room={room} host={host} />
+      <div className="mt-3 mb-3 border-b-4 border-gray-800 pb-3">
+        <StartLine rules={room.rules} />
+      </div>
+      <DropChance rules={room.rules} host={host} />
+    </Panel>
+  );
+}
+
 type SeatRowProps = { slot: number; seat: Seat; room: Room; me: number; mine: number; low: boolean };
 
 function SeatRow({ slot, seat, room, me, mine, low }: SeatRowProps) {
@@ -93,7 +98,7 @@ function SeatRow({ slot, seat, room, me, mine, low }: SeatRowProps) {
     seat.computer === 0 && first && room.seats.some((other) => other.computer !== 0)
       ? 'host'
       : seat.computer !== 0 && first && ping !== undefined
-        ? `${ping} ms`
+        ? `${ping} ms${room.relayed.includes(seat.computer) ? ', relay' : ''}`
         : '';
   const removable = seat.computer === 0 ? me === 0 && mine > 1 && !first : me === 0 || (own && !first);
   return (
@@ -253,27 +258,44 @@ function MapPanel({ room, host }: { room: Room; host: boolean }) {
   );
 }
 
-const move = (k: PlayerKeys) => [k.up, k.left, k.down, k.right].map(keyName);
-
 /** Which keys each player on this keyboard uses. */
 function KeyHints({ count }: { count: number }) {
   const { controls } = useStore(settings);
-  const sets = count === 1 ? controls.players.slice(0, 2) : controls.players.slice(0, count);
+  const sets = controls.players.slice(0, count);
+  const [walk, look] = controls.players;
   return (
     <Panel title={count === 1 ? 'Your keys' : 'Keys'} side={<Button onClick={() => app.go('settings')}>Change</Button>}>
       <ul className="grid gap-2 text-[10px] leading-4 text-gray-300">
-        {sets.map((keys, i) => (
-          <li key={i} className="flex flex-wrap gap-x-4 gap-y-1">
-            {count > 1 && <span className="text-yellow-200">{`P${i + 1}`}</span>}
-            {count === 1 && i === 1 && <span className="text-gray-500">or</span>}
-            <span>
-              Move <Keys names={move(keys)} />
-            </span>
-            <span>
-              Fire <Keys names={[keyName(keys.action)]} />
-            </span>
-          </li>
-        ))}
+        {count === 1 ? (
+          <>
+            <li className="flex flex-wrap gap-x-4 gap-y-1">
+              <span>
+                Walk <Keys names={moveKeys(walk)} />
+              </span>
+              <span>
+                Look and aim <Keys names={moveKeys(look)} />
+                or the mouse
+              </span>
+            </li>
+            <li>
+              Fire <Keys names={[keyName(walk.action)]} />
+              or <Keys names={[keyName(look.action)]} />
+              or click
+            </li>
+          </>
+        ) : (
+          sets.map((keys, i) => (
+            <li key={i} className="flex flex-wrap gap-x-4 gap-y-1">
+              <span className="text-yellow-200">{`P${i + 1}`}</span>
+              <span>
+                Move <Keys names={moveKeys(keys)} />
+              </span>
+              <span>
+                Fire <Keys names={[keyName(keys.action)]} />
+              </span>
+            </li>
+          ))
+        )}
         <li>
           Weapons <Keys names={[keyName(controls.weapons[0])]} />
           to <Keys names={[keyName(controls.weapons[9])]} />

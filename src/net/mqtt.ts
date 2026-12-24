@@ -1,9 +1,26 @@
-// A post office on top of a free public MQTT broker. A broker simply repeats every message to
-// whoever listens to a topic. There is no list of names, so a name is claimed by asking on its
-// topic: "is anyone here?" Since anybody can listen in, topics are hashed and messages are
-// encrypted with a key made from the receiver's address.
+// A post office on top of a free public MQTT broker, or this site's own notice board. Both simply
+// repeat every message to whoever listens to its topic. There is no list of names, so a name is
+// claimed by asking on its topic: "is anyone here?" Since anybody can listen in, topics are
+// hashed and messages are encrypted with a key made from the receiver's address.
 
 import type { Office, OfficeEvents } from './office';
+import { hasRelay, relayUrl } from './relay';
+
+/** Repeats every message on a topic to whoever listens to that topic. */
+interface Exchange {
+  /** Settles when it lets us in, or cannot be reached. */
+  readonly ready: Promise<void>;
+  readonly open: boolean;
+  listen(topic: string): Promise<boolean>;
+  leave(topic: string): void;
+  publish(topic: string, payload: Uint8Array): void;
+  close(): void;
+}
+
+type OnMessage = (topic: string, payload: Uint8Array<ArrayBuffer>) => void;
+
+/** Instead of a broker's address: the notice board in relay/worker.js. */
+export const OWN_BOARD = 'own board';
 
 const CONNECT_TIME = 8000;
 const ANSWER_TIME = 1200;
@@ -33,8 +50,7 @@ const PUBLISH = 3;
 const SUBACK = 9;
 
 /** Just enough of MQTT 3.1.1: connect, listen to a topic, stop listening, publish. */
-class Broker {
-  /** Settles when the broker lets us in, or cannot be reached. */
+class Broker implements Exchange {
   readonly ready: Promise<void>;
   open = true;
   private socket: WebSocket;
@@ -43,7 +59,7 @@ class Broker {
   private lastId = 0;
   private asked = new Map<number, (ok: boolean) => void>();
 
-  constructor(url: string, onMessage: (topic: string, payload: Uint8Array<ArrayBuffer>) => void, onClosed: () => void) {
+  constructor(url: string, onMessage: OnMessage, onClosed: () => void) {
     this.socket = new WebSocket(url, 'mqtt');
     this.socket.binaryType = 'arraybuffer';
     this.ready = new Promise((welcome, refuse) => {
@@ -133,6 +149,76 @@ class Broker {
   }
 }
 
+/** The same on this site's own notice board, see relay/worker.js. */
+class OwnBoard implements Exchange {
+  readonly ready: Promise<void>;
+  open = true;
+  private socket: WebSocket | null = null;
+  private ping: ReturnType<typeof setInterval> | undefined;
+  private asked = new Map<string, (ok: boolean) => void>();
+
+  constructor(onMessage: OnMessage, onClosed: () => void) {
+    this.ready = hasRelay().then((yes) => {
+      if (!yes || !this.open) throw new Error('no board here');
+      return new Promise((welcome, refuse) => {
+        const giveUp = setTimeout(() => this.close(), CONNECT_TIME);
+        const socket = new WebSocket(relayUrl({}, true));
+        this.socket = socket;
+        socket.binaryType = 'arraybuffer';
+        socket.onopen = () => {
+          clearTimeout(giveUp);
+          this.ping = setInterval(() => socket.send('ping'), KEEP_ALIVE * 1000);
+          welcome();
+        };
+        socket.onmessage = ({ data }) => {
+          if (typeof data === 'string') {
+            if (data[0] !== '+') return;
+            this.asked.get(data.slice(1))?.(true);
+            this.asked.delete(data.slice(1));
+            return;
+          }
+          const bytes = new Uint8Array(data as ArrayBuffer);
+          const start = 1 + bytes[0];
+          onMessage(new TextDecoder().decode(bytes.slice(1, start)), bytes.slice(start));
+        };
+        socket.onclose = () => {
+          this.open = false;
+          clearTimeout(giveUp);
+          clearInterval(this.ping);
+          for (const answer of this.asked.values()) answer(false);
+          this.asked.clear();
+          refuse(new Error('closed'));
+          onClosed();
+        };
+      });
+    });
+    this.ready.catch(() => (this.open = false));
+  }
+
+  private write(data: string | Uint8Array<ArrayBuffer>) {
+    if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(data);
+  }
+
+  listen(topic: string) {
+    this.write(`+${topic}`);
+    return new Promise<boolean>((resolve) => this.asked.set(topic, resolve));
+  }
+
+  leave(topic: string) {
+    this.write(`-${topic}`);
+  }
+
+  publish(topic: string, payload: Uint8Array) {
+    const name = text.encode(topic);
+    this.write(Uint8Array.from([name.length, ...name, ...payload]));
+  }
+
+  close() {
+    this.open = false;
+    this.socket?.close();
+  }
+}
+
 interface Box {
   topic: string;
   key: CryptoKey;
@@ -156,13 +242,16 @@ async function makeBox(address: string): Promise<Box> {
   return { topic: `bomberboom/3/${topic.join('')}`, key };
 }
 
-type Note = { k: 'who' | 'here'; session: string } | { k: 'mail'; from: string; body: string };
+type Note = { k: 'who' | 'here'; session: string } | { k: 'mail'; from: string; body: string } | { k: 'shout'; body: string };
 
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 export class MqttOffice implements Office {
-  private broker: Broker | null = null;
+  private broker: Exchange | null = null;
   private box: Box | null = null;
+  /** The topic everybody listens to who is looking for a game. */
+  private square = '';
+  private squareBox: Box | null = null;
   private address = '';
   private session = '';
   private state: 'closed' | 'asking' | 'mine' = 'closed';
@@ -200,6 +289,7 @@ export class MqttOffice implements Office {
       }
       if (!current()) return;
       this.state = 'mine';
+      if (this.squareBox) void broker.listen(this.squareBox.topic); // again, if the connection is new
       this.events.onState('mine');
     } catch {
       if (current()) this.down();
@@ -208,15 +298,13 @@ export class MqttOffice implements Office {
 
   private connect() {
     if (this.broker?.open) return this.broker;
-    const broker: Broker = new Broker(
-      this.url,
-      (topic, payload) => void this.receive(topic, payload),
-      () => {
-        if (this.broker !== broker) return;
-        this.broker = null;
-        if (this.state !== 'closed') this.down();
-      },
-    );
+    const onMessage: OnMessage = (topic, payload) => void this.receive(topic, payload);
+    const onClosed = () => {
+      if (this.broker !== broker) return;
+      this.broker = null;
+      if (this.state !== 'closed') this.down();
+    };
+    const broker: Exchange = this.url === OWN_BOARD ? new OwnBoard(onMessage, onClosed) : new Broker(this.url, onMessage, onClosed);
     return (this.broker = broker);
   }
 
@@ -235,8 +323,9 @@ export class MqttOffice implements Office {
   }
 
   private async receive(topic: string, payload: Uint8Array<ArrayBuffer>) {
-    const { box, run } = this;
-    if (!box || box.topic !== topic) return;
+    const { run } = this;
+    const box = [this.box, this.squareBox].find((b) => b?.topic === topic);
+    if (!box) return;
     let note: Note;
     try {
       const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: payload.slice(0, 12) }, box.key, payload.slice(12));
@@ -245,7 +334,10 @@ export class MqttOffice implements Office {
       return;
     }
     if (run !== this.run) return;
-    if (note.k === 'mail') this.events.onMail(note.from, note.body);
+    if (box === this.squareBox) {
+      if (note.k === 'shout') this.events.onShout?.(note.body);
+    } else if (note.k === 'shout') return;
+    else if (note.k === 'mail') this.events.onMail(note.from, note.body);
     else if (note.session === this.session) return;
     else if (note.k === 'here') {
       if (this.state !== 'asking') return;
@@ -259,6 +351,22 @@ export class MqttOffice implements Office {
 
   send(to: string, body: string) {
     void this.post(to, { k: 'mail', from: this.address, body });
+  }
+
+  async gather(square: string) {
+    if (square === this.square) return;
+    if (this.squareBox) this.broker?.leave(this.squareBox.topic);
+    this.square = square;
+    this.squareBox = null;
+    if (!square) return;
+    const box = await boxFor(square);
+    if (square !== this.square) return;
+    this.squareBox = box;
+    if (this.state === 'mine') void this.broker?.listen(box.topic);
+  }
+
+  shout(body: string) {
+    if (this.square) void this.post(this.square, { k: 'shout', body });
   }
 
   close() {

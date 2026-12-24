@@ -19,7 +19,6 @@ import {
   GRID_W,
   HIT_DISTANCE,
   INFINITE,
-  ITEM_CHANCE,
   ITEM_FLAME,
   ITEM_WEIGHTS,
   LAYER_INTERVAL,
@@ -29,14 +28,17 @@ import {
   RESPAWN_TICKS,
   ROCKET_RADIUS,
   ROCKET_SPEED,
+  STRIKE_LAUNCH_TICKS,
   STRIKE_MISSILE_SPEED,
+  TOUCH_DISTANCE,
   VORTEX_TICKS,
   WALK_SPEED,
   WEAPON,
   WEAPONS,
 } from './constants';
 import { MAPS, buildTiles, clearSpawn, isBorder, spawnsFor } from './maps';
-import { bombOn, dragBomb, stepPlayer, tileAt, vortexPull, type Actions } from './player';
+import type { Rules } from './modes';
+import { bombOn, dragBomb, stepPlayer, strikePosition, tileAt, vortexPull, type Actions } from './player';
 import {
   DX,
   DY,
@@ -66,6 +68,7 @@ export const MAX_LAG = 30;
 export interface Seat {
   name: string;
   order?: number[];
+  freeLook?: boolean;
 }
 
 export const strikeSpeed = (kind: StrikeKind) => (kind === StrikeKind.Plane ? PLANE_SPEED : STRIKE_MISSILE_SPEED);
@@ -81,11 +84,11 @@ function nextRandom(w: World) {
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 }
 
-export function createWorld(map: number, infinite: boolean, seats: Seat[], seed: number): World {
+export function createWorld(map: number, rules: Rules, seats: Seat[], seed: number): World {
   const w: World = {
     tick: 0,
     map,
-    infinite,
+    rules,
     tiles: new Uint8Array(CELLS),
     players: [],
     bombs: [],
@@ -113,15 +116,15 @@ export function createWorld(map: number, infinite: boolean, seats: Seat[], seed:
     ty: spawns[slot].y,
     moving: false,
     dir: 2,
+    freeLook: seat.freeLook ?? false,
     turnWait: 0,
     aiming: false,
     ax: 0,
     ay: 0,
     aimWait: 0,
-    weapon: WEAPON.bomb,
-    // Bombs always start at one, even with infinite ammo.
-    ammo: WEAPONS.map((weapon, i) => (infinite && i !== WEAPON.bomb ? INFINITE : weapon.start)),
-    flame: infinite ? INFINITE : 1,
+    weapon: [WEAPON.bomb, ...(seat.order ?? DEFAULT_ORDER)].find((weapon) => rules.start[weapon] > 0) ?? WEAPON.bomb,
+    ammo: rules.start.slice(0, WEAPONS.length),
+    flame: rules.start[ITEM_FLAME],
     order: seat.order ?? DEFAULT_ORDER,
     seen: 0,
     respawnAt: 0,
@@ -168,14 +171,15 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
 
   const breakBrick = (i: number) => {
     setTile(i, FLOOR);
-    if (nextRandom(w) >= ITEM_CHANCE) return;
-    let roll = nextRandom(w) * ITEM_WEIGHTS.reduce((sum, [, weight]) => sum + weight, 0);
-    const kind = ITEM_WEIGHTS.find(([, weight]) => (roll -= weight) < 0)?.[0] ?? WEAPON.bomb;
-    // With infinite ammo only extra bombs do anything, so nothing else drops.
-    if (w.infinite && kind !== WEAPON.bomb) return;
+    if (nextRandom(w) * 100 >= w.rules.drops) return;
+    // More of something that never runs out would be no use to anybody.
+    const useful = ITEM_WEIGHTS.filter(([kind]) => w.rules.start[kind] < INFINITE);
+    let roll = nextRandom(w) * useful.reduce((sum, [, weight]) => sum + weight, 0);
+    const found = useful.find(([, weight]) => (roll -= weight) < 0);
+    if (!found) return;
     const id = w.nextId++;
-    w.items.push({ id, i, kind });
-    events.push(['item', id, i, kind]);
+    w.items.push({ id, i, kind: found[0] });
+    events.push(['item', id, i, found[0]]);
   };
 
   const hurt = (tiles: number[], amount: number) => {
@@ -195,9 +199,18 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
     events.push(['die', p.slot, by, cause, p.x, p.y]);
   };
 
+  /** Something that was flying is gone, without an explosion. */
+  const fizzle = (x: number, y: number) => events.push(['sfx', 'projectileHit', -1], ['fizzle', x, y]);
+
   const blast = (kind: BlastKind, tiles: number[], by: number) => {
     events.push(['blast', kind, tiles, by]);
     const set = new Set(tiles);
+    // A carpet bomb does not survive an explosion, not even one of the bombs it has just laid.
+    for (const s of w.shots) {
+      if (s.kind !== ShotKind.Carpet || s.hp <= 0 || !set.has(tileAt(s.x, s.y))) continue;
+      s.hp = 0;
+      fizzle(s.x, s.y);
+    }
     if (!decided()) w.hazards.push({ tick: w.tick, tiles: set, by, cause: kind });
     if (kind !== 'air') hurt(tiles, EXPLOSION_DAMAGE);
     const chains = { bomb: CHAIN_REACTION.bomb, rocket: CHAIN_REACTION.rocket, air: CHAIN_REACTION.airstrike };
@@ -261,8 +274,13 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
   }
 
   // --- 3. Projectiles against each other -----------------------------------
-  const pierces = (s: Shot) => s.kind >= ShotKind.Blockbuster;
-  const clashing = w.shots.filter((s) => !pierces(s));
+  /** Flies through walls and bricks, but anybody can shoot it down. */
+  const isMissile = (s: Shot) => s.kind >= ShotKind.Blockbuster;
+  /** Whether a shot flies the same way as another one, and is already past it. */
+  const isPast = (s: Shot, other: Shot) =>
+    s.dir === other.dir && (other.x - s.x) * DX[s.dir] + (other.y - s.y) * DY[s.dir] < 0;
+
+  const clashing = w.shots.filter((s) => !isMissile(s));
   for (let a = 0; a < clashing.length; a++) {
     for (let b = a + 1; b < clashing.length; b++) {
       const p = clashing[a];
@@ -276,21 +294,40 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
       if (p.kind === q.kind) p.hp = q.hp = 0;
       else {
         const [rocket, bullet] = p.kind === ShotKind.Rocket ? [p, q] : [q, p];
-        const chasing = bullet.dir === rocket.dir;
-        const lead = (rocket.x - bullet.x) * DX[rocket.dir] + (rocket.y - bullet.y) * DY[rocket.dir];
-        if (chasing && lead < 0) continue; // the faster bullet is already past it
+        if (isPast(bullet, rocket)) continue;
         bullet.hp = 0;
         // Head-on, a rocket survives the first bullet. A bullet from behind sets it off at once,
         // and so does any bullet of whoever fired the rocket.
-        rocket.hp -= chasing || bullet.owner === rocket.owner ? rocket.hp : 1;
+        rocket.hp -= bullet.dir === rocket.dir || bullet.owner === rocket.owner ? rocket.hp : 1;
       }
       const burst = [p, q].find((s) => s.kind === ShotKind.Rocket && s.hp <= 0);
       if (burst) rocketBlast(Math.round((p.x + q.x) / 2), Math.round((p.y + q.y) / 2), burst.owner);
     }
   }
+  // Missiles on their way to a target can be shot down too, once they are off. Planes fly too high.
+  for (const m of w.strikes) {
+    if (m.kind === StrikeKind.Plane || m.t1 <= w.tick || w.tick < m.t0 + STRIKE_LAUNCH_TICKS) continue;
+    const at = strikePosition(m, w.tick - 1, strikeSpeed(m.kind));
+    const hit = w.shots.find((s) => s.hp > 0 && !isMissile(s) && (s.x - at.x) ** 2 + (s.y - at.y) ** 2 < HIT_DISTANCE ** 2);
+    if (!hit) continue;
+    hit.hp = 0;
+    m.t1 = w.tick; // it ends here, without doing anything
+    events.push(['strike-', m.id]);
+    fizzle(at.x, at.y);
+    if (hit.kind === ShotKind.Rocket) rocketBlast(Math.round(at.x), Math.round(at.y), hit.owner);
+  }
 
   // --- 4. Projectiles move and hit things ----------------------------------
   const struck = new Set<Bomb>();
+  /** Players a rocket or carpet bomb runs into. Its own shooter only once it got away from them. */
+  const touching = (s: Shot) => {
+    const isTouched = (p: Player) => Math.abs(p.x - s.x) < TOUCH_DISTANCE && Math.abs(p.y - s.y) < TOUCH_DISTANCE;
+    const shooter = w.players[s.owner];
+    s.clear ||= !isTouched(shooter);
+    // Running after your own shot is safe. Getting in its way is not.
+    const inTheWay = s.clear && (shooter.x - s.x) * DX[s.dir] + (shooter.y - s.y) * DY[s.dir] > 0;
+    return w.players.filter((p) => p.alive && isTouched(p) && (p !== shooter || inTheWay));
+  };
   for (const s of w.shots) {
     if (s.hp <= 0) continue;
     s.x += DX[s.dir] * shotSpeed(s.kind) * DT;
@@ -314,12 +351,28 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
       setTile(i, brick(BRICK_HP));
       events.push(['sfx', 'blockPlace', -1]);
     } else if (s.kind === ShotKind.Carpet) {
+      if (touching(s).length > 0) {
+        s.hp = 0;
+        fizzle(s.x, s.y);
+        continue;
+      }
       if (--s.wait > 0 || bombOn(w.bombs, gx, gy)) continue;
       s.wait = LAYER_INTERVAL;
       addBomb(gx, gy, s.owner, w.players[s.owner].flame);
     } else {
+      // A missile in the same tile counts before what it has just laid there.
+      const missile = w.shots.find((m) => isMissile(m) && m.hp > 0 && tileAt(m.x, m.y) === i && !isPast(s, m));
+      if (missile) {
+        s.hp = missile.hp = 0;
+        fizzle(missile.x, missile.y);
+        if (s.kind === ShotKind.Rocket) rocketBlast(gx, gy, s.owner);
+        continue;
+      }
       const bomb = bombOn(w.bombs, gx, gy);
-      const victims = w.players.filter((p) => p.alive && p.slot !== s.owner && tileAt(p.x, p.y) === i);
+      const victims =
+        s.kind === ShotKind.Rocket
+          ? touching(s)
+          : w.players.filter((p) => p.alive && p.slot !== s.owner && tileAt(p.x, p.y) === i);
       if (tile === FLOOR && !bomb && victims.length === 0) continue;
       s.hp = 0;
       if (tile === WALL) events.push(['sfx', 'projectileHit', -1]);
@@ -389,7 +442,7 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
       bomb: (x, y) => addBomb(x, y, p.slot, p.flame),
       shot: (kind, x, y, dir) => {
         const id = w.nextId++;
-        w.shots.push({ id, kind, x, y, dir, owner: p.slot, hp: kind === ShotKind.Bullet ? 1 : 2, wait: LAYER_INTERVAL, hit: [] });
+        w.shots.push({ id, kind, x, y, dir, owner: p.slot, hp: kind === ShotKind.Bullet ? 1 : 2, clear: false, wait: LAYER_INTERVAL, hit: [] });
         events.push(['shot', id, kind, x, y, dir, p.slot]);
       },
       strike: (kind, sx, sy, ex, ey) => {
@@ -452,7 +505,7 @@ function respawn(w: World, p: Player, setTile: (i: number, tile: number) => void
   p.y = p.ty = at.y;
   p.dir = 2;
   p.seen = w.tick;
-  p.ammo = p.ammo.map((amount, i) => Math.max(amount, WEAPONS[i].start));
+  p.ammo = p.ammo.map((amount, i) => Math.max(amount, w.rules.start[i]));
   events.push(['spawn', p.slot, at.x, at.y]);
 }
 

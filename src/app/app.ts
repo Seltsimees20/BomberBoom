@@ -6,21 +6,24 @@
 import { audio } from '../audio/audio';
 import { DEFAULT_ORDER, MAX_LOCAL, MAX_PLAYERS } from '../game/constants';
 import { MAPS } from '../game/maps';
-import type { DeathCause, GameEvent } from '../game/types';
+import { MODES, type Rules } from '../game/modes';
+import type { DeathCause, Dir, GameEvent } from '../game/types';
 import { Keyboard, type PlayerKeys } from '../input/keyboard';
 import { isTouch } from '../input/touch';
 import { Link, type CloseReason, type Signal } from '../net/link';
 import { Mailbox, cleanName, isValidName, type NameState, type Route } from '../net/mailbox';
+import { whereAmI, type Whereabouts } from '../net/place';
 import { every } from '../net/ticker';
 import { GuestSession } from '../play/guest';
 import { HostSession } from '../play/host';
 import { PROTOCOL, type FromGuest, type FromHost, type Room, type Seat } from '../play/messages';
 import type { Session } from '../play/session';
-import { allSlots, isOrder, keyAt, settings } from './settings';
+import { Searcher, spaceFor, startDelay, type Ad, type Place } from './search';
+import { allSlots, isOrder, keyAt, rulesOf, settings } from './settings';
 import { Store } from './store';
 import { loadNewerVersion } from './update';
 
-export type Screen = 'home' | 'lobby' | 'game' | 'settings';
+export type Screen = 'home' | 'lobby' | 'modes' | 'search' | 'game' | 'settings';
 /** absent: no answer yet, still trying. silent: gave up. */
 export type SentState = 'sending' | 'waiting' | 'absent' | 'silent' | 'declined';
 
@@ -51,6 +54,10 @@ export interface AppState {
   session: Session | null;
   /** A guest's own menu. It does not stop the game. */
   menu: boolean;
+  /** Searching for a game with `want` players, 0 for any number. */
+  search: { want: number; since: number; /** How many are searching. */ people: number; /** No service carries the search. */ stuck: boolean } | null;
+  /** When the game that was found starts (performance.now). */
+  startsAt: number | null;
 }
 
 export interface Kill {
@@ -63,7 +70,7 @@ export interface Kill {
 type Mail =
   | { k: 'invite'; id: string; host: string; code: string }
   | { k: 'invite-yes' | 'invite-no'; id: string }
-  | { k: 'join'; id: string; code: string; v: number; s: Signal }
+  | { k: 'join'; id: string; code: string; v: number; s: Signal; want?: number }
   | { k: 'rtc'; id: string; s: Signal }
   | { k: 'no'; id: string; why: keyof typeof REFUSALS };
 
@@ -74,6 +81,11 @@ const REFUSALS = {
 };
 
 const code = () => Math.random().toString(36).slice(2, 8);
+/** Long enough that nobody can guess it. */
+const secret = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
+/** Where everybody meets who is searching for a game. Different versions cannot play together. */
+const SQUARE = `bomberboom-search-${PROTOCOL}`;
+const withoutWins = (seats: Seat[]) => seats.map((seat) => ({ ...seat, wins: 0 }));
 /** Someone who has the page open answers within this time. */
 const ANSWER_TIME = 6000;
 /** An invite keeps trying for this long, in case their page opens or wakes up. */
@@ -89,6 +101,8 @@ interface GuestComputer {
   link: Link<FromGuest, FromHost>;
   order: number[];
   seated: boolean;
+  /** How many players they were searching for. */
+  want: number;
 }
 
 class App {
@@ -125,10 +139,13 @@ class App {
       toasts: [],
       session: null,
       menu: false,
+      search: null,
+      startsAt: null,
     });
     this.mailbox = new Mailbox(
       () => this.nameChanged(),
       (from, body) => this.receive(from, body as Mail),
+      (body) => this.searcher?.hear(body),
     );
   }
 
@@ -149,7 +166,7 @@ class App {
     // For friends who have the game open in another tab.
     this.state.subscribe(() => {
       const [invite] = this.s.invites;
-      document.title = invite ? `${invite.from} invites you!` : 'BomberBoom';
+      document.title = invite ? `${invite.from} invites you!` : this.s.startsAt !== null ? 'Game found!' : 'BomberBoom';
     });
     settings.subscribe(() => this.sendOrder());
     setInterval(() => this.updatePings(), 2000);
@@ -272,20 +289,28 @@ class App {
 
   openLobby() {
     this.confirmName();
-    if (!this.s.room) {
-      const room: Room = {
-        host: this.username,
-        code: code(),
-        map: 0,
-        infinite: false,
-        playing: false,
-        seats: [],
-        pings: {},
-      };
-      this.state.update({ me: 0 });
-      this.setRoom({ ...room, seats: this.renumber([this.newSeat(0)], room.host) });
-    }
+    if (!this.s.room) this.openRoom(null);
     this.go('lobby');
+  }
+
+  /** A new room of our own, with nobody else in it yet. */
+  private openRoom(seek: Room['seek']) {
+    const room: Room = {
+      host: this.username,
+      code: code(),
+      map: 0,
+      // Strangers play by the ordinary rules.
+      mode: seek ? 0 : settings.get().mode,
+      rules: seek ? MODES[0].rules : rulesOf(settings.get().mode),
+      playing: false,
+      seats: [],
+      lineup: [],
+      seek,
+      pings: {},
+      relayed: [],
+    };
+    this.state.update({ me: 0 });
+    this.setRoom({ ...room, seats: this.renumber([this.newSeat(0)], room.host) });
   }
 
   private newSeat(computer: number): Seat {
@@ -309,8 +334,22 @@ class App {
     for (const g of this.guests.values()) if (g.seated) g.link.send({ t: 'room', room });
   }
 
-  changeRoom(change: Partial<Pick<Room, 'map' | 'infinite'>>) {
-    if (this.s.room && this.isHost) this.setRoom({ ...this.s.room, ...change });
+  changeRoom(change: Partial<Pick<Room, 'map' | 'mode' | 'rules'>>) {
+    if (!this.s.room || !this.isHost) return;
+    this.setRoom({ ...this.s.room, ...change });
+  }
+
+  pickMode(mode: number) {
+    settings.update({ mode });
+    this.changeRoom({ mode, rules: rulesOf(mode) });
+  }
+
+  /** Changes the mode that is picked, also for the next time. Null: back to how it comes. */
+  changeRules(rules: Rules | null) {
+    const { room } = this.s;
+    if (!room || !this.isHost) return;
+    settings.update({ modes: settings.get().modes.map((old, mode) => (mode === room.mode ? rules : old)) });
+    this.changeRoom({ rules: rulesOf(room.mode) });
   }
 
   /** Another player on this keyboard. */
@@ -339,7 +378,19 @@ class App {
   }
 
   private setSeats(seats: Seat[]) {
-    if (this.s.room) this.setRoom({ ...this.s.room, seats: this.renumber(seats) });
+    const { room } = this.s;
+    if (!room) return;
+    // When somebody leaves, the score starts over.
+    const gone = room.seats.some((old) => !seats.some((seat) => seat.id === old.id));
+    this.setRoom({ ...room, seats: this.renumber(gone ? withoutWins(seats) : seats) });
+  }
+
+  /** Anybody in the room can do this. */
+  resetScore() {
+    const { room } = this.s;
+    if (!room) return;
+    if (this.isHost) this.setRoom({ ...room, seats: withoutWins(room.seats) });
+    else this.uplink?.link.send({ t: 'reset' });
   }
 
   private updatePings() {
@@ -347,10 +398,18 @@ class App {
     if (!room || !this.isHost || this.guests.size === 0) return;
     const pings: Record<number, number> = {};
     for (const g of this.guests.values()) if (g.link.ping !== null) pings[g.number] = g.link.ping;
-    this.setRoom({ ...room, pings });
+    const relayed = [...this.guests.values()].filter((g) => g.link.viaRelay).map((g) => g.number);
+    this.setRoom({ ...room, pings, relayed });
   }
 
   leaveRoom() {
+    this.endSearch();
+    this.dropRoom();
+    this.go('home');
+  }
+
+  /** Lets go of the room and of everybody in it. */
+  private dropRoom() {
     this.endSession();
     if (this.uplink) {
       this.uplink.link.send({ t: 'bye' });
@@ -363,7 +422,119 @@ class App {
     }
     this.guests.clear();
     for (const id of [...this.openInvites.keys()]) this.closeInvite(id);
-    this.state.update({ room: null, me: 0, joining: null, sent: [], screen: 'home' });
+    this.state.update({ room: null, me: 0, joining: null, startsAt: null, sent: [] });
+  }
+
+  // --- Searching for a game -------------------------------------------------------
+  //
+  // See search.ts for who goes where. Everybody has a room that others can join, or is a guest
+  // in one. A room that is searching has `seek` set.
+
+  private searcher: Searcher | null = null;
+  private stopLooking: (() => void) | null = null;
+  /** When somebody last came or left. */
+  private changedAt = 0;
+  private whereabouts: Whereabouts = { center: '', country: '' };
+
+  /** Finds others who want to play with this many people. 0: any number is fine. */
+  startSearch(want: number) {
+    this.confirmName();
+    if (!this.username) return;
+    this.leaveRoom();
+    settings.update({ want });
+    void whereAmI().then((place) => (this.whereabouts = place));
+    this.state.update({ screen: 'search', search: { want, since: performance.now(), people: 1, stuck: false } });
+    this.searcher = new Searcher({
+      now: () => performance.now(),
+      room: () => this.searchRoom(),
+      shout: (shout) => this.mailbox.shout(shout),
+      move: (to, people) => this.moveOn(to, people),
+    });
+    this.mailbox.gather(SQUARE);
+    this.openSearchRoom();
+    this.stopLooking = every(400, () => this.lookAround());
+  }
+
+  cancelSearch() {
+    this.leaveRoom();
+    this.go('search');
+  }
+
+  private endSearch() {
+    if (!this.searcher) return;
+    this.searcher.leave();
+    this.searcher = null;
+    this.stopLooking?.();
+    this.mailbox.gather('');
+    this.state.update({ search: null, startsAt: null });
+  }
+
+  private openSearchRoom() {
+    this.changedAt = performance.now();
+    this.openRoom({ want: this.s.search?.want ?? 0, startsIn: null });
+  }
+
+  private get arriving() {
+    return [...this.guests.values()].filter((g) => !g.seated).length;
+  }
+
+  private searchRoom() {
+    const { room } = this.s;
+    if (!room?.seek || !this.isHost) return null;
+    const echo = Object.fromEntries(this.s.routes.flatMap((r) => (typeof r.echo === 'number' ? [[r.name, r.echo]] : [])));
+    const place: Place = { ...this.whereabouts, zone: -new Date().getTimezoneOffset(), echo };
+    return { host: room.host, code: room.code, want: room.seek.want, count: room.seats.length, arriving: this.arriving > 0, place };
+  }
+
+  /** Runs a few times per second while searching. */
+  private lookAround() {
+    this.searcher?.look();
+    const { search, room } = this.s;
+    if (!search || !this.searcher) return;
+    const people = Math.max(this.searcher.people, room?.seats.length ?? 1);
+    const stuck = !this.mailbox.canShout && performance.now() - search.since > 5000;
+    if (people !== search.people || stuck !== search.stuck) this.state.update({ search: { ...search, people, stuck } });
+    if (!room?.seek || !this.isHost) return;
+
+    // Enough players: count down, and begin.
+    const now = performance.now();
+    const delay = startDelay(room.seek.want, room.seats.length);
+    const startsAt = delay === null ? null : this.changedAt + delay;
+    if (startsAt !== this.s.startsAt) {
+      this.state.update({ startsAt });
+      this.setRoom({ ...room, seek: { ...room.seek, startsIn: startsAt === null ? null : Math.max(0, startsAt - now) } });
+    }
+    // Somebody who is just connecting may still make it.
+    if (startsAt === null || now < startsAt || (this.arriving > 0 && now < startsAt + 6000)) return;
+    this.endSearch();
+    this.setRoom({ ...room, seek: null });
+    this.playRandom();
+  }
+
+  /** People came or left while searching: the game is for as many as they agree on. */
+  private countSeekers() {
+    const { room, search } = this.s;
+    if (!room?.seek || !search) return;
+    this.changedAt = performance.now();
+    const want = search.want || [...this.guests.values()].find((g) => g.want)?.want || 0;
+    if (want !== room.seek.want) this.setRoom({ ...room, seek: { ...room.seek, want } });
+  }
+
+  /** Sends the last ones who came to a better room. If that is everybody, we go there too. */
+  private moveOn(to: Ad, people: number) {
+    const { room } = this.s;
+    if (!room) return;
+    for (const seat of room.seats.slice(-people)) {
+      this.guests.get(seat.computer)?.link.send({ t: 'move', host: to.host, code: to.code });
+    }
+    if (people >= room.seats.length) this.enter(to.host, to.code);
+  }
+
+  /** It did not work out with this one. On with the search, from a room of our own. */
+  private searchOn(host: string, unreachable: boolean) {
+    this.dropRoom();
+    this.searcher?.failed(host, unreachable);
+    this.openSearchRoom();
   }
 
   // --- Playing --------------------------------------------------------------------
@@ -373,7 +544,7 @@ class App {
     let { room } = this.s;
     if (!room || !this.isHost) return;
     this.endSession();
-    room = { ...room, map: map ?? room.map, playing: true };
+    room = { ...room, map: map ?? room.map, playing: true, lineup: room.seats.map((seat) => seat.id) };
 
     const orders = new Map([...this.guests].map(([number, g]) => [number, g.order]));
     const slotsOf = (computer: number) => room.seats.flatMap((seat, slot) => (seat.computer === computer ? [slot] : []));
@@ -381,11 +552,16 @@ class App {
     const session = new HostSession({
       round: this.round,
       map: room.map,
-      infinite: room.infinite,
-      seats: room.seats.map((seat) => ({ name: seat.name, order: orders.get(seat.computer) ?? settings.get().order })),
+      rules: room.rules,
+      seats: room.seats.map((seat) => ({
+        name: seat.name,
+        order: orders.get(seat.computer) ?? settings.get().order,
+        // Whoever has a keyboard to themselves gets the arrow keys to look around with.
+        freeLook: slotsOf(seat.computer).length === 1,
+      })),
       mine: slotsOf(0),
       seed: Math.floor(Math.random() * 2 ** 31),
-      keys: (index) => this.readKeys(index, slotsOf(0).length),
+      keys: (index) => this.readKeys(index, slotsOf(0).length === 1),
       onEvent: this.show,
       onEnd: (winner) => this.countWin(winner),
     });
@@ -418,11 +594,12 @@ class App {
     if (this.s.session) this.state.update({ session: null, menu: false });
   }
 
-  /** With one person on a keyboard, both the first two key sets work: WASD and the arrows. */
-  private readKeys(index: number, count: number) {
+  /** Someone alone at a keyboard walks with the first set of keys and looks with the second. */
+  private readKeys(index: number, alone: boolean) {
     const { players, weapons } = settings.get().controls;
-    const sets = count === 1 ? [players[0], players[1]] : [players[index]];
-    return this.keyboard.sample(sets, index === 0 ? weapons.map((key, place) => [key, `pick ${place}`]) : []);
+    const picks = index === 0 ? weapons.map((key, place) => [key, `pick ${place}`]) : [];
+    if (alone) return this.keyboard.sampleFreeLook(players[0], players[1], picks);
+    return this.keyboard.sample([players[index]], picks);
   }
 
   /** A click or tap on the first player's weapon bar. */
@@ -430,10 +607,20 @@ class App {
     this.keyboard.tap(`pick ${place}`);
   }
 
+  /** The mouse, or a finger, moved or clicked. See Keyboard.point. */
+  point(dir: Dir, tile: number | null, click: boolean) {
+    this.keyboard.point(dir, tile, click);
+  }
+
+  turn(dir: Dir) {
+    this.keyboard.turn(dir);
+  }
+
   private countWin(winner: number) {
     const { room } = this.s;
     if (!room || winner < 0) return;
-    this.setRoom({ ...room, seats: room.seats.map((s, slot) => (slot === winner ? { ...s, wins: s.wins + 1 } : s)) });
+    const id = room.lineup[winner];
+    this.setRoom({ ...room, seats: room.seats.map((seat) => (seat.id === id ? { ...seat, wins: seat.wins + 1 } : seat)) });
   }
 
   backToLobby() {
@@ -520,9 +707,9 @@ class App {
     else this.keyboard.down(e.code);
   }
 
-  /** On-screen buttons act as the first player's keys. */
-  touch(action: keyof PlayerKeys, down: boolean) {
-    const key = settings.get().controls.players[0][action];
+  /** On-screen buttons act as the first player's keys, and those for looking as the second's. */
+  touch(action: keyof PlayerKeys, down: boolean, set = 0) {
+    const key = settings.get().controls.players[set][action];
     if (down) this.keyboard.down(key);
     else this.keyboard.up(key);
   }
@@ -648,7 +835,7 @@ class App {
         break;
       }
       case 'no':
-        if (this.uplink?.id === mail.id) this.leaveWith((REFUSALS[mail.why] ?? REFUSALS.closed)(this.uplink.host));
+        if (this.uplink?.id === mail.id) this.leaveWith(this.uplink.host, (REFUSALS[mail.why] ?? REFUSALS.closed)(this.uplink.host));
         break;
     }
   }
@@ -663,12 +850,15 @@ class App {
 
     // The same person again, for example after reloading the page: the new connection counts.
     for (const g of this.guests.values()) if (g.name.toLowerCase() === name.toLowerCase()) this.dropGuest(g.number, true);
-    const arriving = [...this.guests.values()].filter((g) => !g.seated).length;
-    if ((this.s.room?.seats.length ?? 0) + arriving >= MAX_PLAYERS) return refuse('full');
+    const { arriving } = this;
+    const count = (this.s.room?.seats.length ?? 0) + arriving;
+    if (count >= MAX_PLAYERS) return refuse('full');
+    const want = Number(mail.want) || 0;
+    if (room.seek && spaceFor({ want: room.seek.want, count }, { want, count: 1 }) === 0) return refuse('full');
 
     let number = 1;
     while (this.guests.has(number)) number++;
-    const link = new Link<FromGuest, FromHost>(false, {
+    const link = new Link<FromGuest, FromHost>(false, mail.id, {
       onSignal: (s) => this.mail(name, { k: 'rtc', id: mail.id, s }),
       onOpen: () => this.seatGuest(number),
       onMessage: (message) => this.fromGuest(number, message),
@@ -678,7 +868,7 @@ class App {
       },
       onClose: () => this.dropGuest(number),
     });
-    this.guests.set(number, { number, name, id: mail.id, link, order: DEFAULT_ORDER, seated: false });
+    this.guests.set(number, { number, name, id: mail.id, link, order: DEFAULT_ORDER, seated: false, want });
     for (const s of [mail.s, ...(this.early.get(mail.id) ?? [])]) link.signal(s);
   }
 
@@ -691,6 +881,7 @@ class App {
     const seats = this.renumber([...room.seats, this.newSeat(number)]);
     guest.link.send({ t: 'welcome', you: number, room: { ...room, seats } });
     this.setRoom({ ...room, seats });
+    this.countSeekers();
     if (session instanceof HostSession) {
       session.addGuest(number, guest.link, []); // watches this round, plays the next
       this.toast(`${guest.name} is here and plays from the next round.`);
@@ -704,6 +895,9 @@ class App {
     if (message.t === 'bye') this.dropGuest(number);
     else if (message.t === 'order') {
       if (isOrder(message.order)) guest.order = message.order;
+    } else if (message.t === 'reset') {
+      this.resetScore();
+      this.toast(`${guest.name} reset the score.`);
     } else if (message.t === 'players') {
       const theirs = room.seats.filter((seat) => seat.computer === number);
       const others = room.seats.length - theirs.length;
@@ -723,7 +917,8 @@ class App {
     if (session instanceof HostSession) session.removeGuest(number);
     if (room && guest.seated) {
       this.setSeats(room.seats.filter((seat) => seat.computer !== number));
-      if (!quietly && this.s.screen !== 'lobby') this.toast(`${guest.name} left.`);
+      if (!quietly && this.s.screen !== 'lobby' && !this.s.search) this.toast(`${guest.name} left.`);
+      this.countSeekers();
     }
   }
 
@@ -732,14 +927,21 @@ class App {
   join(host: string, roomCode: string) {
     if (host.toLowerCase() === this.username.toLowerCase()) return this.toast('That is your own lobby.', true);
     this.leaveRoom();
-    const id = code();
+    this.enter(host, roomCode);
+  }
+
+  /** Goes to somebody's room, also in the middle of a search. */
+  private enter(host: string, roomCode: string) {
+    this.dropRoom();
+    const id = secret();
+    const want = this.s.search?.want;
     let called = false;
-    const link = new Link<FromHost, FromGuest>(true, {
+    const link = new Link<FromHost, FromGuest>(true, id, {
       onSignal: (s) => {
         if (called) return void this.mail(host, { k: 'rtc', id, s });
         called = true;
-        void this.mail(host, { k: 'join', id, code: roomCode, v: PROTOCOL, s }).then((arrived) => {
-          if (!arrived && this.uplink?.id === id) this.leaveWith(`${host} does not answer. Their page has to be open.`);
+        void this.mail(host, { k: 'join', id, code: roomCode, v: PROTOCOL, s, want }).then((arrived) => {
+          if (!arrived && this.uplink?.id === id) this.leaveWith(host, `${host} does not answer. Their page has to be open.`, true);
         });
       },
       onOpen: () => {},
@@ -751,7 +953,7 @@ class App {
       onClose: (why) => this.lostHost(host, why),
     });
     this.uplink = { host, id, link };
-    this.state.update({ joining: host });
+    if (!this.s.search) this.state.update({ joining: host });
   }
 
   cancelJoin() {
@@ -760,16 +962,17 @@ class App {
 
   private lostHost(host: string, why: CloseReason) {
     if (!this.uplink) return;
-    this.leaveWith(
+    const text =
       why === 'unreachable'
-        ? `Could not reach ${host} directly. One of your networks blocks it. Try another network, or let someone else host.`
+        ? `Could not connect to ${host}. One of your networks blocks it. Both open Settings and click Check to see more.`
         : why === 'lost'
           ? `Lost the connection to ${host}.`
-          : `${host} closed the room.`,
-    );
+          : `${host} closed the room.`;
+    this.leaveWith(host, text, why === 'unreachable');
   }
 
-  private leaveWith(text: string) {
+  private leaveWith(host: string, text: string, unreachable = false) {
+    if (this.s.search) return this.searchOn(host, unreachable);
     this.leaveRoom();
     this.toast(text, true);
   }
@@ -782,13 +985,22 @@ class App {
     const { session } = this.s;
     switch (message.t) {
       case 'welcome':
-        this.state.update({ room: message.room, me: message.you, joining: null, screen: 'lobby' });
+        this.state.update({ room: message.room, me: message.you, joining: null, screen: this.s.search ? 'search' : 'lobby' });
         this.sendOrder();
         break;
-      case 'room':
+      case 'room': {
+        const { seek } = message.room;
+        const before = this.s.room?.seek?.startsIn;
         this.state.update({ room: message.room });
+        if (!seek || seek.startsIn === null) this.state.update({ startsAt: null });
+        else if (seek.startsIn !== before) this.state.update({ startsAt: performance.now() + seek.startsIn });
+        break;
+      }
+      case 'move':
+        if (this.s.search) this.enter(message.host, message.code);
         break;
       case 'start': {
+        this.endSearch();
         this.endSession();
         const { mine } = message;
         this.attach(
@@ -796,7 +1008,7 @@ class App {
             round: message.round,
             mine,
             world: message.world,
-            keys: (index) => this.readKeys(index, mine.length),
+            keys: (index) => this.readKeys(index, mine.length === 1),
             sendFast: (data) => this.uplink?.link.sendFast(data),
             onEvent: this.show,
           }),
@@ -809,7 +1021,7 @@ class App {
         break;
       case 'bye': {
         const host = this.uplink?.host ?? 'The host';
-        this.leaveWith(message.why === 'removed' ? `${host} removed you from the room.` : `${host} closed the room.`);
+        this.leaveWith(host, message.why === 'removed' ? `${host} removed you from the room.` : `${host} closed the room.`);
         break;
       }
       default:

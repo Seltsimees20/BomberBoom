@@ -1,8 +1,8 @@
 # BomberBoom
 
-A Bomberman-style arena game for 1 to 8 players. Play online with friends by username, with up to 4 people on one keyboard, or both together. There are 10 weapons, 14 maps and bomb chain reactions.
+A Bomberman-style arena game for 1 to 8 players. Play online with friends by username, search for other players, or play with up to 4 people on one keyboard. There are 10 weapons, 14 maps, 5 modes and bomb chain reactions.
 
-Players connect straight to each other. You do not run a server, and nobody has to open ports.
+Players connect straight to each other. You do not run a server, and nobody has to open ports. When a network blocks the direct way, a small relay on your own free Cloudflare account takes over.
 
 ## Put it online
 
@@ -13,12 +13,14 @@ You need a free [GitHub](https://github.com) account and a free [Cloudflare](htt
 The token lets GitHub publish the game for you.
 
 1. Open this link. It fills in the form for you:
-   [Create the token](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22page%22%2C%22type%22%3A%22edit%22%7D%5D&accountId=%2A&zoneId=all&name=bomberboom%20deploy)
-2. Check that **Permissions** says **Account**, **Cloudflare Pages**, **Edit**.
+   [Create the token](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22page%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%5D&accountId=%2A&zoneId=all&name=bomberboom%20deploy)
+2. Check that **Permissions** has these two lines:
+   - **Account**, **Cloudflare Pages**, **Edit** (for the game)
+   - **Account**, **Workers Scripts**, **Edit** (for the relay)
 3. Click **Continue to summary**, then **Create Token**.
 4. **Copy the token and keep the page open.** Cloudflare shows it only once.
 
-If the link does not fill in the form: go to [API Tokens](https://dash.cloudflare.com/profile/api-tokens), click **Create Token**, then **Get started** next to **Custom token**. Type any name, choose **Account**, **Cloudflare Pages** and **Edit** under **Permissions**, and continue with step 3.
+If the link does not fill in the form: go to [API Tokens](https://dash.cloudflare.com/profile/api-tokens), click **Create Token**, then **Get started** next to **Custom token**. Type any name, choose **Account**, **Cloudflare Pages** and **Edit** under **Permissions**, click **Add more**, choose **Account**, **Workers Scripts** and **Edit** in the second line, and continue with step 3.
 
 ### 2. Get the Cloudflare account ID
 
@@ -110,7 +112,7 @@ jobs:
 ### 6. Open your game
 
 1. Click the **Actions** tab. **Deploy** is running. It takes a minute or two.
-2. When it turns green, click it. The summary shows the address, normally `https://bomberboom.pages.dev`. If somebody else already has that name, Cloudflare adds a few characters to yours.
+2. When it turns green, click it. The summary shows the address, normally `https://bomberboom.pages.dev`. If somebody else already has that name, Cloudflare adds a few characters to yours. It also says whether the relay is on.
 
 The very first time it can take a few minutes until the address opens.
 
@@ -125,6 +127,17 @@ From now on, every change you commit goes online by itself.
 
 `deploy.yml` stays where it is. You do not have to touch it.
 
+### Switch on the relay
+
+Some networks (many mobile, school and company networks, and some blockers) do not let two browsers connect directly. The relay passes the game along for them. It switches itself on with every **Deploy**, but only if your token may do that. If you made your token before there was a relay, make a new one. You only do this once:
+
+1. Make a new token with the link in [step 1](#1-get-the-cloudflare-api-token) and copy it.
+2. In your repository on GitHub, open **Settings**, then **Secrets and variables**, then **Actions**. Click the pencil next to `CLOUDFLARE_API_TOKEN`, paste the new token and click **Update secret**.
+3. Open the **Actions** tab, click the newest **Deploy** and then **Re-run all jobs**. (Or upload a new version, that does the same.)
+4. When it is green, the summary says **The relay is on**. In the game, **Settings**, **Check** now says "Works" next to **Over the relay**.
+
+On Cloudflare's free plan the relay costs nothing. When the free share of a day is used up, it stops until midnight UTC. One day is enough for about 10 hours of play with one friend over the relay, or 3 hours with three. Friends who connect directly do not use it at all.
+
 ### If it turns red
 
 Click the red run, then **deploy**, to see which step failed.
@@ -134,13 +147,27 @@ Click the red run, then **deploy**, to see which step failed.
 | `Secret missing` | Add the secret it names (step 3), then click **Re-run all jobs**. |
 | `Authentication error` or `Invalid format for Authorization header` | The token is wrong or incomplete. Make a new one (step 1) and update the secret. |
 | `Could not route to /accounts/...` | The account ID is wrong. Copy it again (step 2). |
+| The game is online, but without the relay (yellow, not red) | Everything else works. See [Switch on the relay](#switch-on-the-relay). |
 | `Dependencies lock file is not found` | `package-lock.json` is not on the front page of the repository. Upload the files again (step 4), without the folder around them. |
 
 To use another address, change `PROJECT: bomberboom` in `.github/workflows/deploy.yml`. Do this too if you already have a Cloudflare Pages site called `bomberboom`, because the game would replace it.
 
 ## Play
 
-Pick a username. The game shows at once whether it is free or taken. Click **Play**, type a friend's username and click **Invite**. Your friend gets a pop-up and clicks **Join**. If they are not on the site yet, send them the link from **Copy link**.
+Pick a username. The game shows at once whether it is free or taken.
+
+- **With friends:** click **Play**, type a friend's username and click **Invite**. Your friend gets a pop-up and clicks **Join**. If they are not on the site yet, send them the link from **Copy link**.
+- **With anybody:** click **Search game**, pick how many players you want, or **Any number**, and click **Search**. Everybody who searches at the same time is put together, people with the lowest ping first, and the game starts by itself.
+
+If you are alone at your computer, online or in practice:
+
+| Walk | Look and aim | Fire | Weapons |
+| --- | --- | --- | --- |
+| W A S D | Mouse or arrow keys | Click, Space or Enter | `1` to `0`, or Q / E |
+
+You start walking the moment you press a key, and you can shoot to one side while you walk another way. You look and shoot up, down, left or right, whichever is closest to the mouse. With the airstrike, fortification, teleport and implosion, click on the spot you want. Hold two walking keys to turn at the next opening.
+
+Several players at one keyboard each have their own keys, and nobody uses the mouse. A tap turns you, holding the key walks.
 
 | | Move | Fire | Previous / next weapon |
 | --- | --- | --- | --- |
@@ -151,46 +178,66 @@ Pick a username. The game shows at once whether it is free or taken. Click **Pla
 
 The number keys `1` to `0` pick a weapon at once: `1` is the first one in your list, `0` the tenth. They belong to the first player at the keyboard. You can also click a weapon, or tap it on a phone.
 
-Pause is `P` or `Esc`. Sound is off at first: press `M` or click the button to switch it on. All keys, also the ones for the weapons, and the order of the weapons can be changed in Settings. If you are alone on the keyboard, both WASD and the arrow keys control you. Phones and tablets get buttons on the screen. Use a current version of Chrome, Edge, Firefox or Safari.
+Pause is `P` or `Esc`. Sound is off at first: press `M` or click the button to switch it on. All keys, also the ones for the weapons, and the order of the weapons can be changed in Settings. Phones and tablets get two pads on the screen: the left one walks, the right one looks and aims. Use a current version of Chrome, Edge, Firefox or Safari.
 
-| Weapon | At the start | Per pickup | What it does |
+The host picks the map and the mode in the lobby:
+
+| Mode | Everybody starts with | Drop chance |
+| --- | --- | --- |
+| Normal | The amounts in the table below | 80 % |
+| Infinite | 1 bomb. Everything else never runs out, so blocks only drop more bombs. | 10 % |
+| Hard | 1 bomb and nothing else. Find the rest in the blocks. | 80 % |
+| Custom 1 and Custom 2 | Whatever you like. They come as a copy of Normal. | 80 % |
+
+The drop chance is how often a broken block drops something. The host can change it in every mode, and also how much of each weapon everybody starts with: click **Change** next to **Mode**. **Reset** puts a mode back to how it was. Your changes are remembered in your browser.
+
+The score counts the rounds everybody has won. It starts over when somebody clicks **Reset score** or leaves.
+
+| Weapon | At the start (Normal) | Per pickup | What it does |
 | --- | --- | --- | --- |
 | Bomb | 1 at a time | +1 | Goes off after 3 seconds in a cross and sets off every other bomb it reaches. |
 | Gun | 25 | +10 | Breaks a brick in 5 shots. Sets off bombs. |
-| Rocket | 2 | +2 | Blows a 7 x 7 hole. Stand back. One bullet from behind sets it off in mid-air. |
+| Rocket | 2 | +2 | Blows a 7 x 7 hole when it hits something or touches a player. One bullet from behind sets it off in mid-air. |
 | Blockbuster | 5 | +1 | Flies through everything and breaks every brick on its way. Strong bricks take two. |
 | Block layer | 1 | +5 | Leaves a row of bricks behind it. |
-| Carpet bomb | 1 | +1 | Leaves a row of live bombs behind it. |
+| Carpet bomb | 1 | +1 | Leaves a row of live bombs behind it, until it touches a player. |
 | Airstrike | 1 | +1 | Aim it anywhere. Clears 9 x 9 tiles, even solid walls. |
 | Fortification | 1 | +1 | Aim it. Builds a thick ring of strong bricks. |
 | Teleport | 1 | +1 | Aim at a free tile and jump there. |
 | Implosion | 2 | +2 | Aim it. Pulls players and bombs in for 5 seconds. |
 
+Everything that flies can be shot down with the gun or a rocket. A rocket explodes, all other missiles vanish. Only the plane of the airstrike flies too high.
+
 ## How online play works
 
-- The player who makes the lobby is the **host**. Their browser runs the game, and everyone else connects straight to them. When the host leaves, the game ends.
+- The player who makes the lobby is the **host**. Their browser runs the game, and everyone else connects to them. When the host leaves, the game ends.
+- **Straight if possible, over the relay if not.** The lobby shows "relay" next to the ping of whoever needs it. If a network changes or starts blocking in the middle of a game, the game changes over by itself within a few seconds.
 - **A username is yours while the page is open.** There are no accounts, so when you close the page the name is free again.
-- Two browsers cannot find each other with nothing in between. For that, the game uses four free public services side by side: the [PeerJS](https://peerjs.com) matchmaker, and three message services (EMQX, HiveMQ and Mosquitto). Only usernames, invites and connection details go through them, never the game itself. One that works is enough.
-- As with any direct connection, the players in a game can find out each other's IP address.
+- Two browsers cannot find each other with nothing in between. For that, the game uses four free public services side by side: the [PeerJS](https://peerjs.com) matchmaker, and three message services (EMQX, HiveMQ and Mosquitto). With the relay switched on, your own site is the fifth. Only usernames, invites, searches and connection details go through them, never the game itself. One that works is enough.
+- **Search game** needs no server either. Everybody who searches tells the others, and the browsers work out among themselves who plays with whom.
+- As with any direct connection, the players in a game can find out each other's IP address. That goes for strangers from **Search game** too.
 
 ### If an invite does not arrive
 
 The other person needs to have the page open, with the screen on. An invite keeps trying for 90 seconds, so it still arrives if they open the page a little later.
 
-To see what works on a device, pick a username, open **Settings** and click **Check** under **Online**. Names and invites need one line that says "Works". "Direct play" tells whether this network lets browsers connect to each other.
+To see what works on a device, pick a username, open **Settings** and click **Check** under **Online**. The first line says what it all means. For usernames and invites, one service that works is enough. For the game itself, either **Straight to friends** or **Over the relay** has to work.
 
 ### If someone cannot connect
 
-Most home networks work. Some mobile, school and company networks block direct connections. Try this, in order:
+Most home networks work. Many mobile, school and company networks block direct connections, and so do some blockers. Try this, in order:
 
-1. Let someone else be the host.
-2. Try another network.
-3. Add a relay (a "TURN server") that passes the game along when a direct connection is impossible. Make a free account with a provider that gives you a fixed username and password, for example [expressturn.com](https://www.expressturn.com) or [metered.ca](https://www.metered.ca/tools/openrelay/). Then open **Settings**, **Secrets and variables**, **Actions** on GitHub, choose the **Variables** tab, add these three, and run the **Deploy** action again:
-   - `TURN_URLS`, for example `turn:relay.example.com:3478,turns:relay.example.com:443?transport=tcp`
-   - `TURN_USERNAME`
-   - `TURN_CREDENTIAL`
+1. Click **Check** in the settings, on both devices. If **Over the relay** says "Not set up", [switch on the relay](#switch-on-the-relay). With it, everybody who can open the page can play.
+2. Reload the page on both devices, so that both have the newest version.
+3. Let someone else be the host, or try another network.
 
-   They become part of the web page, so do not reuse a password you use elsewhere.
+If you would rather use a relay of your own (a "TURN server"), the game can do that too. Get its address, username and password, open **Settings**, **Secrets and variables**, **Actions** on GitHub, choose the **Variables** tab, add these three, and run the **Deploy** action again:
+
+- `TURN_URLS`, for example `turn:relay.example.com:3478,turns:relay.example.com:443?transport=tcp`
+- `TURN_USERNAME`
+- `TURN_CREDENTIAL`
+
+They become part of the web page, so do not reuse a password you use elsewhere.
 
 ## Run it on your own computer
 
@@ -201,19 +248,22 @@ npm install
 npm run dev
 ```
 
-`npm test` runs the tests: the game rules, and whole 8-player games over simulated bad connections.
+This has no relay, everything else works. `npm test` runs the tests: the game rules, whole 8-player games over simulated bad connections, and 100 people searching for a game.
 
 ## Change things
 
 | What | Where |
 | --- | --- |
-| Speeds, damage, ammo, drop chances, colours | `src/game/constants.ts` |
+| Speeds, damage, ammo per pickup, what drops, colours | `src/game/constants.ts` |
+| The modes as they come | `src/game/modes.ts` |
 | Whether rockets and airstrikes set off bombs too | `CHAIN_REACTION` in `src/game/constants.ts` |
 | Maps | `src/game/maps.ts` |
 | Pictures | `src/render/sprites.ts` |
 | Sounds and music | `src/audio/` |
 | The rules themselves | `src/game/engine.ts` and `src/game/player.ts` |
 | Online play | `src/net/` (connection) and `src/play/` (host and guest) |
+| Who plays with whom in **Search game** | `src/app/search.ts` |
+| The relay | `relay/worker.js`, with its door in `functions/relay.js` |
 | How the game fills the screen | `src/ui/layout.ts` |
 
 ## What was fixed compared to the first version

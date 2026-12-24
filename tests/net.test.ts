@@ -4,12 +4,12 @@
 import { describe, expect, it } from 'vitest';
 import { WEAPON } from '../src/game/constants';
 import { MAPS, isBorder } from '../src/game/maps';
-import { BTN_FIRE, BTN_NEXT, FLOOR, ShotKind, WALL, brick, btnWeapon, type GameEvent } from '../src/game/types';
+import { BTN_FIRE, BTN_NEXT, BTN_STEP, FLOOR, ShotKind, WALL, brick, btnElse, btnLook, btnTile, btnWeapon, type Dir, type GameEvent } from '../src/game/types';
 import { decodeKeys, decodeSnapshot, encodeKeys, encodeSnapshot } from '../src/net/packets';
 import { GuestSession } from '../src/play/guest';
 import { HostSession } from '../src/play/host';
 import type { FromHost } from '../src/play/messages';
-import { LEFT, at, mapIndex, world } from './helpers';
+import { DOWN, LEFT, at, mapIndex, rules, world } from './helpers';
 
 interface Conditions {
   /** One way, in milliseconds. */
@@ -23,17 +23,18 @@ function random(seed: number) {
   return () => (r = (r * 48271) % 2147483647) / 2147483647;
 }
 
-/** Someone mashing keys: mostly walking, sometimes shooting or changing weapon. */
+/** Someone mashing keys: mostly walking and looking around, sometimes shooting or changing weapon. */
 function player(seed: number, fire = 0.03) {
   const rnd = random(seed);
+  const any = () => Math.floor(rnd() * 5) as Dir;
   let dir = 0;
   let left = 0;
   return () => {
     if (--left <= 0) {
-      dir = Math.floor(rnd() * 5);
+      dir = any() | btnElse(any()) | btnLook(any());
       left = 5 + Math.floor(rnd() * 40);
     }
-    return dir | (rnd() < fire ? BTN_FIRE : 0) | (rnd() < fire / 2 ? (rnd() < 0.5 ? BTN_NEXT : btnWeapon(Math.floor(rnd() * 10))) : 0);
+    return dir | (rnd() < 0.1 ? BTN_STEP : 0) | (rnd() < 0.1 ? btnTile(Math.floor(rnd() * 540)) : 0) | (rnd() < fire ? BTN_FIRE : 0) | (rnd() < fire / 2 ? (rnd() < 0.5 ? BTN_NEXT : btnWeapon(Math.floor(rnd() * 10))) : 0);
   };
 }
 
@@ -51,15 +52,16 @@ class Table {
     count: number,
     private net: Conditions,
     keys: (slot: number) => () => number,
-    options: { map?: string; infinite?: boolean; seed?: number } = {},
+    options: { map?: string; mode?: string; seed?: number; freeLook?: (slot: number) => boolean } = {},
   ) {
     this.rnd = random(options.seed ?? 5);
     const hostKeys = keys(0);
     this.host = new HostSession({
       round: 7,
       map: mapIndex(options.map ?? 'Classic'),
-      infinite: options.infinite ?? false,
-      seats: Array.from({ length: count }, (_, i) => ({ name: `P${i}` })),
+      rules: rules(options.mode ?? 'Normal'),
+      // Most people have a keyboard to themselves, some share one.
+      seats: Array.from({ length: count }, (_, i) => ({ name: `P${i}`, freeLook: (options.freeLook ?? ((slot) => slot % 3 !== 2))(i) })),
       mine: [0],
       seed: options.seed ?? 5,
       keys: () => hostKeys(),
@@ -141,10 +143,10 @@ const NETWORKS: Record<string, Conditions> = {
 
 describe('packets', () => {
   it('survive the trip', () => {
-    const ticks = [{ seq: 70000, view: -3, btns: [1, 63] }, { seq: 70001, view: 123456, btns: [0, 9] }];
+    const ticks = [{ seq: 70000, view: -3, btns: [1, 32767] }, { seq: 70001, view: 123456, btns: [btnTile(539) | 32767, btnTile(0) | 9] }];
     expect(decodeKeys(encodeKeys(3, ticks))).toEqual({ round: 3, ticks });
 
-    const w = world(8, { infinite: true });
+    const w = world(8, { mode: 'Infinite' });
     w.tick = -17;
     Object.assign(w.players[5], { x: 12.34567, y: 3.3333, tx: 13, ty: 3, moving: true, dir: 4, aiming: true, ax: 29, ay: 17, weapon: 9, turnWait: 6 });
     w.players[2].alive = false;
@@ -191,7 +193,7 @@ describe('online games', () => {
     const table = new Table(8, NETWORKS['across Europe on wifi'], (slot) => {
       const keys = player(slot * 13 + i * 97 + 1, 0.12);
       return () => (table.now < quiet ? keys() : 0);
-    }, { map: name, infinite: true, seed: i + 1 });
+    }, { map: name, mode: 'Infinite', seed: i + 1 });
     // Nobody dies, so that the shooting never stops.
     const w = table.host.world;
     const immortal = () => w.players.forEach((p) => (p.seen = Math.max(p.seen, w.tick + 1)));
@@ -218,11 +220,14 @@ describe('online games', () => {
   it('your own player reacts to your keys at once and is hardly ever corrected', () => {
     const report: Record<string, string> = {};
     for (const [name, net] of Object.entries(NETWORKS)) {
-      const table = new Table(4, net, (slot) => player(slot * 17 + 3, 0.02), { map: 'Open Arena', seed: 11 });
-      table.play(25);
-      const big = table.corrections.filter((c) => c > 0.05).length;
-      report[name] = `${big} of ${table.corrections.length}`;
-      expect(big / table.corrections.length, name).toBeLessThan(0.02);
+      for (const free of [true, false]) {
+        const options = { map: 'Open Arena', seed: 11, freeLook: () => free };
+        const table = new Table(4, net, (slot) => player(slot * 17 + 3, 0.02), options);
+        table.play(25);
+        const big = table.corrections.filter((c) => c > 0.05).length;
+        report[`${name}, ${free ? 'free look' : 'shared keyboard'}`] = `${big} of ${table.corrections.length}`;
+        expect(big / table.corrections.length, name).toBeLessThan(0.02);
+      }
     }
     console.log('corrections larger than 2 pixels:', report);
   });
@@ -253,7 +258,7 @@ describe('online games', () => {
     let shown = 0;
     let wrong = 0;
     for (let seed = 1; seed <= 12; seed++) {
-      const table = new Table(4, NETWORKS['across Europe on wifi'], (slot) => player(slot * 7 + seed * 100, 0.05), { map: 'Open Arena', infinite: true, seed });
+      const table = new Table(4, NETWORKS['across Europe on wifi'], (slot) => player(slot * 7 + seed * 100, 0.05), { map: 'Open Arena', mode: 'Infinite', seed });
       table.play(20, () => {
         table.guests.forEach((g) => {
           const me = (g as any).own[0];
@@ -273,15 +278,29 @@ describe('online games', () => {
     expect(wrong).toBe(0);
   });
 
-  it('walking against a brick that breaks does not jerk you around', () => {
-    const table = new Table(3, NETWORKS['across Europe on wifi'], (slot) => () => (slot === 1 ? LEFT : 0), { map: 'Empty Box' });
+  it('your screen answers a key in the same tick, however slow the connection', () => {
+    let key = 0;
+    const table = new Table(2, NETWORKS['awful mobile connection'], (slot) => () => (slot === 1 ? key : 0), { map: 'Empty Box' });
+    table.play(3);
+    const [g] = table.guests;
+    const seen = () => g.frame(table.now).players[1];
+    const { x } = seen();
+    key = LEFT | btnLook(DOWN);
+    table.play(0.034); // two refreshes of the screen: the key, and the step it caused
+    expect(seen().x).toBeLessThan(x);
+    expect(seen()).toMatchObject({ dir: DOWN, moving: true });
+  });
+
+  it.each([true, false])('walking against a brick that breaks does not jerk you around (free look: %s)', (free) => {
+    const options = { map: 'Empty Box', freeLook: () => free };
+    const table = new Table(3, NETWORKS['across Europe on wifi'], (slot) => () => (slot === 1 ? LEFT : 0), options);
     const w = table.host.world;
     table.play(0.5);
     for (const tiles of [w.tiles, ...table.guests.map((g) => (g as any).tiles)]) tiles[at(20, 1)] = brick(5);
     table.play(3);
     expect(w.players[1].x).toBe(21);
     table.corrections = [];
-    w.shots.push({ id: 7777, kind: ShotKind.Blockbuster, x: 12, y: 1, dir: 4, owner: 0, hp: 2, wait: 0, hit: [] });
+    w.shots.push({ id: 7777, kind: ShotKind.Blockbuster, x: 12, y: 1, dir: 4, owner: 0, hp: 2, clear: true, wait: 0, hit: [] });
     table.play(2.5);
     expect(w.tiles[at(20, 1)]).toBe(FLOOR);
     expect(w.players[1].x).toBeLessThan(18);
@@ -308,7 +327,7 @@ describe('online games', () => {
     const table = new Table(4, NETWORKS['same city'], (slot) => {
       const keys = player(slot + 70, 0.15);
       return () => (table.now < 13_000 ? keys() : 0);
-    }, { map: 'The Quarry', infinite: true, seed: 8 });
+    }, { map: 'The Quarry', mode: 'Infinite', seed: 8 });
     for (let id = 10; id < 40; id++) {
       table.play(0.3 + (id % 7) * 0.0123);
       table.join(id, () => 0, []);

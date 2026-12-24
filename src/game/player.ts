@@ -6,18 +6,22 @@
 
 import {
   AIM_REPEAT,
+  CELLS,
   DT,
   GRID_H,
   GRID_W,
   IMPLOSION_ARM_TICKS,
+  INFINITE,
   TURN_DELAY,
   VORTEX_PULL,
   VORTEX_RADIUS,
   WALK_SPEED,
   WEAPON,
+  isAimed,
 } from './constants';
 import {
   BTN_FIRE,
+  BTN_STEP,
   DX,
   DY,
   FLOOR,
@@ -39,7 +43,6 @@ export interface Arena {
   bombs: Pick<Bomb, 'x' | 'y' | 'owner'>[];
   strikes: Strike[];
   vortexes: Vortex[];
-  infinite: boolean;
   /** Host only: when each recently cleared tile became free. */
   opened?: Map<number, number>;
 }
@@ -179,15 +182,80 @@ function walk(arena: Arena, p: Player, dir: Dir, dragged: boolean, view: number)
   }
 }
 
+type Tile = { x: number; y: number };
+
+/**
+ * The tile to walk to first to get going in the direction `way`, or null if nothing is open
+ * there. From between two tiles that can be either of them, whichever leads round the corner.
+ */
+function towards(arena: Arena, p: Player, way: Dir, view: number): Tile | null {
+  const near = { x: Math.round(p.x), y: Math.round(p.y) };
+  const lean = { x: Math.sign(p.x - near.x), y: Math.sign(p.y - near.y) };
+  const isOpen = (from: Tile) => isWalkable(arena, from.x + DX[way], from.y + DY[way], view);
+  if (!lean.x && !lean.y) return isOpen(near) ? { x: near.x + DX[way], y: near.y + DY[way] } : null;
+  if (lean.x && lean.y) return near; // a vortex left this player off the grid
+
+  // The nearer tile is where the player counts as standing, so going back there is always fine.
+  const far = { x: near.x + lean.x, y: near.y + lean.y };
+  const canReachFar = () => (p.moving && p.tx === far.x && p.ty === far.y) || isWalkable(arena, far.x, far.y, view);
+  const along = DX[way] * lean.x + DY[way] * lean.y;
+  if (along > 0) return canReachFar() ? far : null;
+  if (along < 0 || isOpen(near)) return near;
+  return isOpen(far) && canReachFar() ? far : null;
+}
+
+/**
+ * Walking for a player who looks around with other keys: no waiting before the first step, and
+ * smoothly round corners. `ways` are the directions held, the most wanted one first. Returns the
+ * one that was possible.
+ */
+function stroll(arena: Arena, p: Player, ways: Dir[], dragged: boolean, view: number) {
+  let taken: Dir = 0;
+  let budget = WALK_SPEED * DT;
+  while (budget > 1e-9) {
+    const near = { x: Math.round(p.x), y: Math.round(p.y) };
+    let to: Tile | null = null;
+    for (const way of ways) {
+      if (!way) continue;
+      if (!dragged) to = towards(arena, p, way, view);
+      else if (isWalkable(arena, near.x + DX[way], near.y + DY[way], view)) to = { x: near.x + DX[way], y: near.y + DY[way] };
+      if (!to) continue;
+      taken = way;
+      break;
+    }
+    // No key, or nothing open that way: finish the step, or drift back onto the grid.
+    if (!to && !dragged && (p.x !== near.x || p.y !== near.y)) to = p.moving ? { x: p.tx, y: p.ty } : near;
+    p.moving = to !== null;
+    if (!to) break;
+    p.tx = to.x;
+    p.ty = to.y;
+    const dx = p.tx - p.x;
+    const dy = p.ty - p.y;
+    const distance = Math.sqrt(dx * dx + dy * dy);
+    if (distance > budget) {
+      p.x += (dx / distance) * budget;
+      p.y += (dy / distance) * budget;
+      break;
+    }
+    p.x = p.tx;
+    p.y = p.ty;
+    p.moving = false;
+    budget -= distance;
+  }
+  return taken;
+}
+
+function moveCrosshair(p: Player, dir: Dir) {
+  p.ax = Math.max(0, Math.min(GRID_W - 1, p.ax + DX[dir]));
+  p.ay = Math.max(0, Math.min(GRID_H - 1, p.ay + DY[dir]));
+}
+
 function aim(p: Player, dir: Dir) {
   if (p.aimWait > 0) p.aimWait--;
   if (!dir || p.aimWait > 0) return;
-  p.ax = Math.max(0, Math.min(GRID_W - 1, p.ax + DX[dir]));
-  p.ay = Math.max(0, Math.min(GRID_H - 1, p.ay + DY[dir]));
+  moveCrosshair(p, dir);
   p.aimWait = AIM_REPEAT;
 }
-
-const AIMED: number[] = [WEAPON.airstrike, WEAPON.fortify, WEAPON.teleport, WEAPON.implosion];
 
 const SHOTS: Record<number, ShotKind> = {
   [WEAPON.gun]: ShotKind.Bullet,
@@ -201,6 +269,11 @@ function fire(arena: Arena, p: Player, view: number, act: Actions) {
   const gx = Math.round(p.x);
   const gy = Math.round(p.y);
 
+  if (p.ammo[p.weapon] <= 0) {
+    act.sfx('weaponEmpty');
+    return;
+  }
+
   if (p.weapon === WEAPON.bomb) {
     let down = 0;
     for (const b of arena.bombs) if (b.owner === p.slot) down++;
@@ -210,12 +283,7 @@ function fire(arena: Arena, p: Player, view: number, act: Actions) {
     return;
   }
 
-  if (p.ammo[p.weapon] <= 0) {
-    act.sfx('weaponEmpty');
-    return;
-  }
-
-  if (AIMED.includes(p.weapon)) {
+  if (isAimed(p.weapon)) {
     if (!p.aiming) {
       p.aiming = true;
       p.ax = gx;
@@ -241,9 +309,11 @@ function fire(arena: Arena, p: Player, view: number, act: Actions) {
     }
   } else {
     act.sfx(p.weapon === WEAPON.gun ? 'shootGun' : 'shootRocket');
-    act.shot(SHOTS[p.weapon], p.x + DX[p.dir] * 0.5, p.y + DY[p.dir] * 0.5, p.dir);
+    // Shots always fly along the middle of a row or column, even when fired between two tiles.
+    const across = DX[p.dir] !== 0;
+    act.shot(SHOTS[p.weapon], across ? p.x + DX[p.dir] * 0.5 : gx, across ? gy : p.y + DY[p.dir] * 0.5, p.dir);
   }
-  if (!arena.infinite) p.ammo[p.weapon]--;
+  if (p.ammo[p.weapon] < INFINITE) p.ammo[p.weapon]--;
 }
 
 /** `change` is 1 for the next weapon, 2 for the previous, and from 3 up a place in the order. */
@@ -259,14 +329,33 @@ function switchWeapon(p: Player, change: number, act: Actions) {
 }
 
 export function stepPlayer(arena: Arena, p: Player, btn: number, view: number, act: Actions) {
-  const change = btn >> 4;
+  const change = (btn >> 4) & 15;
   if (change) switchWeapon(p, change, act);
-  if (btn & BTN_FIRE) fire(arena, p, view, act);
+  if (btn & BTN_FIRE && !p.freeLook) fire(arena, p, view, act);
 
   const pull = vortexPull(arena, p.x, p.y, view);
   if (pull) dragPlayer(arena, p, pull);
 
   const dir = (btn & 7) as Dir;
-  if (p.aiming) aim(p, dir);
-  walk(arena, p, p.aiming ? 0 : dir, pull !== null, view); // while aiming: only finish the current step
+  if (!p.freeLook) {
+    if (p.aiming) aim(p, dir);
+    walk(arena, p, p.aiming ? 0 : dir, pull !== null, view); // while aiming: only finish the current step
+    return;
+  }
+
+  const look = ((btn >> 8) & 7) as Dir;
+  const way = stroll(arena, p, [dir, ((btn >> 11) & 7) as Dir], pull !== null, view);
+  // Look where the look keys say, or else where you walk.
+  p.dir = (!p.aiming && look) || way || dir || p.dir;
+  if (p.aiming && btn & BTN_STEP) moveCrosshair(p, look);
+
+  // The mouse moves the crosshair, and a click also puts it there in the first place.
+  const tile = (btn >>> 16) - 1;
+  const click = btn & BTN_FIRE && p.ammo[p.weapon] > 0;
+  if (tile >= 0 && tile < CELLS && isAimed(p.weapon) && (p.aiming || click)) {
+    p.aiming = true;
+    p.ax = tile % GRID_W;
+    p.ay = Math.floor(tile / GRID_W);
+  }
+  if (btn & BTN_FIRE) fire(arena, p, view, act); // last, so that turning and firing at once works
 }

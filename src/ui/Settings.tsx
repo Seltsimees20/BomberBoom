@@ -6,6 +6,7 @@ import { DEFAULT_ORDER, WEAPONS } from '../game/constants';
 import { keyName, type PlayerKeys } from '../input/keyboard';
 import { checkReach, type Reach } from '../net/check';
 import type { Route } from '../net/mailbox';
+import { checkRelay } from '../net/relay';
 import { ICONS } from '../render/sprites';
 import { isTouch } from './TouchPad';
 import { Button, Icon, Panel, SoundButton } from './parts';
@@ -91,6 +92,10 @@ function Controls({ capture }: { capture: Capture }) {
           'Click a key to change it. If it is already in use, the two swap.'
         )}
       </p>
+      <p className="mb-4 border-l-4 border-yellow-600 pl-3 text-[10px] leading-5 text-gray-300">
+        Alone at this computer, you walk with Player 1's keys, and look and aim with Player 2's or with the mouse. Both fire
+        keys work, and so does a click.
+      </p>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[540px] border-separate border-spacing-x-2 border-spacing-y-1.5 text-left text-[10px]">
           <thead>
@@ -170,34 +175,58 @@ const doubtful = 'text-orange-300';
 const bad = 'text-red-400';
 const busy = 'text-gray-400';
 
-function routeStatus({ state, echo }: Route): [text: string, tone: string] {
-  if (state === 'down') return ['No connection', bad];
+type Status = [text: string, tone: string];
+
+/** While one of the services works, it does not matter that another one does not. */
+function routeStatus({ state, echo }: Route, isEnough: boolean): Status {
+  if (state === 'down') return ['No answer', isEnough ? busy : bad];
   if (state === 'asking' || echo === 'waiting' || echo === null) return ['Checking...', busy];
-  return echo === 'lost' ? ['Loses messages', doubtful] : [`Works, ${echo} ms`, good];
+  return echo === 'lost' ? ['Loses messages', isEnough ? busy : doubtful] : [`Works, ${echo} ms`, good];
 }
 
-const REACH: Record<Reach | 'checking', [text: string, tone: string]> = {
-  checking: ['Checking...', busy],
-  open: ['Should work', good],
-  strict: ['May fail here', doubtful],
-  blocked: ['Blocked here', bad],
+const CHECKING: Status = ['Checking...', busy];
+
+const REACH: Record<Reach, Status> = {
+  open: ['Works', good],
+  strict: ['Not always', doubtful],
+  blocked: ['Blocked here', doubtful],
 };
+
+type RelayResult = Awaited<ReturnType<typeof checkRelay>>;
+
+const relayStatus = (relay: RelayResult): Status =>
+  relay === 'none' ? ['Not set up', busy] : relay === 'down' ? ['No answer', bad] : [`Works, ${relay} ms`, good];
+
+/** What it all means, in one sentence. */
+function verdict(hasInvites: boolean, reach: Reach, relay: RelayResult): Status {
+  if (!hasInvites) return ['Usernames and invites do not get through on this network.', bad];
+  if (typeof relay === 'number') return ['All good. You can play online with everybody.', good];
+  if (reach === 'open') return ['All good on your side. If a friend cannot connect, let them check here too.', good];
+  return ['This network blocks some or all direct games, and this site has no relay to help. Its owner can add one: see the README.', doubtful];
+}
 
 /** Shows what works from this network, for when an invite or a connection does not get through. */
 function Connection() {
   const { routes } = useStore(app.state);
-  const [reach, setReach] = useState<Reach | 'checking' | null>(null);
+  const [checked, setChecked] = useState(false);
+  const [reach, setReach] = useState<Reach | null>(null);
+  const [relay, setRelay] = useState<RelayResult | null>(null);
   const check = () => {
     app.testRoutes();
-    setReach('checking');
+    setChecked(true);
+    setReach(null);
+    setRelay(null);
     void checkReach().then(setReach, () => setReach('blocked'));
+    void checkRelay().then(setRelay, () => setRelay('down'));
   };
-  const line = (name: string, [text, tone]: [string, string]) => (
+  const hasInvites = routes.some((route) => typeof route.echo === 'number');
+  const line = (name: string, [text, tone]: Status) => (
     <li key={name} className="flex justify-between gap-4">
       <span className="text-gray-200">{name}</span>
       <span className={tone}>{text}</span>
     </li>
   );
+  const result = checked && reach && relay !== null ? verdict(hasInvites, reach, relay) : null;
   return (
     <Panel
       title="Online"
@@ -207,15 +236,25 @@ function Connection() {
         </Button>
       }
     >
-      <p className="mb-3 text-[10px] leading-5 text-gray-400">
-        {routes.length === 0
-          ? 'Pick a username first. Then you can check your connection here.'
-          : 'Names and invites use all of these. One that works is enough.'}
+      <p className={`mb-4 min-h-10 text-[10px] leading-5 ${result ? result[1] : 'text-gray-400'}`} role="status">
+        {result ? result[0] : routes.length === 0 ? 'Pick a username first. Then you can check your connection here.' : 'Finds out whether you can play online from this network.'}
       </p>
-      <ul className="grid gap-2 text-[10px]">
-        {routes.map((route) => line(route.name, routeStatus(route)))}
-        {reach && line('Direct play', REACH[reach])}
-      </ul>
+      {routes.length > 0 && (
+        <>
+          <h3 className="mb-2 text-[10px] text-yellow-200">Usernames and invites</h3>
+          <ul className="grid gap-2 text-[10px]">{routes.map((route) => line(route.name, routeStatus(route, hasInvites)))}</ul>
+          <p className="mt-2 text-[10px] leading-5 text-gray-400">One that works is enough.</p>
+        </>
+      )}
+      {checked && (
+        <>
+          <h3 className="mt-4 mb-2 text-[10px] text-yellow-200">The game itself</h3>
+          <ul className="grid gap-2 text-[10px]">
+            {line('Straight to friends', reach ? REACH[reach] : CHECKING)}
+            {line('Over the relay', relay === null ? CHECKING : relayStatus(relay))}
+          </ul>
+        </>
+      )}
     </Panel>
   );
 }

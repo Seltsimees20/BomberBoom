@@ -1,54 +1,65 @@
-// Buttons for phones and tablets: a pad to walk with, fire, and switching weapons.
+// Buttons for phones and tablets: a pad to walk with, one to look and aim with, and in between
+// fire and switching weapons.
 
 import { useRef, type PointerEvent, type ReactNode } from 'react';
 import { app } from '../app/app';
 import type { PlayerKeys } from '../input/keyboard';
+import { Glyph } from './Glyph';
 
 export { isTouch } from '../input/touch';
 
 type Way = 'up' | 'down' | 'left' | 'right';
 
-/** Fire, and the previous and next weapon. `upright` stacks them, to save width. */
-export function FireButtons({ upright }: { upright?: boolean }) {
+/** Fire, and the previous and next weapon. `flat` puts them side by side, to save height. */
+export function FireButtons({ flat }: { flat?: boolean }) {
   const previous = (
-    <Press key="previous" action="prevWeapon" label="Previous weapon" className="size-12 text-base">
+    <Press key="previous" action="prevWeapon" label="Previous weapon" className={flat ? 'h-20 w-8' : 'size-9'}>
       {'<'}
     </Press>
   );
   const next = (
-    <Press key="next" action="nextWeapon" label="Next weapon" className="size-12 text-base">
+    <Press key="next" action="nextWeapon" label="Next weapon" className={flat ? 'h-20 w-8' : 'size-9'}>
       {'>'}
     </Press>
   );
   const fire = (
-    <Press key="fire" action="action" label="Fire" className="size-22 !border-red-900 !bg-red-700 text-xs">
+    <Press key="fire" action="action" label="Fire" className="size-20 max-w-[21vw] !border-red-900 !bg-red-700 text-xs">
       Fire
     </Press>
   );
-  return upright ? (
+  return flat ? (
+    <div className="flex shrink-0 gap-1">
+      {previous}
+      {fire}
+      {next}
+    </div>
+  ) : (
     <div className="grid shrink-0 justify-items-center gap-2">
-      <div className="flex gap-4">
+      <div className="flex w-full justify-between">
         {previous}
         {next}
       </div>
       {fire}
     </div>
-  ) : (
-    <div className="flex shrink-0 items-end gap-2">
-      {previous}
-      {fire}
-      {next}
-    </div>
   );
 }
 
+export const WalkPad = () => <Pad label="Walk" set={0} />;
+
+/** Turns you on the spot, looks aside while you walk, and steers the crosshair. */
+export const LookPad = () => (
+  <Pad label="Look and aim" set={1}>
+    <Glyph name="aim" className="absolute inset-[39%] text-yellow-400" />
+  </Pad>
+);
+
 /** One big pad: the direction follows your thumb, so you can turn without lifting it. */
-export function WalkPad() {
+function Pad({ label, set, children }: { label: string; set: number; children?: ReactNode }) {
   const held = useRef<Way | null>(null);
   const hold = (way: Way | null) => {
     if (way === held.current) return;
-    if (held.current) app.touch(held.current, false);
-    if (way) app.touch(way, true);
+    if (held.current) app.touch(held.current, false, set);
+    if (way) app.touch(way, true, set);
     held.current = way;
   };
   const follow = (e: PointerEvent<HTMLDivElement>) => {
@@ -61,8 +72,8 @@ export function WalkPad() {
   return (
     <div
       role="group"
-      aria-label="Walk"
-      className="relative size-36 shrink-0 touch-none"
+      aria-label={label}
+      className="relative size-[min(9rem,36vw,42dvh)] shrink-0 touch-none"
       onPointerDown={(e) => {
         e.currentTarget.setPointerCapture(e.pointerId);
         follow(e);
@@ -74,6 +85,7 @@ export function WalkPad() {
       <div className="absolute inset-y-0 left-1/3 w-1/3 border-4 border-gray-600 bg-gray-800/90" />
       <div className="absolute inset-x-0 top-1/3 h-1/3 border-4 border-gray-600 bg-gray-800/90" />
       <div className="absolute inset-[36%] bg-gray-800" />
+      {children}
     </div>
   );
 }

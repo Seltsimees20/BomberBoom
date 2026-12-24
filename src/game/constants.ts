@@ -14,7 +14,7 @@ export const MAX_LOCAL = 4; // players sharing one keyboard
 
 // --- Players -------------------------------------------------------------
 export const WALK_SPEED = 9; // tiles per second
-export const TURN_DELAY = ms(100); // you turn first, then step
+export const TURN_DELAY = ms(100); // several players at one keyboard turn first, then step
 export const RESPAWN_TICKS = ms(1500); // practice mode only
 
 // --- Bombs ---------------------------------------------------------------
@@ -32,12 +32,15 @@ export const ROCKET_RADIUS = 3; // 7 x 7 tiles
 export const LAYER_SPEED = 6; // carpet bomb and block layer missiles
 export const LAYER_INTERVAL = ms(150);
 export const HIT_DISTANCE = 0.5;
+/** A rocket or carpet bomb touches players this close to it, also when they are between two tiles. */
+export const TOUCH_DISTANCE = 0.6;
 
 // --- Strikes -------------------------------------------------------------
 export const AIM_REPEAT = ms(80);
 export const PLANE_SPEED = 10;
 export const AIRSTRIKE_RADIUS = 4; // 9 x 9 tiles
 export const STRIKE_MISSILE_SPEED = 8; // implosion and fortification
+export const STRIKE_LAUNCH_TICKS = ms(100); // from then on they can be shot down
 export const FORT_RADIUS = 4;
 export const FORT_WALL = 3;
 
@@ -50,8 +53,8 @@ export const IMPLOSION_ARM_TICKS = ms(800); // the missile itself starts pulling
 export const BRICK_HP = 5;
 export const FORT_HP = 10;
 export const EXPLOSION_DAMAGE = 10;
-export const ITEM_CHANCE = 0.8;
 
+/** An amount that never gets less. */
 export const INFINITE = 999;
 
 export const WEAPONS = [
@@ -71,6 +74,9 @@ export type WeaponId = (typeof WEAPONS)[number]['id'];
 
 /** Weapons are referred to by their index in WEAPONS everywhere in the game. */
 export const WEAPON = Object.fromEntries(WEAPONS.map((w, i) => [w.id, i])) as Record<WeaponId, number>;
+/** Weapons with a crosshair that can be put anywhere on the board. */
+const AIMED: number[] = [WEAPON.airstrike, WEAPON.fortify, WEAPON.teleport, WEAPON.implosion];
+export const isAimed = (weapon: number) => AIMED.includes(weapon);
 export const DEFAULT_ORDER: number[] = WEAPONS.map((_, i) => i);
 
 /** Items are numbered like the weapons (item 1 = gun ammo ...), plus one for bigger blasts. */

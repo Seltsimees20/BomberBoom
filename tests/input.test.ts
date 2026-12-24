@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CONTROLS, allSlots, isOrder, keyAt, readControls, rebind, settings } from '../src/app/settings';
-import { BTN_FIRE, BTN_NEXT, BTN_PREV, btnWeapon } from '../src/game/types';
+import { BTN_FIRE, BTN_NEXT, BTN_PREV, BTN_STEP, btnElse, btnLook, btnTile, btnWeapon } from '../src/game/types';
 import { Keyboard, keyName } from '../src/input/keyboard';
 import { addressOf, isValidName } from '../src/net/mailbox';
 import { DOWN, LEFT, RIGHT, UP } from './helpers';
@@ -60,11 +60,116 @@ describe('keyboard', () => {
     expect(p4.up).toBe('Numpad8');
   });
 
-  it('lets a single player use WASD and the arrows', () => {
-    const k = new Keyboard();
-    k.down('ArrowLeft');
-    k.down('Enter');
-    expect(k.sample([p1, p2])).toBe(LEFT | BTN_FIRE);
+  describe('for someone alone at it', () => {
+    const start = () => {
+      const k = new Keyboard();
+      return { k, next: () => k.sampleFreeLook(p1, p2, DEFAULT_CONTROLS.weapons.map((key) => [key])) };
+    };
+    const looksAt = (btn: number) => (btn >> 8) & 7;
+
+    it('walks with WASD, looks with the arrows, and both sets of the other keys work', () => {
+      const { k, next } = start();
+      for (const code of ['KeyD', 'ArrowUp', 'Enter', 'KeyE']) k.down(code);
+      expect(next()).toBe(RIGHT | btnLook(UP) | BTN_STEP | BTN_FIRE | BTN_NEXT);
+      expect(next()).toBe(RIGHT | btnLook(UP));
+      for (const code of ['Space', 'Comma', 'Digit3']) k.down(code);
+      expect(next()).toBe(RIGHT | btnLook(UP) | BTN_FIRE | BTN_PREV);
+      expect(next()).toBe(RIGHT | btnLook(UP) | btnWeapon(2));
+      expect(RIGHT | btnElse(4) | btnLook(4) | BTN_STEP | btnWeapon(9) | BTN_FIRE).toBeLessThan(65536); // fits in two bytes
+    });
+
+    it('passes on a second key held at the same time, unless it is the opposite one', () => {
+      const { k, next } = start();
+      k.down('KeyD');
+      k.down('KeyW');
+      expect(next()).toBe(UP | btnElse(RIGHT));
+      k.down('KeyS');
+      expect(next()).toBe(DOWN | btnElse(RIGHT));
+      k.up('KeyD');
+      expect(next()).toBe(DOWN);
+    });
+
+    it('moves a crosshair one tile per tap, and on and on while the key is held', () => {
+      const { k, next } = start();
+      const steps = (ticks: number) => Array.from({ length: ticks }, () => (next() & BTN_STEP ? 1 : 0)).join('');
+      k.down('ArrowRight');
+      expect(steps(8)).toBe('10000000');
+      k.up('ArrowRight');
+      expect(steps(4)).toBe('0000');
+      k.down('ArrowRight'); // again, quickly
+      expect(steps(25)).toBe('1000000000001000100010001');
+      k.down('ArrowUp'); // another way: at once
+      expect(steps(3)).toBe('100');
+      k.up('ArrowUp');
+      k.up('ArrowRight');
+      k.down('ArrowLeft');
+      k.up('ArrowLeft'); // over before the game looked
+      expect(steps(3)).toBe('100');
+    });
+
+    it('passes on where the mouse is once, and never loses a click', () => {
+      const { k, next } = start();
+      k.point(0, 7, false);
+      k.point(0, 8, false);
+      expect(next()).toBe(btnTile(8));
+      expect(next()).toBe(0);
+      k.point(0, 9, true);
+      k.point(0, 10, false); // already moving on
+      expect(next()).toBe(btnTile(9) | BTN_FIRE);
+      k.point(0, null, true); // a weapon without a crosshair
+      expect(next()).toBe(BTN_FIRE);
+      k.point(0, 10, true);
+      k.clear();
+      expect(next()).toBe(0);
+    });
+
+    it('looks towards the mouse, also while walking, until it has been still for a while', () => {
+      const { k, next } = start();
+      k.point(LEFT, null, false);
+      k.down('KeyD');
+      expect(next()).toBe(RIGHT | btnLook(LEFT));
+      k.turn(UP); // walked past it
+      expect(next()).toBe(RIGHT | btnLook(UP));
+      const ticks = Array.from({ length: 300 }, () => looksAt(next())).filter((dir) => dir === UP).length;
+      expect(ticks).toBe(148);
+      k.point(DOWN, null, true);
+      expect(next()).toBe(RIGHT | btnLook(DOWN) | BTN_FIRE);
+    });
+
+    it('whatever was used last counts, the look keys or the mouse', () => {
+      const { k, next } = start();
+      k.point(LEFT, null, false);
+      expect(looksAt(next())).toBe(LEFT);
+      k.down('ArrowUp');
+      expect(looksAt(next())).toBe(UP);
+      k.turn(LEFT); // lying still does not count
+      k.up('ArrowUp');
+      expect(looksAt(next())).toBe(UP);
+      k.point(LEFT, null, false);
+      expect(looksAt(next())).toBe(LEFT);
+    });
+
+    it('keeps looking for a moment after a tap, until you walk another way', () => {
+      const { k, next } = start();
+      k.down('KeyD');
+      next();
+      k.down('ArrowUp');
+      next();
+      k.up('ArrowUp');
+      const kept = Array.from({ length: 40 }, () => looksAt(next())).filter((dir) => dir === UP).length;
+      expect(kept).toBe(24);
+      k.down('ArrowUp');
+      next();
+      k.up('ArrowUp');
+      expect(looksAt(next())).toBe(UP);
+      k.down('KeyS');
+      expect(looksAt(next())).toBe(0);
+      k.down('ArrowLeft'); // but a look key that is held wins over walking
+      k.down('KeyA');
+      expect(looksAt(next())).toBe(LEFT);
+      k.clear();
+      expect(next()).toBe(0);
+    });
   });
 
   it('names keys in plain words', () => {

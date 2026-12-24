@@ -73,7 +73,6 @@ interface OwnState {
   doomed: number | null;
 }
 
-const SNAPSHOT_GAP = 2;
 const CLOCK_WINDOW = 3 * TPS;
 
 export interface GuestOptions {
@@ -100,7 +99,6 @@ export class GuestSession implements Session {
   private blasts = new BlastList();
   private players: Player[];
   private alive: boolean[];
-  private infinite: boolean;
   private winner: number | null;
 
   private own: OwnState[];
@@ -126,6 +124,8 @@ export class GuestSession implements Session {
   private screenBefore: number;
   /** World tick at which the host will use a key press, minus its number. */
   private lead: number | null = null;
+  /** Ticks from one snapshot to the next, on average. */
+  private gap = 2;
   private paused = false;
   private lastHeard = 0;
 
@@ -133,7 +133,6 @@ export class GuestSession implements Session {
     const w = options.world;
     this.round = options.round;
     this.map = w.map;
-    this.infinite = w.infinite;
     this.tiles = Uint8Array.from(w.tiles);
     this.players = w.players;
     this.alive = w.players.map((p) => p.alive);
@@ -191,7 +190,9 @@ export class GuestSession implements Session {
 
   onSnapshot(data: ArrayBuffer, now: number) {
     const s = decodeSnapshot(data);
-    if (s.round !== this.round || s.tick <= (this.snaps.at(-1)?.tick ?? -Infinity)) return;
+    const before = this.snaps.at(-1)?.tick;
+    if (s.round !== this.round || s.tick <= (before ?? -Infinity)) return;
+    if (before !== undefined) this.gap += (Math.min(4, s.tick - before) - this.gap) * 0.1;
     this.lastHeard = this.local;
     this.snaps.push(s);
     if (this.snaps.length > 60) this.snaps.shift();
@@ -231,7 +232,6 @@ export class GuestSession implements Session {
       bombs: [...this.bombs, ...this.ghosts.filter((g) => !bombOn(this.bombs, g.x, g.y))],
       strikes: this.strikes,
       vortexes: this.vortexes,
-      infinite: this.infinite,
       opened: this.opened,
     };
   }
@@ -301,11 +301,11 @@ export class GuestSession implements Session {
     const offsets = this.arrivals.map((a) => a.offset).sort((a, b) => a - b);
     const best = offsets[offsets.length - 1];
     const late = best - offsets[Math.floor(offsets.length * 0.05)];
-    const target = this.local + best - (SNAPSHOT_GAP + 1 + Math.min(late, 12));
+    const target = this.local + best - (this.gap + 1 + Math.min(late, 12));
     const error = target - this.screen;
     if (Math.abs(error) > TPS) this.screen = this.screenBefore = target;
     else this.screen += 1 + Math.max(-0.2, Math.min(0.3, error * 0.05));
-    this.screen = Math.max(this.screenBefore, Math.min(this.screen, newest.tick + SNAPSHOT_GAP));
+    this.screen = Math.max(this.screenBefore, Math.min(this.screen, newest.tick + this.gap));
   }
 
   private tick() {
@@ -369,6 +369,10 @@ export class GuestSession implements Session {
       }
       case 'strike':
         this.strikes.push(e[1]);
+        break;
+      case 'strike-':
+        // Not forgotten, only over: older key presses may have to be replayed with it.
+        for (const s of this.strikes) if (s.id === e[1]) s.t1 = Math.min(s.t1, tick);
         break;
       case 'vortex':
         this.vortexes.push(e[1]);
@@ -555,6 +559,7 @@ export class GuestSession implements Session {
           ammo: q.ammo,
           flame: q.flame,
           order: p.order,
+          freeLook: p.freeLook,
         };
       }),
     };

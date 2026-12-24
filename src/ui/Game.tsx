@@ -1,16 +1,17 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
 import { app } from '../app/app';
 import { settings } from '../app/settings';
 import { useStore } from '../app/store';
 import { audio } from '../audio/audio';
-import { INFINITE, WEAPONS } from '../game/constants';
+import { GRID_H, GRID_W, INFINITE, WEAPONS, isAimed } from '../game/constants';
 import { mapName } from '../game/engine';
-import { keyName } from '../input/keyboard';
+import type { Dir } from '../game/types';
+import { keyName, moveKeys } from '../input/keyboard';
 import { HostSession } from '../play/host';
 import type { Frame, Hud, HudPlayer, Session } from '../play/session';
 import { Renderer } from '../render/renderer';
 import { ICONS } from '../render/sprites';
-import { FireButtons, WalkPad, isTouch } from './TouchPad';
+import { FireButtons, LookPad, WalkPad, isTouch } from './TouchPad';
 import { Glyph, type GlyphName } from './Glyph';
 import { COLUMN, GAP, PAD, THUMB, useLayout, type Arrangement } from './layout';
 import { canFullscreen, toggleFullscreen, useWindowScale } from './screen';
@@ -45,7 +46,13 @@ export function Game({ session }: { session: Session }) {
   return (
     <main
       className="grid h-dvh touch-none content-center justify-center overflow-hidden bg-soot select-none"
-      style={{ gridTemplateAreas: AREAS[kind], gap: GAP * scale, padding: PAD, fontSize: 10 * scale }}
+      style={{
+        gridTemplateAreas: AREAS[kind],
+        gap: GAP * scale,
+        padding: PAD,
+        fontSize: 10 * scale,
+        cursor: mine.some((p) => p.freeLook && p.alive) ? 'crosshair' : 'default',
+      }}
     >
       {kind === 'stack' &&
         part('top', 'flex h-[3.4em] items-center gap-[.8em]', <>
@@ -90,7 +97,10 @@ export function Game({ session }: { session: Session }) {
       {kind === 'thumbs' &&
         part('right', 'flex flex-col items-center justify-between gap-[.8em]', <>
           <p className="pt-[.4em] text-center text-yellow-200">{mine[0]?.alive ? WEAPONS[mine[0].weapon].name : ''}</p>
-          <FireButtons upright />
+          <div className="grid justify-items-center gap-2">
+            <LookPad />
+            <FireButtons flat />
+          </div>
         </>, { width: THUMB })}
       {kind === 'stack' &&
         part('bottom', `grid gap-x-[1em] gap-y-[.6em] ${mine.length > 1 ? 'min-[1000px]:grid-cols-2' : ''}`, <>
@@ -98,9 +108,10 @@ export function Game({ session }: { session: Session }) {
           {watching}
         </>)}
       {kind === 'stack' && isTouch && mine.length > 0 &&
-        part('thumbs', 'flex items-center justify-between px-2', <>
+        part('thumbs', 'flex items-end justify-between px-2', <>
           <WalkPad />
           <FireButtons />
+          <LookPad />
         </>)}
     </main>
   );
@@ -123,8 +134,115 @@ function useHud(session: Session) {
   return hud;
 }
 
+/** Somebody who aims with the keys may bump into the mouse. That moves it less than this, in pixels. */
+const NUDGE = 10;
+
+/** Whether this player holds a weapon with a crosshair that can go anywhere on the board. */
+const hasCrosshair = (p: HudPlayer) => isAimed(p.weapon) && p.ammo[p.weapon] > 0;
+
+/**
+ * Aiming with the mouse, for whoever has a computer to themselves: the player looks towards it,
+ * and a click fires. On phones a finger places the crosshair, and fires when it lets go.
+ */
+function usePointer(session: Session, canvas: { current: HTMLCanvasElement | null }) {
+  /** Where the mouse or finger is, in tiles from the top left corner of the board. */
+  const at = useRef<{ x: number; y: number } | null>(null);
+  const isFinger = useRef(false);
+  const lastDir = useRef<Dir>(0);
+  /** The mouse on its way: where and when it was last seen, and how far it has come in one go. */
+  const trip = useRef({ x: NaN, y: NaN, time: 0, length: 0 });
+  const me = () => session.hud().players.find((p) => p.mine && p.freeLook && p.alive);
+
+  const follow = (e: { clientX: number; clientY: number; pointerType: string }) => {
+    const box = canvas.current!.getBoundingClientRect();
+    at.current = { x: ((e.clientX - box.left) / box.width) * GRID_W, y: ((e.clientY - box.top) / box.height) * GRID_H };
+    isFinger.current = e.pointerType !== 'mouse';
+  };
+  const tile = () => {
+    if (!at.current) return null;
+    const x = Math.floor(at.current.x);
+    const y = Math.floor(at.current.y);
+    return x >= 0 && y >= 0 && x < GRID_W && y < GRID_H ? y * GRID_W + x : null;
+  };
+  /** Up, down, left or right, whichever is closest. 0 when the mouse is on the player. */
+  const direction = (): Dir => {
+    const p = me() && session.frame(performance.now()).players.find((q) => q.mine);
+    if (!p || !at.current) return 0;
+    const dx = at.current.x - 0.5 - p.x;
+    const dy = at.current.y - 0.5 - p.y;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < 0.45) return 0;
+    // Near a diagonal, stick to the direction there is, so that the player does not twitch.
+    const isSideways = Math.abs(dx) * (lastDir.current > 2 ? 1.1 : 1 / 1.1) > Math.abs(dy);
+    return (lastDir.current = isSideways ? (dx > 0 ? 4 : 3) : dy > 0 ? 2 : 1);
+  };
+  const point = (click: boolean) => {
+    const p = me();
+    if (!p) return;
+    const target = hasCrosshair(p) ? tile() : null;
+    app.point(direction(), target, click && (target !== null || !hasCrosshair(p)));
+  };
+
+  // The mouse counts wherever it is, also beside the board.
+  useEffect(() => {
+    const move = (e: globalThis.PointerEvent) => {
+      if (e.pointerType !== 'mouse') return;
+      follow(e);
+      const { x, y, time, length } = trip.current;
+      const step = Math.hypot(e.clientX - x, e.clientY - y) || 0;
+      const now = performance.now();
+      trip.current = { x: e.clientX, y: e.clientY, time: now, length: (now - time < 1000 ? length : 0) + step };
+      if (trip.current.length >= NUDGE) point(false);
+    };
+    const press = (e: globalThis.PointerEvent) => {
+      if (e.pointerType !== 'mouse' || e.button !== 0) return;
+      // On the board or in the empty space around it, but not on a weapon, a button or a message.
+      if (e.target !== canvas.current && !(e.target as Element).matches('main, main > div')) return;
+      follow(e);
+      point(true);
+    };
+    addEventListener('pointermove', move);
+    addEventListener('pointerdown', press);
+    return () => {
+      removeEventListener('pointermove', move);
+      removeEventListener('pointerdown', press);
+    };
+  }, [session]);
+
+  return {
+    /** The tile for a crosshair that is not there yet, to show where it would go. */
+    tile,
+    /** Runs with every picture: the player may have walked past the mouse. */
+    update: () => at.current && !isFinger.current && app.turn(direction()),
+    events: {
+      onPointerDown(e: PointerEvent) {
+        if (e.pointerType !== 'mouse') follow(e);
+      },
+      onPointerMove(e: PointerEvent) {
+        if (e.pointerType !== 'mouse') follow(e);
+      },
+      onPointerUp(e: PointerEvent) {
+        if (e.pointerType === 'mouse') return;
+        follow(e);
+        const p = me();
+        if (p && hasCrosshair(p) && tile() !== null) point(true);
+        at.current = null;
+      },
+      onPointerCancel: () => (at.current = null),
+    },
+  };
+}
+
+/** Shows a crosshair where a click would go, before there is a real one. */
+function withPointer(frame: Frame, players: HudPlayer[], tile: number | null): Frame {
+  const me = tile === null ? undefined : players.find((p) => p.mine && p.freeLook && p.alive && hasCrosshair(p));
+  if (!me || tile === null) return frame;
+  const pointed = { aiming: true, ax: tile % GRID_W, ay: Math.floor(tile / GRID_W) };
+  return { ...frame, players: frame.players.map((p) => (p.slot === me.slot && !p.aiming ? { ...p, ...pointed } : p)) };
+}
+
 function Board({ session, hud, tile }: { session: Session; hud: Hud; tile: number }) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const pointer = usePointer(session, canvas);
   const renderer = useRef<Renderer | null>(null);
   const size = useRef(tile);
   size.current = tile;
@@ -144,7 +262,9 @@ function Board({ session, hud, tile }: { session: Session; hud: Hud; tile: numbe
       const now = performance.now();
       session.advance(now);
       const frame = session.frame(now);
-      renderer.current!.draw(frame, now);
+      pointer.update();
+      const pointed = pointer.tile();
+      renderer.current!.draw(withPointer(frame, pointed === null ? [] : session.hud().players, pointed), now);
       steps(frame);
     };
     loop();
@@ -157,10 +277,79 @@ function Board({ session, hud, tile }: { session: Session; hud: Hud; tile: numbe
 
   return (
     <div className="relative border-4 border-gray-600" style={{ gridArea: 'board', width: tile * 30 + 8, height: tile * 18 + 8, justifySelf: 'center' }}>
-      <canvas ref={canvas} className="block size-full" role="img" aria-label="Game board" />
+      <canvas
+        ref={canvas}
+        className="block size-full"
+        role="img"
+        aria-label="Game board"
+        {...pointer.events}
+      />
+      <KeyHint hud={hud} tile={tile} />
       <KillFeed players={hud.players} tile={tile} />
+      <Score players={hud.players} tile={tile} />
       <Overlay session={session} hud={hud} tile={tile} />
     </div>
+  );
+}
+
+/** Who has won how many rounds, best first. Whoever left the room is not in it any more. */
+function useScore(players: HudPlayer[]) {
+  const { room } = useStore(app.state);
+  return players.flatMap((p) => {
+    const seat = room?.seats.find((s) => s.id === room.lineup[p.slot]);
+    return seat ? [{ slot: p.slot, name: seat.name, color: p.color, wins: seat.wins }] : [];
+  });
+}
+
+/** Rounds won, on the top border wall, where it never covers a player. */
+function Score({ players, tile }: { players: HudPlayer[]; tile: number }) {
+  const score = useScore(players);
+  if (players.length < 2) return null;
+  return (
+    <ul
+      aria-label="Rounds won"
+      className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-center gap-x-[1.6em] overflow-hidden leading-none whitespace-nowrap"
+      style={{ height: tile, fontSize: Math.max(7, tile * 0.32) }}
+    >
+      {score.map((s) => (
+        <li key={s.slot} className="flex h-full items-center gap-[.7em] bg-gray-950/85 px-[.9em]">
+          {score.length > 4 ? <Face color={s.color} className="size-[2.2em]" /> : <span style={{ color: s.color }}>{s.name}</span>}
+          <span className="text-[1.2em] text-white">{s.wins}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** How many more rounds start with a reminder of the keys. */
+let reminders = 2;
+
+/** Which keys do what, on the bottom border wall for the first few seconds. */
+function KeyHint({ hud, tile }: { hud: Hud; tile: number }) {
+  const { players } = useStore(settings).controls;
+  const [shown, setShown] = useState(() => !isTouch && hud.countdown > 0 && reminders > 0 && hud.players.some((p) => p.mine && p.freeLook));
+  useEffect(() => {
+    if (!shown) return;
+    reminders--;
+    const timer = setTimeout(() => setShown(false), 9000);
+    return () => clearTimeout(timer);
+  }, []);
+  if (!shown) return null;
+  const hint = (what: string, keys: string) => (
+    <span className="flex items-center gap-[.8em]">
+      <span className="text-yellow-200">{keys}</span>
+      {what}
+    </span>
+  );
+  return (
+    <p
+      className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-center gap-x-[2.4em] overflow-hidden bg-gray-950/85 leading-none whitespace-nowrap"
+      style={{ height: tile, fontSize: Math.max(7, tile * 0.3) }}
+    >
+      {hint('walk', moveKeys(players[0]).join(' '))}
+      {hint('look and aim', `${moveKeys(players[1]).join(' ')} or mouse`)}
+      {hint('fire', `${keyName(players[0].action)} or click`)}
+    </p>
   );
 }
 
@@ -227,7 +416,7 @@ function Rivals({ players, look }: { players: HudPlayer[]; look: 'row' | 'column
   );
 }
 
-const amount = (n: number): ReactNode => (n > INFINITE / 2 ? <Unlimited /> : n);
+const amount = (n: number): ReactNode => (n >= INFINITE ? <Unlimited /> : n);
 
 const SHAPES = {
   /** All in a row below the board, or two rows on a phone. */
@@ -355,6 +544,7 @@ function Overlay({ session, hud, tile }: { session: Session; hud: Hud; tile: num
         <h2 className="text-2xl leading-10 md:text-[32px]" style={{ color: winner?.color ?? '#f87171' }}>
           {winner ? `${winner.name} wins!` : "It's a draw!"}
         </h2>
+        <FinalScore players={hud.players} />
         {host ? (
           <div className="grid w-64 gap-3">
             <Button look="go" big onClick={() => app.play()}>
@@ -434,11 +624,45 @@ function Overlay({ session, hud, tile }: { session: Session; hud: Hud; tile: num
   return null;
 }
 
+function FinalScore({ players }: { players: HudPlayer[] }) {
+  const score = useScore(players).sort((a, b) => b.wins - a.wins);
+  if (score.length < 2) return null;
+  return (
+    <div className="grid justify-items-center gap-4">
+      <table className="text-left text-xs">
+        <caption className="pb-3 text-[10px] text-gray-400">Rounds won</caption>
+        <tbody>
+          {score.map((s) => (
+            <tr key={s.slot}>
+              <td className="py-1 pr-8" style={{ color: s.color }}>
+                {s.name}
+              </td>
+              <td className="py-1 text-right text-white">{s.wins}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {score.some((s) => s.wins > 0) && (
+        <button
+          type="button"
+          className="text-[10px] text-gray-400 underline decoration-2 underline-offset-4 hover:text-white"
+          onClick={() => {
+            app.click();
+            app.resetScore();
+          }}
+        >
+          Reset score
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** Covers the whole window, and grows with it. */
 function Cover({ children }: { children: ReactNode }) {
   const scale = useWindowScale();
   return (
-    <div className="fixed inset-0 z-30 grid place-items-center bg-black/70">
+    <div className="fixed inset-0 z-30 grid cursor-default place-items-center bg-black/70">
       <div className="flex flex-col items-center gap-7 p-4 text-center" style={{ transform: `scale(${scale})` }}>
         {children}
       </div>

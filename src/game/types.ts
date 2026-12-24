@@ -1,4 +1,5 @@
 import type { SfxName } from '../audio/names';
+import type { Rules } from './modes';
 
 /** 0 = standing still, then up, down, left, right. */
 export type Dir = 0 | 1 | 2 | 3 | 4;
@@ -31,8 +32,10 @@ export interface Player {
   ty: number;
   moving: boolean;
   dir: Dir;
+  /** Alone at their computer: one set of keys walks, the other looks around and aims. */
+  freeLook: boolean;
   turnWait: number;
-  /** Aiming a crosshair: the player stands still and steers ax/ay instead. */
+  /** Aiming a crosshair at ax/ay. Without freeLook the player stands still meanwhile. */
   aiming: boolean;
   ax: number;
   ay: number;
@@ -72,6 +75,8 @@ export interface Shot {
   dir: Dir;
   owner: number;
   hp: number;
+  /** It has got away from whoever fired it, so from now on it can hit them too. */
+  clear: boolean;
   /** Layers: ticks until the next drop. */
   wait: number;
   /** Blockbuster: bricks it already hit. */
@@ -131,6 +136,9 @@ export type GameEvent =
   | [type: 'shot', id: number, kind: ShotKind, x: number, y: number, dir: Dir, owner: number]
   | [type: 'shot-', id: number]
   | [type: 'strike', strike: Strike]
+  /** Shot down on the way. */
+  | [type: 'strike-', id: number]
+  | [type: 'fizzle', x: number, y: number]
   | [type: 'vortex', vortex: Vortex]
   | [type: 'blast', kind: BlastKind, tiles: number[], by: number]
   | [type: 'item', id: number, i: number, kind: number]
@@ -143,7 +151,7 @@ export type GameEvent =
 export interface World {
   tick: number;
   map: number;
-  infinite: boolean;
+  rules: Rules;
   tiles: Uint8Array;
   players: Player[];
   bombs: Bomb[];
@@ -162,13 +170,24 @@ export interface World {
   rng: number;
 }
 
-// One tick of input, packed into a byte: direction in the low 3 bits, then fire, and in the
-// high 4 bits a change of weapon.
+// One tick of input, packed into one number:
+//   0 - 2    direction to walk
+//   3        fire
+//   4 - 7    change of weapon
+// and for players with freeLook:
+//   8 - 10   direction to look
+//   11 - 13  another direction to walk, for when the first one is blocked
+//   14       move the crosshair one tile in the direction to look
+//   16 - 25  the tile the mouse points at, counting from 1. With fire: a click on that tile
 export const BTN_FIRE = 8;
 export const BTN_NEXT = 1 << 4;
 export const BTN_PREV = 2 << 4;
 /** Straight to the nth weapon in the player's own order, counting from 0. */
 export const btnWeapon = (n: number) => (n + 3) << 4;
+export const btnLook = (dir: Dir) => dir << 8;
+export const btnElse = (dir: Dir) => dir << 11;
+export const BTN_STEP = 1 << 14;
+export const btnTile = (tile: number) => (tile + 1) << 16;
 
 export interface TickInput {
   btn: number;

@@ -1,7 +1,8 @@
 // Controls, volume, weapon order and username, remembered in this browser.
 
 import { audio } from '../audio/audio';
-import { DEFAULT_ORDER } from '../game/constants';
+import { DEFAULT_ORDER, MAX_PLAYERS } from '../game/constants';
+import { MODES, isRules, type Rules } from '../game/modes';
 import type { PlayerKeys } from '../input/keyboard';
 import { Store } from './store';
 
@@ -17,6 +18,12 @@ export interface Settings {
   controls: Controls;
   /** Weapon indexes in the order you cycle through them. */
   order: number[];
+  /** The game mode last picked in a lobby. */
+  mode: number;
+  /** What this player has made of each mode. Null: left as it comes. */
+  modes: (Rules | null)[];
+  /** How many players the last search was for. 0: any number. */
+  want: number;
   muted: boolean;
   music: number;
   sfx: number;
@@ -44,6 +51,9 @@ export const DEFAULT_CONTROLS: Controls = {
 const DEFAULTS: Settings = {
   controls: DEFAULT_CONTROLS,
   order: DEFAULT_ORDER,
+  mode: 0,
+  modes: MODES.map(() => null),
+  want: 0,
   muted: true,
   music: 0.2,
   sfx: 0.4,
@@ -58,6 +68,7 @@ const isKeys = (k: unknown): k is PlayerKeys =>
   Object.keys(DEFAULT_CONTROLS.players[0]).every((action) => typeof (k as Record<string, unknown>)[action] === 'string');
 
 const isVolume = (v: unknown): v is number => typeof v === 'number' && v >= 0 && v <= 1;
+const isGameSize = (n: unknown): n is number => n === 0 || (Number.isInteger(n) && (n as number) >= 2 && (n as number) <= MAX_PLAYERS);
 
 /** Fills the gaps in saved controls, and makes sure that no key does two things. */
 export function readControls(saved: Partial<Controls> | undefined): Controls {
@@ -82,6 +93,16 @@ export function readControls(saved: Partial<Controls> | undefined): Controls {
   return controls;
 }
 
+function readRules(saved: Partial<Settings> & { drops?: number }, mode: number): Rules | null {
+  const rules = saved.modes?.[mode];
+  if (rules) return isRules(rules) ? rules : null;
+  // Before there were modes, the drop chance was all that could be changed.
+  const old = { ...MODES[0].rules, drops: saved.drops };
+  return mode === 0 && !saved.modes && isRules(old) && old.drops !== MODES[0].rules.drops ? old : null;
+}
+
+export const rulesOf = (mode: number) => settings.get().modes[mode] ?? MODES[mode].rules;
+
 /** Reads saved settings, replacing anything missing or damaged with the default. */
 function load(): Settings {
   try {
@@ -90,6 +111,9 @@ function load(): Settings {
     return {
       controls: readControls(saved.controls),
       order: isOrder(order) ? order : DEFAULT_ORDER,
+      mode: MODES[saved.mode ?? 0] ? (saved.mode ?? 0) : 0,
+      modes: MODES.map((_, mode) => readRules(saved, mode)),
+      want: isGameSize(saved.want) ? saved.want : DEFAULTS.want,
       muted: typeof saved.muted === 'boolean' ? saved.muted : DEFAULTS.muted,
       music: isVolume(saved.music) ? saved.music : DEFAULTS.music,
       sfx: isVolume(saved.sfx) ? saved.sfx : DEFAULTS.sfx,

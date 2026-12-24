@@ -22,7 +22,7 @@ export interface KeyTick {
   seq: number;
   /** World tick on the guest's screen at that moment. */
   view: number;
-  /** One input byte for each of this guest's players. */
+  /** The input of each of this guest's players, see BTN_FIRE. */
   btns: number[];
 }
 
@@ -39,7 +39,12 @@ export function encodeKeys(round: number, ticks: KeyTick[]) {
   w.u8(send[0]?.btns.length ?? 0);
   for (const t of send) {
     w.i32(t.view);
-    for (const b of t.btns) w.u8(b);
+    for (const b of t.btns) {
+      // Most of the time the mouse has nothing to say, so its part is left out.
+      const tile = b >>> 16;
+      w.u16((b & 0x7fff) | (tile ? 0x8000 : 0));
+      if (tile) w.u16(tile);
+    }
   }
   return w.done();
 }
@@ -53,7 +58,10 @@ export function decodeKeys(data: ArrayBuffer): { round: number; ticks: KeyTick[]
   const ticks: KeyTick[] = [];
   for (let n = 0; n < count; n++) {
     const view = r.i32();
-    const btns = Array.from({ length: players }, () => r.u8());
+    const btns = Array.from({ length: players }, () => {
+      const b = r.u16();
+      return b & 0x8000 ? (b & 0x7fff) | (r.u16() << 16) : b;
+    });
     ticks.push({ seq: first + n, view, btns });
   }
   return { round, ticks };

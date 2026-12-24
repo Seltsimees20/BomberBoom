@@ -216,6 +216,9 @@ export class Renderer {
         this.rings.push({ x: e[4], y: e[5], color, age: 0, size: 1.6 });
         break;
       }
+      case 'fizzle':
+        this.scatter(e[1], e[2], ['#fde047', '#fff', '#9ca3af'], 9, 3.5, 0.07, 0.4);
+        break;
       case 'warp':
         for (const [x, y] of [[e[2], e[3]], [e[4], e[5]]]) {
           this.rings.push({ x, y, color: '#c4b5fd', age: 0, size: 1.3 });

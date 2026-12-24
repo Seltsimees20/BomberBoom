@@ -4,8 +4,9 @@
 // or lose a letter, without anybody noticing: a letter is sent through all of them, again and
 // again, until the other side confirms it.
 
-import { MqttOffice } from './mqtt';
-import { PeerJsOffice, type Office, type OfficeState } from './office';
+import { MqttOffice, OWN_BOARD } from './mqtt';
+import { PeerJsOffice, type Office, type OfficeEvents, type OfficeState } from './office';
+import { hasRelay } from './relay';
 
 export type NameState =
   | 'empty'
@@ -49,7 +50,7 @@ const SERVICE_NAMES: Record<string, string> = {
   'broker.hivemq.com': 'HiveMQ',
   'test.mosquitto.org': 'Mosquitto',
 };
-const serviceName = (url: string) => SERVICE_NAMES[new URL(url).hostname] ?? new URL(url).host;
+const serviceName = (url: string) => (url === OWN_BOARD ? 'This site' : (SERVICE_NAMES[new URL(url).hostname] ?? new URL(url).host));
 
 /** Waits between attempts, in milliseconds. The public services are free, so do not hammer them. */
 const RETRY_DOWN = [500, 1500, 3000, 6000, 10_000, 20_000, 60_000];
@@ -79,7 +80,7 @@ type Letter =
   /** To ourselves, to see whether letters get through. */
   | { echo: string };
 
-type MakeOffice = (events: { onState(s: OfficeState): void; onMail(from: string, body: string): void }) => Office;
+type MakeOffice = (events: OfficeEvents) => Office;
 
 /** One service, kept connected. */
 class Line {
@@ -101,8 +102,10 @@ class Line {
     make: MakeOffice,
     private changed: () => void,
     onLetter: (line: Line, from: string, letter: Letter) => void,
+    onShout: (body: string) => void,
   ) {
     this.office = make({
+      onShout,
       onMail: (from, body) => {
         let letter: Letter;
         try {
@@ -155,6 +158,19 @@ class Line {
     this.tries = 0;
     if (this.claim) this.office.close();
     this.claim = null;
+  }
+
+  /** Whether everybody can hear us through this service when we shout. */
+  get hasSquare() {
+    return this.office.gather !== undefined && this.answer === 'mine' && !this.namesOnly;
+  }
+
+  gather(square: string) {
+    this.office.gather?.(square);
+  }
+
+  shout(body: string) {
+    if (this.hasSquare) this.office.shout?.(body);
   }
 
   /** Some services may keep a name for us, but hang up on letters. Then the others carry those. */
@@ -210,7 +226,8 @@ class Line {
 
 export class Mailbox {
   name = '';
-  private matchmakers: Line[];
+  /** Whoever wants to play is there, so their word about a name is enough. */
+  private trusted: Line[];
   private lines: Line[];
   /** Stays on while we keep asking, so that the answer does not flicker. */
   private taken = false;
@@ -220,16 +237,27 @@ export class Mailbox {
   private unconfirmed = new Map<string, (arrived: boolean) => void>();
   private delivered = new Set<string>();
   private token = tabToken();
+  /** Where everybody shouts that we want to hear, or nothing. */
+  private square = '';
 
   constructor(
     private onChange: () => void,
     private onMail: (from: string, body: unknown) => void,
+    private onShout: (body: unknown) => void = () => {},
   ) {
     this.watchForCopies();
-    const line = (url: string, make: MakeOffice) =>
-      new Line(serviceName(url), make, () => this.changed(), (from, address, letter) => this.receive(from, address, letter));
-    this.matchmakers = MATCHMAKERS.map((url) => line(url, (events) => new PeerJsOffice(url, events)));
-    this.lines = [...this.matchmakers, ...BROKERS.map((url) => line(url, (events) => new MqttOffice(url, events)))];
+    this.trusted = MATCHMAKERS.map((url) => this.line(url, (events) => new PeerJsOffice(url, events)));
+    const board = (url: string) => this.line(url, (events) => new MqttOffice(url, events));
+    this.lines = [...this.trusted, ...BROKERS.map(board)];
+    // This site's own board joins in as soon as we know that there is one.
+    void hasRelay().then((yes) => {
+      if (!yes) return;
+      const own = board(OWN_BOARD);
+      this.trusted.push(own);
+      this.lines.push(own);
+      own.gather(this.square);
+      if (isValidName(this.name) && !this.taken) own.start(addressOf(this.name), this.token);
+    });
 
     // A phone that was asleep, or a laptop that changed networks, may hold dead connections.
     const wake = () => this.test(true);
@@ -243,12 +271,39 @@ export class Mailbox {
     }, 5000);
   }
 
+  private line(url: string, make: MakeOffice) {
+    const heard = (body: string) => {
+      try {
+        this.onShout(JSON.parse(body));
+      } catch {
+        // not one of ours
+      }
+    };
+    return new Line(serviceName(url), make, () => this.changed(), (from, address, letter) => this.receive(from, address, letter), heard);
+  }
+
+  /** Goes to a square, where everybody hears what anyone shouts. An empty name leaves it. */
+  gather(square: string) {
+    this.square = square;
+    for (const line of this.lines) line.gather(square);
+  }
+
+  shout(body: object) {
+    const text = JSON.stringify(body);
+    for (const line of this.lines) line.shout(text);
+  }
+
+  /** Whether any service at all can carry what we shout. */
+  get canShout() {
+    return this.lines.some((l) => l.hasSquare);
+  }
+
   get state(): NameState {
     if (!this.name) return 'empty';
     if (!isValidName(this.name)) return 'invalid';
     if (this.taken) return 'taken';
-    // A matchmaker's word is enough. Without one, hear everybody else out first.
-    if (this.matchmakers.some((l) => l.answer === 'mine')) return 'mine';
+    // Without the ones we trust, hear everybody else out first.
+    if (this.trusted.some((l) => l.answer === 'mine')) return 'mine';
     if (this.lines.some((l) => l.answer === null)) return 'checking';
     return this.lines.some((l) => l.answer === 'mine') ? 'mine' : 'offline';
   }

@@ -53,6 +53,7 @@ export interface HudPlayer {
   ammo: number[];
   flame: number;
   order: number[];
+  freeLook: boolean;
 }
 
 export interface Session {

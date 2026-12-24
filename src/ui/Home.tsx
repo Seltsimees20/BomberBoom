@@ -22,10 +22,23 @@ export function Home() {
           </p>
         )}
         <NameField onEnter={go} />
-        <Button look="main" big disabled={waitingFor !== null && !ready} onClick={go}>
-          {waitingFor ? `Join ${waitingFor}` : 'Play'}
-        </Button>
-        {waitingFor && <Button onClick={() => app.forgetLink()}>Not now</Button>}
+        {waitingFor ? (
+          <>
+            <Button look="main" big disabled={!ready} onClick={go}>
+              {`Join ${waitingFor}`}
+            </Button>
+            <Button onClick={() => app.forgetLink()}>Not now</Button>
+          </>
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Button look="main" big className="!px-2" onClick={go}>
+              Play
+            </Button>
+            <Button look="go" big className="!px-2" onClick={() => app.go('search')}>
+              Search game
+            </Button>
+          </div>
+        )}
         <div className={`grid gap-3 ${canFullscreen ? 'grid-cols-3' : 'grid-cols-2'}`}>
           <Button className="!px-2" onClick={() => app.go('settings')}>
             Settings
@@ -38,7 +51,7 @@ export function Home() {
           )}
         </div>
         <p className="mt-4 text-[10px] leading-5 text-gray-400">
-          Up to 8 players: friends online, 4 on one keyboard, or both together. Players connect straight to each other.
+          Play is for friends: up to 8 online, 4 on one keyboard, or both together. Search game finds you other players.
         </p>
       </div>
     </main>

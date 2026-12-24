@@ -7,6 +7,7 @@ export type OfficeState = 'connecting' | 'mine' | 'taken' | 'down';
 export interface OfficeEvents {
   onState(state: OfficeState): void;
   onMail(from: string, body: string): void;
+  onShout?(body: string): void;
 }
 
 export interface Office {
@@ -14,6 +15,9 @@ export interface Office {
   open(address: string, token: string): void;
   send(to: string, body: string): void;
   close(): void;
+  /** Goes to a square, where everybody hears what anyone shouts. An empty name leaves it. */
+  gather?(square: string): void;
+  shout?(body: string): void;
 }
 
 /** The smallest call description there is. The matchmaker passes it on without reading it. */

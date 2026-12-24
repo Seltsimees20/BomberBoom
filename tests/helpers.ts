@@ -1,13 +1,16 @@
 import { GRID_W } from '../src/game/constants';
 import { createWorld, stepWorld } from '../src/game/engine';
 import { MAPS } from '../src/game/maps';
+import { MODES } from '../src/game/modes';
 import type { GameEvent, World } from '../src/game/types';
 
 export const mapIndex = (name: string) => MAPS.findIndex((m) => m.name === name);
 
-export function world(players = 2, { map = 'Empty Box', infinite = false, seed = 1 } = {}) {
+export const rules = (mode: string) => MODES.find((m) => m.name === mode)!.rules;
+
+export function world(players = 2, { map = 'Empty Box', mode = 'Normal', seed = 1 } = {}) {
   const seats = Array.from({ length: players }, (_, i) => ({ name: `P${i + 1}` }));
-  return createWorld(mapIndex(map), infinite, seats, seed);
+  return createWorld(mapIndex(map), rules(mode), seats, seed);
 }
 
 /** Runs ticks. `buttons(tick)` gives each player's input byte for that tick (tick counts from 0). */
@@ -27,10 +30,10 @@ export function place(w: World, slot: number, x: number, y: number, dir: 1 | 2 |
   return w.players[slot];
 }
 
-export const UP = 1;
-export const DOWN = 2;
-export const LEFT = 3;
-export const RIGHT = 4;
+export const UP = 1 as const;
+export const DOWN = 2 as const;
+export const LEFT = 3 as const;
+export const RIGHT = 4 as const;
 
 export const of = <T extends GameEvent[0]>(events: GameEvent[], type: T) =>
   events.filter((e): e is Extract<GameEvent, [T, ...unknown[]]> => e[0] === type);
