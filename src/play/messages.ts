@@ -4,7 +4,7 @@ import type { Rules } from '../game/modes';
 import type { Bomb, Charge, GameEvent, Item, Player, Shot, Strike, Vortex } from '../game/types';
 
 /** Bumped whenever old and new versions of the game could not play together. */
-export const PROTOCOL = 7;
+export const PROTOCOL = 8;
 
 export interface Seat {
   /** Stays the same for as long as this player is in the room. */
@@ -50,7 +50,6 @@ export interface WorldCopy {
   map: number;
   teams: number;
   friendlyFire: boolean;
-  slots: number;
   tiles: number[];
   players: Player[];
   bombs: Bomb[];

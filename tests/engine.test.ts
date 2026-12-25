@@ -9,7 +9,9 @@ import {
   ITEM_FLAME,
   ITEM_WEIGHTS,
   MAX_PLAYERS,
+  TPS,
   VORTEX_TICKS,
+  WALK_SPEED,
   WEAPON,
   WEAPONS,
 } from '../src/game/constants';
@@ -67,14 +69,15 @@ describe('maps', () => {
 });
 
 describe('walking', () => {
-  it('turns first, waits 100 ms, then moves at exactly 9 tiles per second', () => {
+  it('turns first, waits 100 ms, then moves at exactly 8 tiles per second', () => {
     const w = world(1);
     const p = place(w, 0, 5, 5, DOWN);
     run(w, 6, () => [RIGHT]);
     expect(p.dir).toBe(RIGHT);
     expect(p.x).toBe(5);
     run(w, 60, () => [RIGHT]);
-    expect(p.x).toBeCloseTo(5 + 9, 6);
+    expect(p.x).toBeCloseTo(5 + 8, 6);
+    expect(WALK_SPEED).toBe(8);
     expect(p.y).toBe(5);
   });
 
@@ -116,7 +119,7 @@ describe('walking with free look', () => {
     w.players[0].freeLook = true;
     return { w, p: place(w, 0, x, y, dir) };
   };
-  const STEP = 9 / 60;
+  const STEP = WALK_SPEED / TPS;
 
   it('sets off in the very tick a key goes down, whichever way the player was facing', () => {
     for (const [key, dx, dy] of [[UP, 0, -1], [DOWN, 0, 1], [LEFT, -1, 0], [RIGHT, 1, 0]]) {
@@ -124,7 +127,7 @@ describe('walking with free look', () => {
       run(w, 1, () => [key]);
       expect([p.x, p.y]).toEqual([10 + dx * STEP, 8 + dy * STEP]);
       run(w, 59, () => [key]);
-      expect(Math.abs(p.x - 10) + Math.abs(p.y - 8)).toBeCloseTo(key === UP || key === DOWN ? 7 + (key === DOWN ? 1 : 0) : 9, 9);
+      expect(Math.abs(p.x - 10) + Math.abs(p.y - 8)).toBeCloseTo(key === UP ? 7 : WALK_SPEED, 9); // up there the wall is closer
     }
   });
 
@@ -212,7 +215,7 @@ describe('walking with free look', () => {
     expect([p.aiming, p.ax, p.ay]).toEqual([true, 10, 13]);
     run(w, 20, (t) => [LEFT | btnLook(RIGHT) | (t % 5 === 0 ? BTN_STEP : 0)]);
     expect([p.ax, p.ay, p.dir]).toEqual([14, 13, DOWN]); // moving a crosshair does not turn the player
-    expect(p.x).toBeCloseTo(7, 9);
+    expect(p.x).toBeCloseTo(10 - 20 * STEP, 9);
     const [[, strike]] = of(run(w, 1, () => [LEFT | btnLook(UP) | BTN_STEP | BTN_FIRE]), 'strike');
     expect([strike.sx, strike.ex, strike.ey]).toEqual([p.x, 14, 12]);
     run(w, 1);
@@ -967,26 +970,91 @@ describe('items', () => {
     expect(counts.has(WEAPON.flashbang)).toBe(false);
   });
 
-  it('are of every kind, no matter what the players have chosen', () => {
-    const kinds = (order?: number[], online = false, mode = 'Normal') => {
-      const found = new Set<number>();
-      for (let seed = 0; seed < 10; seed++) {
-        const w = createWorld(mapIndex('The Quarry'), { ...rules(mode), drops: 100 }, [{ name: 'A', order }, { name: 'B', order }], seed, { online });
-        for (let n = 0; n < 6; n++) {
-          w.strikes.push({ id: 5000 + n, kind: 0, sx: 0, sy: 0, ex: 5 + 9 * (n % 3), ey: 5 + 8 * (n >> 1), owner: 0, t0: w.tick, t1: w.tick + 1 });
-          run(w, 1);
-        }
-        for (const item of w.items) found.add(item.kind);
-      }
-      return [...found].sort((a, b) => a - b);
+  describe('come from the loadout of whoever breaks the block', () => {
+    const FIRST = [WEAPON.bomb, WEAPON.gun, WEAPON.teleport];
+    const SECOND = [WEAPON.carpet, WEAPON.kamikaze, WEAPON.flashbang];
+    /** Two players with nothing in common, in a room full of bricks that always drop something. */
+    const quarry = (mode = 'Normal', seed = 1) =>
+      createWorld(mapIndex('The Quarry'), { ...rules(mode), drops: 100 }, [{ name: 'A', order: FIRST }, { name: 'B', order: SECOND }], seed, { online: true, slots: 3 });
+    const kindsOf = (items: { kind: number }[]) => [...new Set(items.map((item) => item.kind))].sort((a, b) => a - b);
+    const bomb = (w: World, owner: number, x: number, y: number) =>
+      w.bombs.push({ id: w.nextId++, x, y, range: 9, owner, fuse: 1, hot: false, adrift: false });
+    /** Lets one player blow up everything there is. */
+    const blowUp = (w: World, owner: number) => {
+      for (let y = 1; y < GRID_H; y += 4) for (let x = 1; x < GRID_W; x += 3) bomb(w, owner, x, y);
+      run(w, 1);
+      return kindsOf(w.items);
     };
-    const everything = [...WEAPONS.keys(), ITEM_FLAME];
-    const offline = everything.filter((kind) => kind !== WEAPON.flashbang);
-    expect(kinds()).toEqual(offline);
-    expect(kinds([WEAPON.bomb])).toEqual(offline);
-    expect(kinds(undefined, true)).toEqual(everything);
-    // What never runs out is of no use to anybody.
-    expect(kinds(undefined, true, 'Infinite')).toEqual([WEAPON.bomb, WEAPON.flashbang]);
+    const all = (weapons: number[]) => [...weapons, ITEM_FLAME].sort((a, b) => a - b);
+
+    it('and have a bigger blast for everybody', () => {
+      expect(blowUp(quarry(), 0)).toEqual(all(FIRST));
+      expect(blowUp(quarry(), 1)).toEqual(all(SECOND));
+      // What never runs out is of no use.
+      expect(blowUp(quarry('Infinite'), 0)).toEqual([WEAPON.bomb]);
+      expect(blowUp(quarry('Infinite'), 1)).toEqual([WEAPON.flashbang]);
+    });
+
+    it('however they do it', () => {
+      const ways: Record<string, (w: World, owner: number, x: number, y: number) => void> = {
+        bomb,
+        c4: (w, owner, x, y) => w.charges.push({ id: w.nextId++, x, y, owner, fuse: 1 }),
+        airstrike: (w, owner, x, y) => w.strikes.push({ id: w.nextId++, kind: StrikeKind.Plane, sx: 0, sy: 0, ex: x, ey: y, owner, t0: w.tick, t1: w.tick + 1 }),
+        kamikaze: (w, owner, x, y) => w.leaps.push({ slot: owner, x, y }),
+        rocket: (w, owner, x, y) => w.shots.push({ id: w.nextId++, kind: ShotKind.Rocket, x, y, dir: RIGHT, owner, hp: 2, clear: true, wait: 0, hit: [] }),
+        blockbuster: (w, owner, x, y) => w.shots.push({ id: w.nextId++, kind: ShotKind.Blockbuster, x, y, dir: RIGHT, owner, hp: 2, clear: true, wait: 0, hit: [] }),
+        gun: (w, owner, x, y) => {
+          for (let shot = 0; shot < 5; shot++) w.shots.push({ id: w.nextId++, kind: ShotKind.Bullet, x: x - 0.001 * shot, y, dir: RIGHT, owner, hp: 1, clear: true, wait: 0, hit: [] });
+        },
+      };
+      for (const [name, use] of Object.entries(ways)) {
+        for (const [owner, weapons] of [FIRST, SECOND].entries()) {
+          const found = new Set<number>();
+          for (let seed = 1; seed <= 40; seed++) {
+            const w = quarry('Normal', seed);
+            use(w, owner, 10 + (seed % 9), 5 + (seed % 7));
+            run(w, 2);
+            for (const { kind } of w.items) found.add(kind);
+          }
+          expect([...found].sort((a, b) => a - b), `${name} of player ${owner + 1}`).toEqual(all(weapons));
+        }
+      }
+    });
+
+    it('even if somebody else is hit by it, or it takes several of them: the last one counts', () => {
+      const w = quarry();
+      const [x, y] = [12, 8];
+      expect(isBrick(w.tiles[at(x, y)])).toBe(true);
+      w.tiles[at(x, y)] = brick(2);
+      const shoot = (owner: number) => {
+        w.shots.push({ id: w.nextId++, kind: ShotKind.Bullet, x, y, dir: RIGHT, owner, hp: 1, clear: true, wait: 0, hit: [] });
+        run(w, 1);
+      };
+      shoot(0);
+      expect(w.items).toEqual([]);
+      shoot(1);
+      expect(all(SECOND)).toContain(w.items[0].kind);
+    });
+
+    it('with what they chose as long as a slot is empty, and with whatever they have found', () => {
+      // In Hard they have just a bomb, or else nobody would ever find anything.
+      const hard = quarry('Hard');
+      expect(hard.players[0].loadout).toEqual([WEAPON.bomb, null, null]);
+      expect(blowUp(hard, 0)).toEqual(all(FIRST));
+      // Two found things take up the slots: from now on there is more of those.
+      const full = quarry('Hard');
+      Object.assign(place(full, 0, 1, 1), { loadout: [WEAPON.bomb, WEAPON.carpet, WEAPON.rocket] });
+      expect(blowUp(full, 0)).toEqual(all([WEAPON.bomb, WEAPON.carpet, WEAPON.rocket]));
+      // A weapon that is used up is still theirs.
+      const used = quarry();
+      used.players[0].ammo.fill(0);
+      expect(blowUp(used, 0)).toEqual(all(FIRST));
+    });
+
+    it('but never with a flashbang when everybody looks at the same screen', () => {
+      const w = createWorld(mapIndex('The Quarry'), { ...rules('Normal'), drops: 100 }, [{ name: 'A', order: SECOND }, { name: 'B' }], 1, { slots: 3 });
+      expect(blowUp(w, 0)).toEqual(all([WEAPON.carpet, WEAPON.kamikaze]));
+    });
   });
 
   it('drop as often as the host wants', () => {
@@ -1046,7 +1114,7 @@ describe('game modes', () => {
       const everything = createWorld(0, rules('Normal'), [{ name: 'A' }], 1, { online, slots: WEAPONS.length }).players[0].ammo;
       expect(everything).toEqual([1, 25, 2, 5, 1, 1, 1, 1, 1, 2, 1, 2, online ? 2 : 0]);
       const names = ['Bomb', 'Gun', 'Rocket', 'C4', 'Airstrike', 'Teleport'];
-      expect(p.loadout.map((weapon) => WEAPONS[weapon].name)).toEqual(names);
+      expect(p.loadout.map((weapon) => WEAPONS[weapon!].name)).toEqual(names);
     }
   });
 
@@ -1101,7 +1169,7 @@ describe('game modes', () => {
     run(w, 1);
     run(w, 1, () => [BTN_FIRE]);
     expect([p.ammo[WEAPON.gun], w.shots.length]).toEqual([0, 1]);
-    expect(new Set(breakAll(rules('Hard')).kinds).size).toBeGreaterThan(8);
+    expect(new Set(breakAll(rules('Hard')).kinds).size).toBeGreaterThan(5);
   });
 
   it('custom: what never runs out does not drop, the rest does, as often as set', () => {
@@ -1124,7 +1192,8 @@ describe('game modes', () => {
       { name: 'E', order: [1, 2, 3, 4, 6, 7] }, // nothing at all
       { name: 'F', order: [1, 10, 3] }, // not the kamikaze, unless there is nothing else
     ], 1);
-    expect(w.players.map((p) => p.weapon)).toEqual([WEAPON.carpet, WEAPON.teleport, WEAPON.carpet, WEAPON.carpet, WEAPON.gun, WEAPON.kamikaze]);
+    expect(w.players.map((p) => p.weapon)).toEqual([WEAPON.carpet, WEAPON.teleport, WEAPON.carpet, WEAPON.carpet, WEAPON.bomb, WEAPON.kamikaze]);
+    expect(w.players[4].loadout.every((weapon) => weapon === null)).toBe(true);
     expect(w.players.map((p) => p.flame)).toEqual([3, 3, 3, 3, 3, 3]);
     const p = place(w, 0, 5, 5);
     p.weapon = WEAPON.bomb;

@@ -9,7 +9,7 @@
 
 import { BOMB_FUSE, DT, GRID_W, TPS } from '../game/constants';
 import { buyTime, shotSpeed, strikeSpeed } from '../game/engine';
-import { bombOn, offerFor, offered, stepPlayer, strikePosition, takeItem, tileAt, type Actions, type Arena } from '../game/player';
+import { bombOn, collect, offerFor, offered, stepPlayer, strikePosition, takeItem, tileAt, type Actions, type Arena } from '../game/player';
 import { canHurt, teamsLeft } from '../game/teams';
 import {
   DX,
@@ -106,6 +106,8 @@ export class GuestSession implements Session {
 
   private own: OwnState[];
   private ghosts: GhostBomb[] = [];
+  /** Things that your players have just picked up, and with which key press. The host has not said so yet. */
+  private grabbed = new Map<number, { slot: number; seq: number; until: number }>();
   /** Shots you just fired that the host has not confirmed yet. */
   private freshShots: SeenShot[] = [];
   private unconfirmed: KeyTick[] = [];
@@ -216,7 +218,7 @@ export class GuestSession implements Session {
 
   /** Takes over the host's version of your players, then replays the keys it has not seen. */
   private reconcile(s: Snapshot) {
-    for (const g of this.ghosts) if (g.seq <= s.ack && g.until === Infinity) g.until = this.local + TPS / 2;
+    for (const g of [...this.ghosts, ...this.grabbed.values()]) if (g.seq <= s.ack && g.until === Infinity) g.until = this.local + TPS / 2;
     this.ghosts = this.ghosts.filter((g) => g.seq <= s.ack);
 
     s.own.forEach((state, i) => {
@@ -241,10 +243,32 @@ export class GuestSession implements Session {
     };
   }
 
+  /** What there is to pick up for one of your players. Replaying a key press picks up the same things
+   *  again, and nobody touches what somebody else has already got, even if it is still in the picture. */
+  private itemsFor(slot: number, seq: number, first: boolean) {
+    const gone = new Set(this.pending.flatMap(([, e]) => (e[0] === 'item-' ? [e[1]] : [])));
+    return this.items.filter(({ id }) => {
+      const grab = this.grabbed.get(id);
+      return grab ? grab.slot === slot && grab.seq === seq : first && !gone.has(id);
+    });
+  }
+
+  /** What is on the floor in the picture. */
+  private get floor() {
+    return this.grabbed.size === 0 ? this.items : this.items.filter(({ id }) => !this.grabbed.has(id));
+  }
+
   /** Runs one tick of keys for one of your players. Sounds only play the first time round. */
   private predict(arena: Arena, me: OwnState, index: number, keys: KeyTick, first: boolean) {
     const p = me.player;
     if (!p.alive) return;
+    let items = me.doomed === null ? this.itemsFor(p.slot, keys.seq, first) : [];
+    const grab = (item: Item) => {
+      items = items.filter((other) => other !== item);
+      if (!first) return;
+      this.grabbed.set(item.id, { slot: p.slot, seq: keys.seq, until: Infinity });
+      this.options.onEvent(['item-', item.id, p.slot, item.i, item.kind, item.n]);
+    };
     const act: Actions = {
       sfx: (name) => first && this.options.onEvent(['sfx', name, p.slot]),
       bomb: (x, y) => {
@@ -258,8 +282,10 @@ export class GuestSession implements Session {
       },
       warp: (x0, y0, x1, y1) => first && this.options.onEvent(['warp', p.slot, x0, y0, x1, y1]),
       take: () => {
-        const item = offered(p, this.items);
-        if (item) takeItem(p, item, this.options.world.slots);
+        const item = offered(p, items);
+        if (!item) return;
+        takeItem(p, item);
+        grab(item);
       },
       // The rest happens when the host says so.
       strike: () => {},
@@ -268,6 +294,7 @@ export class GuestSession implements Session {
       detonate: () => {},
     };
     stepPlayer(arena, p, keys.view >= 0 ? (keys.btns[index] ?? 0) : 0, keys.view, act);
+    for (const item of collect(p, items)) grab(item);
   }
 
   /** The world tick at which the host uses key press number `seq`. */
@@ -333,6 +360,7 @@ export class GuestSession implements Session {
     this.forget();
 
     this.ghosts = this.ghosts.filter((g) => g.until > this.local && !bombOn(this.bombs, g.x, g.y));
+    for (const [id, g] of this.grabbed) if (g.until <= this.local) this.grabbed.delete(id); // the host disagreed
     this.freshShots = this.freshShots.filter((s) => this.now() - s.t0 < TPS);
 
     if (this.own.length === 0) return;
@@ -399,9 +427,13 @@ export class GuestSession implements Session {
       case 'item':
         this.items.push({ id: e[1], i: e[2], kind: e[3], n: e[4] });
         break;
-      case 'item-':
+      case 'item-': {
         this.items = this.items.filter((it) => it.id !== e[1]);
+        const grab = this.grabbed.get(e[1]);
+        this.grabbed.delete(e[1]);
+        if (grab?.slot === e[2]) return; // already shown when you picked it up
         break;
+      }
       case 'blast':
         this.blasts.add(e[1], e[2], tick);
         break;
@@ -485,7 +517,7 @@ export class GuestSession implements Session {
     return {
       tick,
       tiles: this.tiles,
-      items: this.items,
+      items: this.floor,
       bombs: [
         ...this.bombs.map((b) => ({ x: b.x, y: b.y, fuse: b.end - tick, hot: b.hot, owner: b.owner })),
         ...this.ghosts
@@ -569,7 +601,7 @@ export class GuestSession implements Session {
       countdown: Math.max(0, -this.screen / TPS),
       paused: this.paused,
       waiting: !this.paused && this.local - this.lastHeard > TPS * 1.5,
-      buyTime: Math.ceil(buyTime(this.players, this.screen)),
+      buyTime: Math.ceil(buyTime(true, this.screen)),
       winner: this.winner,
       teams: this.options.world.teams,
       players: this.players.map((p) => {
@@ -587,8 +619,8 @@ export class GuestSession implements Session {
           flame: q.flame,
           freeLook: p.freeLook,
           loadout: q.loadout,
-          swapped: q.swapped,
-          offer: me && q.alive ? offerFor(q, this.items, this.options.world.slots) : null,
+          chosen: q.chosen,
+          offer: me && q.alive ? offerFor(q, this.floor) : null,
           hasCharges: this.charges.some((c) => c.owner === p.slot),
         };
       }),

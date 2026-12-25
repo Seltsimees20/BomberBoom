@@ -2,7 +2,7 @@
 // are clicked one after the other trade places. That also goes with number keys: the column, the
 // weapon, and then the slot.
 
-import { useEffect, useState, type CSSProperties, type DragEvent } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type DragEvent } from 'react';
 import { app } from '../app/app';
 import { settings } from '../app/settings';
 import { useStore } from '../app/store';
@@ -50,14 +50,19 @@ export function BuyMenu() {
   );
 }
 
-/** The number of seconds left, and whether what we chose is what we have in this round. */
+/** Online, the host only answers a moment after a change. */
+const PATIENCE = 700;
+
+/** The number of seconds left, and whether what we chose counts in this round. */
 function useRound(session: Session | null, player: number, loadout: number[]) {
+  const refused = useRef<number | null>(null);
   const read = () => {
     if (!session) return null;
     const { buyTime, winner, players } = session.hud();
     const mine = players.filter((p) => p.mine)[player];
     if (!mine || winner !== null) return null;
-    return { buyTime: mine.swapped && players.length > 1 ? 0 : buyTime, isUsed: mine.loadout.join() === loadout.join() };
+    refused.current = mine.chosen.join() === loadout.join() ? null : (refused.current ?? performance.now());
+    return { buyTime, isNow: refused.current === null || (buyTime > 0 && performance.now() - refused.current < PATIENCE) };
   };
   const [round, setRound] = useState(read);
   const text = JSON.stringify(round);
@@ -159,8 +164,12 @@ function Shop({ player }: { player: number }) {
           </div>
         )}
         {round && (
-          <span className={`text-[10px] ${round.buyTime > 0 ? 'text-green-400' : 'text-orange-300'}`} role="timer">
-            {round.buyTime > 0 ? (Number.isFinite(round.buyTime) ? `Buy time: ${round.buyTime} s` : '') : round.isUsed ? 'Buy time is over' : 'Buy time is over. This counts from the next round.'}
+          <span className={`text-[10px] ${round.buyTime > 0 && round.isNow ? 'text-green-400' : 'text-orange-300'}`} role="timer">
+            {round.buyTime === 0
+              ? `Buy time is over${round.isNow ? '' : '. This counts from the next round.'}`
+              : !round.isNow
+                ? 'What you have used has to stay. This counts from the next round.'
+                : Number.isFinite(round.buyTime) && `Buy time: ${round.buyTime} s`}
           </span>
         )}
         <span className="ml-auto flex gap-2">
@@ -228,6 +237,7 @@ function Shop({ player }: { player: number }) {
             <span>
               <span className="text-yellow-200">{`${WEAPONS[seen].name}: `}</span>
               {ABOUT[WEAPONS[seen].id]}
+              {start[seen] === 0 && ' In this mode you have to find it first.'}
             </span>
           ) : (
             `${isLimited ? `You carry ${loadout.length === 1 ? 'one weapon' : `${loadout.length} weapons`}.` : 'Everybody carries every weapon in this game.'} Click two weapons to swap them.${isTouch ? '' : ' Number keys work too: first the column, then the weapon.'}`

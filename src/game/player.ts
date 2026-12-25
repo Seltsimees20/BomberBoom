@@ -14,6 +14,8 @@ import {
   IMPLOSION_ARM_TICKS,
   INFINITE,
   ITEM_FLAME,
+  PICKUP_DISTANCE,
+  STRIKE_MISSILE_SPEED,
   TURN_DELAY,
   VORTEX_PULL,
   VORTEX_RADIUS,
@@ -66,7 +68,7 @@ export interface Actions {
   charge(x: number, y: number): void;
   /** Secondary fire. */
   detonate(): void;
-  /** Take what lies here and does not go into the loadout by itself, see offered. */
+  /** Swap a weapon for what lies here, see offered. */
   take(): void;
 }
 
@@ -121,7 +123,7 @@ export function vortexPull(arena: Pick<Arena, 'strikes' | 'vortexes'>, x: number
   for (const v of arena.vortexes) if (tick >= v.t0 && tick <= v.t1) add(v.x, v.y);
   for (const s of arena.strikes) {
     if (s.kind !== StrikeKind.Implosion || tick < s.t0 + IMPLOSION_ARM_TICKS || tick >= s.t1) continue;
-    const at = strikePosition(s, tick, VORTEX_PULL);
+    const at = strikePosition(s, tick, STRIKE_MISSILE_SPEED);
     add(at.x, at.y);
   }
   return pulled ? { x: px, y: py } : null;
@@ -347,12 +349,13 @@ function fire(arena: Arena, p: Player, view: number, act: Actions) {
   if (p.ammo[p.weapon] < INFINITE) p.ammo[p.weapon]--;
 }
 
-/** `change` is 1 for the next weapon, 2 for the previous, and from 3 up a place in the loadout. */
+/** `change` is 1 for the next weapon, 2 for the previous, and from 3 up a slot. */
 function switchWeapon(p: Player, change: number, act: Actions) {
-  if (change > p.loadout.length + 2) return; // no such slot
-  const at = p.loadout.indexOf(p.weapon);
-  const to = change === 1 ? at + 1 : change === 2 ? at - 1 : change - 3;
-  const weapon = p.loadout[(to + p.loadout.length) % p.loadout.length];
+  const carried = p.loadout.filter((weapon) => weapon !== null);
+  const at = carried.indexOf(p.weapon);
+  const step = change === 1 ? 1 : carried.length - 1;
+  const weapon = change < 3 ? carried[(at + step) % carried.length] : p.loadout[change - 3];
+  if (weapon === undefined || weapon === null) return; // an empty slot, or nothing at all
   // Picking the weapon you already hold only puts the crosshair away.
   if (weapon === p.weapon && !p.aiming) return;
   p.weapon = weapon;
@@ -362,56 +365,77 @@ function switchWeapon(p: Player, change: number, act: Actions) {
 
 // --- Things on the floor ----------------------------------------------------
 
-/** Whether a player picks this up just by walking over it: more of what they carry, or a bigger blast. */
-export const isPickedUp = (p: Pick<Player, 'loadout'>, kind: number) => kind === ITEM_FLAME || p.loadout.includes(kind);
+const distance = (p: Player, { i }: Item) => Math.max(Math.abs((i % GRID_W) - p.x), Math.abs(Math.floor(i / GRID_W) - p.y));
 
-/** What else lies where a player stands. If there is more than one thing, the oldest: whatever is put
- *  down for it comes last, so that the take key goes round them all. */
-export const offered = (p: Player, items: Item[]) =>
-  items.find((item) => item.i === tileAt(p.x, p.y) && !isPickedUp(p, item.kind));
+/** Everything a player touches, the closest first. On the same tile that is the oldest: whatever is put
+ *  down for something comes last, so that the take key goes round them all. */
+const inReach = (p: Player, items: Item[]) =>
+  items.filter((item) => distance(p, item) < PICKUP_DISTANCE).sort((a, b) => distance(p, a) - distance(p, b));
 
-/**
- * The place in the loadout where something from the floor goes: a slot with nothing in it, starting
- * from the last one because the best weapons come first. Otherwise that of the weapon in hand.
- */
-function placeFor(p: Player, slots: number) {
-  if (p.loadout.length < slots) return p.loadout.length;
+/** Whether they get this without a key: a bigger blast, more of what they carry, or something for an empty slot. */
+const isFree = (p: Player, kind: number) => kind === ITEM_FLAME || p.loadout.includes(kind) || p.loadout.includes(null);
+
+/** Picks up everything a player touches, unless there is no slot for it. Returns what that was. */
+export function collect(p: Player, items: Item[]) {
+  const found: Item[] = [];
+  for (const item of inReach(p, items)) {
+    if (!isFree(p, item.kind)) continue;
+    found.push(item);
+    if (item.kind === ITEM_FLAME) {
+      p.flame += item.n;
+      continue;
+    }
+    if (!p.loadout.includes(item.kind)) {
+      // Into its own place from the buy menu, or else into the first empty slot.
+      const own = p.chosen.indexOf(item.kind);
+      p.loadout = p.loadout.with(own >= 0 && p.loadout[own] === null ? own : p.loadout.indexOf(null), item.kind);
+      if (!p.loadout.includes(p.weapon)) p.weapon = item.kind; // they had nothing at all
+    }
+    p.ammo[item.kind] += item.n;
+  }
+  return found;
+}
+
+/** What a player could swap one of their weapons for. */
+export const offered = (p: Player, items: Item[]) => inReach(p, items).find((item) => !isFree(p, item.kind));
+
+/** The slot for it: one whose weapon is used up, if there is any, starting from the last because the best
+ *  weapons come first. Otherwise that of the weapon in hand. */
+function slotFor(p: Player) {
   const inHand = p.loadout.indexOf(p.weapon);
   if (p.ammo[p.weapon] === 0) return inHand;
-  const empty = p.loadout.findLastIndex((weapon) => p.ammo[weapon] === 0);
-  return empty >= 0 ? empty : inHand;
+  const usedUp = p.loadout.findLastIndex((weapon) => weapon !== null && p.ammo[weapon] === 0);
+  return usedUp >= 0 ? usedUp : inHand;
 }
 
 export interface Offer {
   /** The tile it lies on. */
   i: number;
   kind: number;
-  /** The weapon that would be put down for it. Null if there is space for both. */
+  /** The weapon that would be put down for it. Null if there is nothing left of that one. */
   instead: number | null;
 }
 
 /** What the take key would do right now. */
-export function offerFor(p: Player, items: Item[], slots: number): Offer | null {
+export function offerFor(p: Player, items: Item[]): Offer | null {
   const item = offered(p, items);
   if (!item) return null;
-  const old = p.loadout.at(placeFor(p, slots));
-  return { i: item.i, kind: item.kind, instead: old !== undefined && p.ammo[old] > 0 ? old : null };
+  const old = p.loadout[slotFor(p)]!;
+  return { i: item.i, kind: item.kind, instead: p.ammo[old] > 0 ? old : null };
 }
 
-/** Puts something from the floor into the loadout. Returns what had to go for it, if there was any left. */
-export function takeItem(p: Player, { kind, n }: Pick<Item, 'kind' | 'n'>, slots: number): Pick<Item, 'kind' | 'n'> | null {
-  const place = placeFor(p, slots);
-  const old = p.loadout.at(place);
-  p.loadout = p.loadout.toSpliced(place, 1, kind);
+/** Swaps a weapon for something from the floor. Returns what is left of the old one, if anything. */
+export function takeItem(p: Player, { kind, n }: Pick<Item, 'kind' | 'n'>): Pick<Item, 'kind' | 'n'> | null {
+  const slot = slotFor(p);
+  const old = p.loadout[slot]!;
+  const left = p.ammo[old];
+  p.loadout = p.loadout.with(slot, kind);
+  p.ammo[old] = 0;
   p.ammo[kind] = n;
-  p.swapped = true;
-  if (old === undefined) return null;
   if (old === p.weapon) {
     p.weapon = kind;
     p.aiming = false;
   }
-  const left = p.ammo[old];
-  p.ammo[old] = 0;
   return left > 0 ? { kind: old, n: left } : null;
 }
 

@@ -48,7 +48,7 @@ export interface Hud {
   paused: boolean;
   /** The host has gone quiet. */
   waiting: boolean;
-  /** Whole seconds in which the loadout can still be changed for this round. */
+  /** Whole seconds in which the loadout can still be changed for this round. Infinity at one computer. */
   buyTime: number;
   /** The team that has won, -1 for a draw. */
   winner: number | null;
@@ -69,9 +69,10 @@ export interface HudPlayer {
   flame: number;
   freeLook: boolean;
   /** The rest is only right for our own players. */
-  loadout: number[];
-  swapped: boolean;
-  /** What the take key would pick up right now. */
+  loadout: (number | null)[];
+  /** What the buy menu has changed in this round. */
+  chosen: number[];
+  /** What the take key would do right now. */
   offer: Offer | null;
   /** Whether they have C4 somewhere on the floor. */
   hasCharges: boolean;

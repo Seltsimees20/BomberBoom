@@ -13,7 +13,7 @@ export const MAX_PLAYERS = 8;
 export const MAX_LOCAL = 4; // players sharing one keyboard
 
 // --- Players -------------------------------------------------------------
-export const WALK_SPEED = 9; // tiles per second
+export const WALK_SPEED = 8; // tiles per second
 export const TURN_DELAY = ms(100); // several players at one keyboard turn first, then step
 export const RESPAWN_TICKS = ms(1500); // practice mode only
 /** Buy time: what you change in the buy menu this long after the start still counts for this round. */
@@ -58,7 +58,7 @@ export const FORT_WALL = 3;
 
 export const VORTEX_TICKS = ms(5000);
 export const VORTEX_RADIUS = 4;
-export const VORTEX_PULL = 8;
+export const VORTEX_PULL = 7; // slower than walking, so that people can get out
 export const IMPLOSION_ARM_TICKS = ms(800); // the missile itself starts pulling after this
 
 // --- Bricks and items ----------------------------------------------------
@@ -68,6 +68,8 @@ export const EXPLOSION_DAMAGE = 10;
 
 /** What one power-up gives you, whatever it is for. */
 export const PICKUP = 1;
+/** How close you have to be to pick something up, in tiles. From 0.8 on you would not even touch it. */
+export const PICKUP_DISTANCE = 0.75;
 /** An amount that never gets less. */
 export const INFINITE = 999;
 

@@ -46,12 +46,11 @@ export interface Player {
   /** By weapon index. ammo[0] is how many bombs can be down at once. */
   ammo: number[];
   flame: number;
-  /** The weapons in this player's slots, in the order they are switched through. There is no ammo
-   *  for any other. */
-  loadout: number[];
-  /** They have taken something that they had not chosen. From then on the buy menu only counts for
-   *  the next round, or they could get back what they have just put down. */
-  swapped: boolean;
+  /** The weapon in each of this player's slots, in the order they are switched through. Null: they
+   *  have nothing there (yet). There is no ammo for any weapon that is not in a slot. */
+  loadout: (number | null)[];
+  /** What they want there, from the buy menu. */
+  chosen: number[];
   /** Newest tick of the world this player had on screen (guests see it slightly late). */
   seen: number;
   respawnAt: number;
@@ -218,7 +217,7 @@ export interface World {
 //   26 - 28  another direction to move the crosshair in, for two look keys at the same time
 // and for everybody:
 //   29       secondary fire
-//   30       take what lies here
+//   30       take what lies here, for a weapon that they put down
 // Bit 15 is taken: on its way to the host it says whether there is an upper half, see packets.ts.
 export const BTN_FIRE = 8;
 export const BTN_NEXT = 1 << 4;

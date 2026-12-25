@@ -19,7 +19,7 @@ const ACTION_NAMES: Record<keyof PlayerKeys, string> = {
   right: 'Right',
   action: 'Fire',
   second: 'Secondary fire',
-  take: 'Take a weapon',
+  take: 'Take from floor',
   prevWeapon: 'Weapon back',
   nextWeapon: 'Weapon next',
 };
@@ -98,7 +98,7 @@ function Controls({ capture }: { capture: Capture }) {
       <p className="mb-4 border-l-4 border-yellow-600 pl-3 text-[10px] leading-5 text-gray-300">
         Alone at this computer, you walk with Player 1's keys, and look and aim with Player 2's or with the mouse. Walking
         does not turn you. Both fire keys work, and so does a click. Secondary fire sets off your C4: both keys or a right click.
-        What is not in your loadout waits on the floor until you take it.
+        When all your slots are full, another weapon waits on the floor until you take it for one of yours.
       </p>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[540px] border-separate border-spacing-x-2 border-spacing-y-1.5 text-left text-[10px]">

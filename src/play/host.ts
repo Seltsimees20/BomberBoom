@@ -118,7 +118,6 @@ export class HostSession implements Session {
       map: w.map,
       teams: w.teams,
       friendlyFire: w.friendlyFire,
-      slots: w.slots,
       tiles: [...w.tiles],
       players: w.players,
       bombs: w.bombs,
@@ -240,7 +239,7 @@ export class HostSession implements Session {
       countdown: Math.max(0, -w.tick / TPS),
       paused: this.paused,
       waiting: false,
-      buyTime: Math.ceil(buyTime(w.players, w.tick)),
+      buyTime: Math.ceil(buyTime(w.online, w.tick)),
       winner: w.winner,
       teams: w.teams,
       players: w.players.map((p) => ({
@@ -255,8 +254,8 @@ export class HostSession implements Session {
         flame: p.flame,
         freeLook: p.freeLook,
         loadout: p.loadout,
-        swapped: p.swapped,
-        offer: p.alive ? offerFor(p, w.items, w.slots) : null,
+        chosen: p.chosen,
+        offer: p.alive ? offerFor(p, w.items) : null,
         hasCharges: w.charges.some((c) => c.owner === p.slot),
       })),
     };

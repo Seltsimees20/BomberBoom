@@ -88,7 +88,7 @@ export function Game({ session }: { session: Session }) {
           {watching}
           {mine.length === 1
             ? mine.map((p) => <Weapons key={p.slot} player={p} look="column" first />)
-            : mine.filter((_, i) => i % 2 === 0).map((p, i) => <Weapons key={p.slot} player={p} look="grid" first={i === 0} />)}
+            : mine.map((p, i) => i % 2 === 0 && <Weapons key={p.slot} player={p} look="grid" first={i === 0} onBuy={() => app.openBuyMenu(i)} />)}
           {mine.length > 1 && <Rivals players={others.filter((_, i) => i % 2 === 0)} look="column" />}
         </>, column)}
       {kind === 'thumbs' &&
@@ -101,14 +101,14 @@ export function Game({ session }: { session: Session }) {
 
       {kind === 'sides' &&
         part('right', 'flex flex-col gap-[.8em]', <>
-          {mine.length > 1 && mine.filter((_, i) => i % 2 === 1).map((p) => <Weapons key={p.slot} player={p} look="grid" />)}
+          {mine.map((p, i) => i % 2 === 1 && <Weapons key={p.slot} player={p} look="grid" onBuy={() => app.openBuyMenu(i)} />)}
           <Rivals players={mine.length > 1 ? others.filter((_, i) => i % 2 === 1) : others} look={mine.length > 1 ? 'column' : 'cards'} />
           <p className="mt-auto text-center text-[.9em] leading-[1.6] text-gray-500">{mapName(session.map)}</p>
           <Tools session={session} hud={hud} />
         </>, column)}
       {kind === 'thumbs' &&
         part('right', 'flex flex-col items-center justify-between gap-[.8em]', <>
-          <p className="pt-[.4em] text-center text-yellow-200">{mine[0]?.alive ? WEAPONS[mine[0].weapon].name : ''}</p>
+          <p className="pt-[.4em] text-center text-yellow-200">{mine[0]?.alive ? inHand(mine[0]) : ''}</p>
           <div className="grid justify-items-center gap-2">
             <LookPad />
             {fireButtons(true)}
@@ -116,7 +116,9 @@ export function Game({ session }: { session: Session }) {
         </>, { width: THUMB })}
       {kind === 'stack' &&
         part('bottom', `grid gap-x-[1em] gap-y-[.6em] ${mine.length > 1 ? 'min-[1000px]:grid-cols-2' : ''}`, <>
-          {mine.map((p, i) => <Weapons key={p.slot} player={p} look="bar" rows={mine.length === 1 ? rows : undefined} first={i === 0} />)}
+          {mine.length === 1
+            ? mine.map((p) => <Weapons key={p.slot} player={p} look="bar" rows={rows} first />)
+            : mine.map((p, i) => <Weapons key={p.slot} player={p} look="bar" first={i === 0} onBuy={() => app.openBuyMenu(i)} />)}
           {watching}
         </>)}
       {kind === 'stack' && isTouch && mine.length > 0 &&
@@ -128,6 +130,9 @@ export function Game({ session }: { session: Session }) {
     </main>
   );
 }
+
+/** The weapon in a player's hand. In some modes they start with nothing at all. */
+const inHand = (p: HudPlayer) => (p.loadout.includes(p.weapon) ? WEAPONS[p.weapon].name : '');
 
 /** Whether this player has any use for secondary fire. */
 const hasC4 = (p?: HudPlayer) => p !== undefined && (p.loadout.includes(WEAPON.c4) || p.hasCharges);
@@ -508,18 +513,21 @@ interface WeaponsProps {
   /** Large cells in so many rows, for a player who has the space below the board to themselves. */
   rows?: number;
   first?: boolean;
+  /** Opens their buy menu, when there are several players here. */
+  onBuy?: () => void;
 }
 
-function Weapons({ player: p, look, rows, first }: WeaponsProps) {
+function Weapons({ player: p, look, rows, first, onBuy }: WeaponsProps) {
   const { weapons } = useStore(settings).controls;
   const shape = SHAPES[look];
   const big = rows !== undefined;
   // In a row, the number moves below the picture when there is not enough space next to it.
   const inside = big ? '@max-[6.6em]:flex-col @max-[6.6em]:gap-[.1em]' : look === 'bar' || look === 'strip' ? '@max-[4.6em]:flex-col @max-[4.6em]:gap-[.1em]' : '';
+  // The number keys, and clicks, belong to the first player at this keyboard.
+  const keyOf = (place?: number) => (first && !isTouch && place !== undefined ? weapons[place] : '');
   const cell = (id: string, icon: ReactNode, value: number, name: string, place?: number) => {
     const active = place !== undefined && p.loadout[place] === p.weapon;
-    // The number keys, and clicks, belong to the first player at this keyboard.
-    const key = first && !isTouch && place !== undefined ? weapons[place] : '';
+    const key = keyOf(place);
     return (
       <li
         key={id}
@@ -546,6 +554,12 @@ function Weapons({ player: p, look, rows, first }: WeaponsProps) {
       </li>
     );
   };
+  /** A slot with nothing in it. A weapon that is used up still has its picture and a zero. */
+  const emptyCell = (place: number) => (
+    <li key={`slot ${place}`} aria-label={`Slot ${place + 1}, empty`} className={`relative min-w-0 flex-1 bg-gray-800/35 ${big ? 'h-[4.4em]' : shape.cell}`}>
+      {keyOf(place) && <span className="absolute top-[.6em] left-[.5em] text-[.75em] leading-none text-gray-600">{keyName(keyOf(place))}</span>}
+    </li>
+  );
   const icon = big
     ? 'size-[2.8em] @max-[6.6em]:size-[2.5em]'
     : look === 'column'
@@ -557,7 +571,9 @@ function Weapons({ player: p, look, rows, first }: WeaponsProps) {
       style={big ? { gridTemplateColumns: `repeat(${Math.ceil((p.loadout.length + 1) / rows)}, minmax(0, 1fr))` } : undefined}
     >
       {p.loadout.map((weapon, place) =>
-        cell(WEAPONS[weapon].id, <Icon name={ICONS[weapon]} className={`${icon} shrink-0`} />, p.ammo[weapon], WEAPONS[weapon].name, place),
+        weapon === null
+          ? emptyCell(place)
+          : cell(WEAPONS[weapon].id, <Icon name={ICONS[weapon]} className={`${icon} shrink-0`} />, p.ammo[weapon], WEAPONS[weapon].name, place),
       )}
       {cell('flame', <Icon name="flame" className={`${icon} shrink-0`} />, p.flame, 'Blast size')}
     </ul>
@@ -566,11 +582,26 @@ function Weapons({ player: p, look, rows, first }: WeaponsProps) {
   const tall = look === 'column' || look === 'grid';
   return (
     <section className={look === 'column' ? 'flex min-h-0 flex-1 flex-col' : ''}>
-      <div className={`leading-[1.4] ${tall ? 'mb-[.5em] grid gap-[.2em]' : 'mb-[.4em] flex items-center gap-[1.2em]'}`}>
+      <div className={`relative leading-[1.4] ${tall ? 'mb-[.5em] grid gap-[.2em]' : 'mb-[.4em] flex items-center gap-[1.2em]'} ${onBuy ? 'pr-[3em]' : ''}`}>
         <span className="truncate" style={{ color: p.color }}>
           {p.name}
         </span>
-        <span className={`truncate ${p.alive ? 'text-yellow-200' : 'text-red-400'}`}>{p.alive ? WEAPONS[p.weapon].name : 'Eliminated'}</span>
+        <span className={`truncate ${tall ? 'min-h-[1.4em]' : ''} ${p.alive ? 'text-yellow-200' : 'text-red-400'}`}>{p.alive ? inHand(p) : 'Eliminated'}</span>
+        {onBuy && (
+          <button
+            type="button"
+            aria-label={`Buy menu of ${p.name}`}
+            title="Change the loadout"
+            className={`absolute top-0 right-0 grid w-[2.6em] place-items-center bg-gray-700 text-white hover:bg-gray-600 ${tall ? 'h-[2.8em]' : 'h-[1.6em]'}`}
+            onClick={(e) => {
+              app.click();
+              e.currentTarget.blur(); // or the fire key would press it again
+              onBuy();
+            }}
+          >
+            <Glyph name="cart" className="h-[1.2em]" />
+          </button>
+        )}
       </div>
       {cells}
     </section>

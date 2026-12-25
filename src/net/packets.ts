@@ -9,6 +9,8 @@ import { Reader, Writer } from './bytes';
 const KEYS = 1;
 const SNAP = 2;
 const SCALE = 1024; // positions are sent in 1/1024 of a tile
+/** Stands for an empty slot. */
+const NOTHING = 255;
 
 function open(data: ArrayBuffer, kind: number) {
   const r = new Reader(data);
@@ -87,7 +89,7 @@ export interface SeenPlayer {
 export type OwnPlayer = Pick<
   Player,
   | 'slot' | 'alive' | 'moving' | 'aiming' | 'dir' | 'weapon' | 'x' | 'y' | 'tx' | 'ty'
-  | 'turnWait' | 'aimWait' | 'ax' | 'ay' | 'flame' | 'ammo' | 'loadout' | 'swapped'
+  | 'turnWait' | 'aimWait' | 'ax' | 'ay' | 'flame' | 'ammo' | 'loadout' | 'chosen'
 >;
 
 export interface Snapshot {
@@ -134,8 +136,10 @@ export function encodeSnapshot(round: number, world: World, ack: number, sent: n
     for (const v of [p.turnWait, p.aimWait, p.ax, p.ay]) w.u8(v);
     w.u16(p.flame);
     for (const amount of p.ammo) w.u16(amount);
-    w.u8(p.loadout.length | (p.swapped ? 128 : 0));
-    for (const weapon of p.loadout) w.u8(weapon);
+    for (const weapons of [p.loadout, p.chosen]) {
+      w.u8(weapons.length);
+      for (const weapon of weapons) w.u8(weapon ?? NOTHING);
+    }
   }
 
   const adrift = world.bombs.filter((b) => b.adrift);
@@ -168,13 +172,15 @@ export function decodeSnapshot(data: ArrayBuffer): Snapshot {
     };
   };
 
+  const list = () => Array.from({ length: r.u8() }, () => r.u8());
+
   const players: SeenPlayer[] = [];
   for (let n = r.u8(); n > 0; n--) {
     players.push({ ...head(), x: r.u16() / SCALE, y: r.u16() / SCALE, ax: r.u8(), ay: r.u8() });
   }
   const own: OwnPlayer[] = [];
   for (let n = r.u8(); n > 0; n--) {
-    const state = {
+    own.push({
       ...head(),
       x: r.f64(),
       y: r.f64(),
@@ -186,9 +192,9 @@ export function decodeSnapshot(data: ArrayBuffer): Snapshot {
       ay: r.u8(),
       flame: r.u16(),
       ammo: WEAPONS.map(() => r.u16()),
-    };
-    const carried = r.u8();
-    own.push({ ...state, loadout: Array.from({ length: carried & 127 }, () => r.u8()), swapped: carried > 127 });
+      loadout: list().map((weapon) => (weapon === NOTHING ? null : weapon)),
+      chosen: list(),
+    });
   }
   const bombs = new Map<number, { x: number; y: number }>();
   for (let n = r.u16(); n > 0; n--) bombs.set(r.u32(), { x: r.u16() / SCALE, y: r.u16() / SCALE });

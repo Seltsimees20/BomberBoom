@@ -90,16 +90,24 @@ function Loadouts({ room, me, host }: { room: Room; me: number; host: boolean })
             <button
               type="button"
               aria-label={`Buy menu of ${seat.name}`}
-              className="flex min-h-8 w-full flex-wrap items-center gap-x-3 gap-y-1 bg-gray-800 px-2.5 py-1 hover:bg-gray-700"
+              className="flex min-h-9 w-full items-center gap-3 bg-gray-800 px-2.5 py-1 hover:bg-gray-700"
               onClick={() => {
                 app.click();
                 app.openBuyMenu(player);
               }}
             >
-              {mine.length > 1 && <Face color={seat.color} className="mr-2 size-6" />}
-              {loadouts[player].map((weapon) => (
-                <Icon key={weapon} name={ICONS[weapon]} className="size-6" />
-              ))}
+              {mine.length > 1 && (
+                <>
+                  <Face color={seat.color} className="size-6 shrink-0" />
+                  <span className="w-20 shrink-0 truncate text-left text-[10px] text-white">{seat.name}</span>
+                </>
+              )}
+              <span className={`flex min-w-0 flex-1 flex-wrap items-center gap-y-1 ${mine.length > 1 ? 'gap-x-1.5' : 'gap-x-3'}`}>
+                {loadouts[player].map((weapon) => (
+                  <Icon key={weapon} name={ICONS[weapon]} className="size-6" />
+                ))}
+              </span>
+              {mine.length > 1 && <span className="shrink-0 bg-gray-600 px-2.5 py-1.5 text-[10px] text-white">Change</span>}
             </button>
           </li>
         ))}
@@ -329,7 +337,7 @@ function KeyHints({ room, count }: { room: Room; count: number }) {
             </li>
             {room.limited && (
               <li>
-                Take a weapon that is not in your loadout <Keys names={[keyName(walk.take)]} />
+                Swap a weapon for one on the floor <Keys names={[keyName(walk.take)]} />
               </li>
             )}
           </>

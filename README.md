@@ -163,7 +163,7 @@ Any lobby can be open or private: switch **Open room** on or off in it. Private 
 
 If you are alone at your computer, online or in practice:
 
-| Walk | Look and aim | Fire | Secondary fire | Weapons | Take a weapon | Buy menu |
+| Walk | Look and aim | Fire | Secondary fire | Weapons | Take from the floor | Buy menu |
 | --- | --- | --- | --- | --- | --- | --- |
 | W A S D | Mouse or arrow keys | Click, Space or Enter | Right click, F or / | `1` to `6`, or Q / R | E | B |
 
@@ -177,7 +177,7 @@ Secondary fire sets off your C4, whatever you hold.
 
 Several players at one keyboard each have their own keys, and there is no mouse and no crosshair for the gun. A tap turns you, holding the key walks. For the airstrike and its like, the first press of the fire key shows the crosshair, and the second one fires.
 
-| | Move | Fire | Secondary fire | Take a weapon | Previous / next weapon |
+| | Move | Fire | Secondary fire | Take from the floor | Previous / next weapon |
 | --- | --- | --- | --- | --- | --- |
 | Player 1 | W A S D | Space | F | E | Q / R |
 | Player 2 | Arrow keys | Enter | / | ' (left of Enter) | , / . |
@@ -194,8 +194,9 @@ You carry 6 of the 13 weapons. The host can change that in the lobby: the slider
 
 Choose your weapons in the **buy menu**: press `B` in the lobby or during the game, or click the cart. Click two weapons and they trade places, or drag one onto another. It also works with number keys: first the column, then the weapon, and then the slot.
 
-- Everybody at one keyboard has a loadout of their own. Click a name at the top of the menu.
-- During the first 10 seconds of a round (**buy time**) a change counts at once. You can only not trade in what you have already used. After that, it counts from the next round. In practice you can always change.
+- Everybody at one keyboard has a loadout of their own. In the lobby, click **Change** next to a name. In the game, click the cart next to it.
+- Online, a change counts at once during the first 10 seconds of a round (**buy time**), and after that from the next round. When everybody plays at one computer, it counts at any time.
+- You cannot trade in what you have already used or put down. In practice you can.
 - At one keyboard and in practice the game waits while the menu is open. Online it goes on.
 - If you would have nothing at all at the start (in Hard mode without the bomb), you get a bomb instead of your last weapon.
 
@@ -203,12 +204,12 @@ Choose your weapons in the **buy menu**: press `B` in the lobby or during the ga
 
 Every power-up gives you one more of what is on it: one bomb, one bullet, one rocket, or one tile more of blast.
 
-- What is in your loadout, and a bigger blast, you pick up by walking over it.
-- Everything else stays on the floor until you stand on it and press `E`. Above your head you see what you would get, and what you would put down for it.
-- It goes into a slot whose weapon is used up, if there is one. In Hard mode those are all but the bomb.
-- If there is none, it takes the place of the weapon in your hand. That one stays on the floor with everything that is left of it, for you or for somebody else.
+- When you break a block, it drops something from your own loadout, or a bigger blast. Everybody else can pick it up too.
+- You pick something up as soon as you touch it, if you already have it or a slot is empty. Slots are empty when the mode gives you nothing for them, like all but the bomb in Hard. A weapon that is used up shows 0 and keeps its slot.
+- When all your slots are full, any other weapon waits on the floor until you press `E`. Above your head you see what you would get, and what you would put down for it. It takes the slot of a weapon that is used up, if you have one, or else that of the weapon in your hand.
+- What you put down stays there with everything that is left of it, for you or for somebody else.
 
-It lasts for this round. In the next one you have your own loadout again.
+What you find is yours for this round. In the next one you have your own loadout again.
 
 ### Teams
 

@@ -259,7 +259,9 @@ export class Renderer {
         this.scatter(x, y, ['#fde047', '#fff'], 7, 3.5, 0.06, 0.4);
         if (!frame.players[slot]?.mine) break;
         const text = `${n >= INFINITE ? '' : `+${n} `}${WEAPONS[kind]?.name ?? 'Blast'}`;
-        this.labels.push({ x, y, text, color: '#fde047', age: 0 });
+        // Two at the same time go below each other, or above each other if there is no space at the top.
+        const others = this.labels.filter((l) => l.age < 0.5 && Math.abs(l.x - x) < 3 && Math.abs(l.y - y) < 1.5).length;
+        this.labels.push({ x, y: y + (y < 3 ? 0.5 : -0.5) * others, text, color: '#fde047', age: 0 });
         break;
       }
     }

@@ -45,7 +45,7 @@ import {
 } from './constants';
 import { MAPS, buildTiles, clearSpawn, isBorder } from './maps';
 import type { Rules } from './modes';
-import { bombOn, dragBomb, isPickedUp, offered, stepPlayer, strikePosition, takeItem, tileAt, vortexPull, type Actions } from './player';
+import { bombOn, collect, dragBomb, offered, stepPlayer, strikePosition, takeItem, tileAt, vortexPull, type Actions } from './player';
 import { canHurt, lineUp, teamsLeft } from './teams';
 import {
   DX,
@@ -140,7 +140,6 @@ export function createWorld(
     rng: seed | 0,
   };
   w.tiles = buildTiles(map, starts, () => nextRandom(w));
-  const loadouts = seats.map((seat) => loadoutFor(seat.order ?? DEFAULT_ORDER, w));
   w.players = seats.map((seat, slot) => ({
     slot,
     team: teamOf[slot],
@@ -159,18 +158,19 @@ export function createWorld(
     ax: 0,
     ay: 0,
     aimWait: 0,
-    weapon: firstWeapon(loadouts[slot], rules),
-    ammo: WEAPONS.map((_, weapon) => (loadouts[slot].includes(weapon) ? rules.start[weapon] : 0)),
+    weapon: -1,
+    ammo: [],
     flame: rules.start[ITEM_FLAME],
-    loadout: loadouts[slot],
-    swapped: false,
+    loadout: [],
+    chosen: [],
     seen: 0,
     respawnAt: 0,
   }));
+  w.players.forEach((p, slot) => equip(w, p, seats[slot].order ?? DEFAULT_ORDER));
   return w;
 }
 
-/** What somebody starts a round with: as many weapons as there are slots, the ones they want most. */
+/** What somebody wants in their slots: as many weapons as fit, the ones they want most. */
 export function loadoutFor(order: number[], { slots, online, rules }: Pick<World, 'slots' | 'online' | 'rules'>) {
   const loadout = order.filter((weapon) => online || !isOnlineOnly(weapon)).slice(0, slots);
   if (rules.start[WEAPON.bomb] === 0 || loadout.some((weapon) => rules.start[weapon] > 0)) return loadout;
@@ -179,11 +179,27 @@ export function loadoutFor(order: number[], { slots, online, rules }: Pick<World
   return [...loadout.slice(0, slots - 1), WEAPON.bomb];
 }
 
-/** Bombs, or else the first weapon there is something of. The kamikaze only if there is nothing else:
- *  whoever presses fire without looking should not be dead at once. */
-function firstWeapon(loadout: number[], rules: Rules) {
-  const ready = loadout.filter((weapon) => rules.start[weapon] > 0);
-  return ready.find((weapon) => weapon === WEAPON.bomb) ?? ready.find((weapon) => weapon !== WEAPON.kamikaze) ?? ready[0] ?? loadout[0];
+/** Gives a player what everybody starts with. A slot stays empty if they have to find its weapon first. */
+function equip(w: World, p: Player, order: number[]) {
+  const { start } = w.rules;
+  p.chosen = loadoutFor(order, w);
+  const ready = p.chosen.filter((weapon) => start[weapon] > 0);
+  p.ammo = WEAPONS.map((_, weapon) => (ready.includes(weapon) ? start[weapon] : 0));
+  fillSlots(w, p, ready);
+}
+
+/** Puts the weapons that a player has into their slots: each into its own place from the buy menu, and
+ *  whatever else they have found into those that are left. */
+function fillSlots(w: World, p: Player, carried: number[]) {
+  const size = Math.min(w.slots, WEAPONS.filter((_, weapon) => w.online || !isOnlineOnly(weapon)).length);
+  p.loadout = Array.from({ length: size }, (_, i) => (carried.includes(p.chosen[i]) ? p.chosen[i] : null));
+  for (const weapon of carried) if (!p.loadout.includes(weapon)) p.loadout[p.loadout.indexOf(null)] = weapon;
+  if (carried.includes(p.weapon)) return;
+  // Bombs, or else the first weapon there is something of. The kamikaze only if there is nothing else:
+  // whoever presses fire without looking should not be dead at once.
+  const ready = p.loadout.filter((weapon) => weapon !== null).filter((weapon) => p.ammo[weapon] > 0);
+  p.weapon = ready.find((weapon) => weapon === WEAPON.bomb) ?? ready.find((weapon) => weapon !== WEAPON.kamikaze) ?? ready[0] ?? WEAPON.bomb;
+  p.aiming = false;
 }
 
 /** A tile index for every tile a blast reaches, centre first. Bricks stop it, unless it goes `through`. */
@@ -203,8 +219,11 @@ function crossTiles(tiles: Uint8Array, cx: number, cy: number, range: number, th
   return out;
 }
 
-/** Whether blocks can drop this: not if it never runs out, or if it does not work here. */
-const isUseful = (w: World, item: number) => w.rules.start[item] < INFINITE && (w.online || !isOnlineOnly(item));
+/** Whether a block that this player breaks can drop something: a bigger blast, more of what they carry,
+ *  or what they want for a slot that is still empty. Not what never runs out. */
+const isUseful = (w: World, p: Player, item: number) =>
+  w.rules.start[item] < INFINITE &&
+  (item === ITEM_FLAME || p.loadout.includes(item) || (p.chosen.includes(item) && p.loadout.includes(null)));
 
 function squareTiles(cx: number, cy: number, radius: number) {
   const out: number[] = [];
@@ -225,7 +244,8 @@ export function kamikazeTiles(tiles: Uint8Array, x: number, y: number) {
 /** Runs one tick. `inputs[slot]` holds the key presses to apply for each player. */
 export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEvent[] {
   const events: GameEvent[] = [];
-  const damage = new Map<number, number>();
+  /** What bricks have to take in this tick, and whose doing it is. */
+  const damage = new Map<number, { amount: number; by: number }>();
   w.tick++;
 
   const setTile = (i: number, tile: number) => {
@@ -239,15 +259,15 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
     w.items.push(item);
     events.push(['item', item.id, i, kind, n]);
   };
-  const pickUp = (item: Item, p: Player) => {
+  const pickedUp = (item: Item, p: Player) => {
     w.items = w.items.filter((other) => other !== item);
     events.push(['item-', item.id, p.slot, item.i, item.kind, item.n]);
   };
 
-  const breakBrick = (i: number) => {
+  const breakBrick = (i: number, by: number) => {
     setTile(i, FLOOR);
     if (nextRandom(w) * 100 >= w.rules.drops) return;
-    const useful = ITEM_WEIGHTS.filter(([kind]) => isUseful(w, kind));
+    const useful = ITEM_WEIGHTS.filter(([kind]) => isUseful(w, w.players[by], kind));
     let roll = nextRandom(w) * useful.reduce((sum, [, weight]) => sum + weight, 0);
     const found = useful.find(([, weight]) => (roll -= weight) < 0);
     if (!found) return;
@@ -255,16 +275,16 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
   };
 
   /** Removes everything on these tiles, even solid walls, but not the outer ones. */
-  const flatten = (tiles: number[]) => {
+  const flatten = (tiles: number[], by: number) => {
     for (const i of tiles) {
       if (w.tiles[i] === FLOOR || isBorder(i % GRID_W, Math.floor(i / GRID_W))) continue;
-      if (isBrick(w.tiles[i])) breakBrick(i);
+      if (isBrick(w.tiles[i])) breakBrick(i, by);
       else setTile(i, FLOOR);
     }
   };
 
-  const hurt = (tiles: number[], amount: number) => {
-    for (const i of tiles) damage.set(i, (damage.get(i) ?? 0) + amount);
+  const hurt = (tiles: number[], amount: number, by: number) => {
+    for (const i of tiles) damage.set(i, { amount: (damage.get(i)?.amount ?? 0) + amount, by });
   };
 
   /** With one team left the round is decided, and whatever explodes after that does not count. */
@@ -294,7 +314,7 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
       fizzle(s.x, s.y);
     }
     if (!decided()) w.hazards.push({ tick: w.tick, tiles: set, by, cause: kind });
-    if (kind !== 'air') hurt(tiles, EXPLOSION_DAMAGE);
+    if (kind !== 'air') hurt(tiles, EXPLOSION_DAMAGE, by);
     for (const c of w.charges) if (set.has(tileAt(c.x, c.y))) c.fuse = Math.min(c.fuse, CHAIN_DELAY);
     const { bomb, c4, kamikaze, rocket, airstrike } = CHAIN_REACTION;
     const chains = { bomb, c4, kamikaze, rocket, air: airstrike };
@@ -345,7 +365,7 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
     const p = w.players[slot];
     if (!p.alive || decided()) continue;
     const { around, all } = kamikazeTiles(w.tiles, x, y);
-    flatten(around);
+    flatten(around, slot);
     blast('kamikaze', all, slot);
     w.kamikaze = { by: slot, left: w.players.filter((q) => q.alive && q.team !== p.team).map((q) => q.slot) };
     kill(p, slot, 'kamikaze');
@@ -356,7 +376,7 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
     if (s.t1 !== w.tick) continue;
     if (s.kind === StrikeKind.Plane) {
       const tiles = squareTiles(s.ex, s.ey, AIRSTRIKE_RADIUS);
-      flatten(tiles);
+      flatten(tiles, s.owner);
       blast('air', tiles, s.owner);
     } else if (s.kind === StrikeKind.Implosion) {
       const vortex = { id: w.nextId++, x: s.ex, y: s.ey, t0: w.tick, t1: w.tick + VORTEX_TICKS };
@@ -449,7 +469,7 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
     if (s.kind === ShotKind.Blockbuster) {
       if (!isBrick(tile) || s.hit.includes(i)) continue;
       s.hit.push(i);
-      hurt([i], isFort(tile) ? FORT_HP / 2 : hpOf(tile));
+      hurt([i], isFort(tile) ? FORT_HP / 2 : hpOf(tile), s.owner);
     } else if (s.kind === ShotKind.BlockLayer) {
       if (--s.wait > 0 || tile !== FLOOR) continue;
       s.wait = LAYER_INTERVAL;
@@ -486,7 +506,7 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
       for (const c of charges) struckCharges.add(c);
       for (const p of victims) if (!decided()) kill(p, s.owner, s.kind === ShotKind.Bullet ? 'gun' : 'rocket');
       if (s.kind === ShotKind.Rocket) rocketBlast(gx, gy, s.owner);
-      else if (isBrick(tile)) hurt([i], 1);
+      else if (isBrick(tile)) hurt([i], 1, s.owner);
     }
   }
   for (const s of w.shots) if (s.hp <= 0) events.push(['shot-', s.id]);
@@ -520,12 +540,12 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
   explodeCharges([...struckCharges]);
 
   // --- 7. Bricks take the damage -------------------------------------------
-  for (const [i, amount] of damage) {
+  for (const [i, { amount, by }] of damage) {
     const tile = w.tiles[i];
     if (!isBrick(tile)) continue;
     const hp = hpOf(tile) - amount;
     if (hp > 0) setTile(i, isFort(tile) ? fort(hp) : brick(hp));
-    else breakBrick(i);
+    else breakBrick(i, by);
   }
 
   // --- 8. Players ----------------------------------------------------------
@@ -573,8 +593,8 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
       take: () => {
         const item = offered(p, w.items);
         if (!item) return;
-        pickUp(item, p);
-        const old = takeItem(p, item, w.slots);
+        pickedUp(item, p);
+        const old = takeItem(p, item);
         if (old) putDown(item.i, old.kind, old.n);
       },
     };
@@ -588,12 +608,7 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
     if (p.alive && p.seen < w.tick - MAX_LAG) checkBlasts(w.tick - MAX_LAG);
     if (!p.alive) continue;
 
-    const here = tileAt(p.x, p.y);
-    for (const item of w.items.filter((it) => it.i === here && isPickedUp(p, it.kind))) {
-      pickUp(item, p);
-      if (item.kind === ITEM_FLAME) p.flame += item.n;
-      else p.ammo[item.kind] += item.n;
-    }
+    for (const item of collect(p, w.items)) pickedUp(item, p);
   }
 
   // --- 9. Forget what nobody can see any more ------------------------------
@@ -631,32 +646,44 @@ function respawn(w: World, p: Player, setTile: (i: number, tile: number) => void
   p.y = p.ty = at.y;
   p.dir = 2;
   p.seen = w.tick;
-  for (const weapon of p.loadout) p.ammo[weapon] = Math.max(p.ammo[weapon], w.rules.start[weapon]);
+  for (const weapon of p.loadout) if (weapon !== null) p.ammo[weapon] = Math.max(p.ammo[weapon], w.rules.start[weapon]);
   events.push(['spawn', p.slot, at.x, at.y]);
 }
 
-/** Seconds of buy time left. In practice it never ends. */
-export const buyTime = (players: unknown[], tick: number) => (players.length < 2 ? Infinity : Math.max(0, (BUY_TICKS - tick) / TPS));
+/** Seconds of buy time left. It only ends in online games. */
+export const buyTime = (online: boolean, tick: number) => (online ? Math.max(0, (BUY_TICKS - tick) / TPS) : Infinity);
 
 /**
- * Gives a player another loadout in the middle of a round, if there is still buy time. Weapons they
- * have already used have to stay, or they could fight with more than fit. Another order is always fine.
+ * Gives a player another loadout in the middle of a round, if there is still buy time. Each weapon they
+ * do not want any more is traded in for a new one, which they get as much of as everybody starts with.
+ * What they have already used or put down cannot be traded. Another order is always fine.
  */
 export function changeLoadout(w: World, slot: number, order: number[]) {
   const p = w.players[slot];
   if (!p) return;
-  const loadout = loadoutFor(order, w);
-  const gone = p.loadout.filter((weapon) => !loadout.includes(weapon));
-  const added = loadout.filter((weapon) => !p.loadout.includes(weapon));
-  const isUsed = (weapon: number) => p.ammo[weapon] < w.rules.start[weapon];
-  const isLate = p.swapped || buyTime(w.players, w.tick) === 0 || gone.some(isUsed);
-  if (gone.length + added.length > 0 && w.players.length > 1 && isLate) return;
-  for (const weapon of gone) p.ammo[weapon] = 0;
-  for (const weapon of added) p.ammo[weapon] = w.rules.start[weapon];
-  p.loadout = loadout;
-  if (loadout.includes(p.weapon)) return;
-  p.weapon = firstWeapon(loadout, w.rules);
-  p.aiming = false;
+  if (w.players.length === 1 && loadoutFor(order, w).some((weapon) => !p.chosen.includes(weapon))) return equip(w, p, order);
+
+  const { start } = w.rules;
+  let chosen = loadoutFor(order, w);
+  const added = chosen.filter((weapon) => !p.chosen.includes(weapon));
+  const carried = new Set(p.loadout.filter((weapon) => weapon !== null));
+  p.chosen
+    .filter((old) => !chosen.includes(old))
+    .forEach((old, i) => {
+      const isThere = carried.has(old) && p.ammo[old] >= start[old];
+      const isEmpty = !carried.has(old) && start[old] === 0 && carried.size < p.loadout.length;
+      if (buyTime(w.online, w.tick) === 0 || !(isThere || isEmpty)) {
+        chosen = chosen.map((weapon) => (weapon === added[i] ? old : weapon));
+        return;
+      }
+      carried.delete(old);
+      p.ammo[old] = 0;
+      if (start[added[i]] === 0) return;
+      carried.add(added[i]);
+      p.ammo[added[i]] += start[added[i]];
+    });
+  p.chosen = chosen;
+  fillSlots(w, p, [...carried]);
 }
 
 /** Takes a player out of the round, for example because they left. */
