@@ -4,7 +4,7 @@ import type { Rules } from '../game/modes';
 import type { Bomb, Charge, GameEvent, Item, Player, Shot, Strike, Vortex } from '../game/types';
 
 /** Bumped whenever old and new versions of the game could not play together. */
-export const PROTOCOL = 8;
+export const PROTOCOL = 10;
 
 export interface Seat {
   /** Stays the same for as long as this player is in the room. */
@@ -40,6 +40,8 @@ export interface Room {
   lineup: number[];
   /** Listed in the room browser, for anybody to join. Otherwise only for people who are invited. */
   open: boolean;
+  /** Many computers, but everybody looks at the same big screen: it shows everybody's crosshair. */
+  party: boolean;
   /** Round trip time to each guest, in milliseconds, and who is connected through the relay. */
   pings: Record<number, number>;
   relayed: number[];
@@ -50,6 +52,7 @@ export interface WorldCopy {
   map: number;
   teams: number;
   friendlyFire: boolean;
+  party: boolean;
   tiles: number[];
   players: Player[];
   bombs: Bomb[];
@@ -76,5 +79,4 @@ export type FromGuest =
   | { t: 'orders'; orders: number[][] }
   /** One of their own players would like to change teams. */
   | { t: 'team'; seat: number; team: number }
-  | { t: 'reset' }
   | { t: 'bye' };

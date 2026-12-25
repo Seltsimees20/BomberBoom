@@ -41,12 +41,9 @@ export const HIT_DISTANCE = 0.5;
 export const TOUCH_DISTANCE = 0.6;
 
 // --- Strikes -------------------------------------------------------------
-export const AIM_REPEAT = ms(80);
-export const PLANE_SPEED = 10;
-export const AIRSTRIKE_RADIUS = 4; // 9 x 9 tiles
+export const PLANE_SPEED = 30; // from one side of the board to the other in a second
+export const AIRSTRIKE_RADIUS = 2; // 5 x 5 tiles
 export const KAMIKAZE_RADIUS = 2; // 5 x 5 tiles, and on and on in all four directions
-/** For players alone at a computer the crosshair starts this far away, where it cannot hit them. */
-export const AIM_AHEAD = AIRSTRIKE_RADIUS + 1;
 export const STRIKE_MISSILE_SPEED = 8; // implosion and fortification
 export const STRIKE_LAUNCH_TICKS = ms(100); // from then on they can be shot down
 export const FLASHBANG_SPEED = 12;
@@ -55,6 +52,8 @@ export const FLASH_TIME = { near: 4, far: 2 };
 export const FLASH_FAR = 20;
 export const FORT_RADIUS = 4;
 export const FORT_WALL = 3;
+/** With free look a crosshair starts this far away, where nothing can hit them or wall them in. */
+export const AIM_AHEAD = FORT_RADIUS + 1;
 
 export const VORTEX_TICKS = ms(5000);
 export const VORTEX_RADIUS = 4;
@@ -66,8 +65,8 @@ export const BRICK_HP = 5;
 export const FORT_HP = 10;
 export const EXPLOSION_DAMAGE = 10;
 
-/** What one power-up gives you, whatever it is for. */
-export const PICKUP = 1;
+/** What one power-up gives you: bullets for the gun, and just one of everything else. */
+export const pickupOf = (item: number) => (item === WEAPON.gun ? 25 : 1);
 /** How close you have to be to pick something up, in tiles. From 0.8 on you would not even touch it. */
 export const PICKUP_DISTANCE = 0.75;
 /** An amount that never gets less. */
@@ -80,7 +79,7 @@ export const WEAPONS = [
   { id: 'blockbuster', name: 'Blockbuster', start: 5 },
   { id: 'blocklayer', name: 'Block layer', start: 1 },
   { id: 'carpet', name: 'Carpet bomb', start: 1 },
-  { id: 'airstrike', name: 'Airstrike', start: 1 },
+  { id: 'airstrike', name: 'Airstrike', start: 0 },
   { id: 'fortify', name: 'Fortification', start: 1 },
   { id: 'teleport', name: 'Teleport', start: 1 },
   { id: 'implosion', name: 'Implosion', start: 2 },
@@ -96,21 +95,25 @@ export const WEAPON = Object.fromEntries(WEAPONS.map((w, i) => [w.id, i])) as Re
 /** Weapons with a crosshair that can be put anywhere on the board. */
 const AIMED: number[] = [WEAPON.airstrike, WEAPON.fortify, WEAPON.teleport, WEAPON.implosion, WEAPON.flashbang];
 export const isAimed = (weapon: number) => AIMED.includes(weapon);
+/** Nobody starts with it, and nobody can choose it: it only comes out of broken blocks. */
+export const isFoundOnly = (item: number) => item === WEAPON.airstrike;
+/** But not out of the first ones that a player breaks in a round. Everybody has a count of their own. */
+export const BLOCKS_BEFORE_AIRSTRIKE = 5;
 /** On a screen that everybody shares, it would blind the one who throws it as well. */
-export const isOnlineOnly = (item: number) => item === WEAPON.flashbang;
+export const needsOwnScreen = (item: number) => item === WEAPON.flashbang;
 
 /** How many different weapons a player can carry, unless the host changes it. */
 export const LOADOUT_SIZE = 6;
 /** More slots than this is the same as no limit. */
 export const MAX_SLOTS = WEAPONS.length - 1;
-/** All weapons, the best first. A loadout is as many of them as there are slots. This is the order
- *  for everybody who has not made their own. */
+/** All weapons, the best first. A loadout is as many of them as there are slots. This is the order for
+ *  everybody who has not made their own. The bomb always comes first: slot 1 is only for the bomb. The
+ *  airstrike is never part of a loadout. */
 export const DEFAULT_ORDER: number[] = [
   WEAPON.bomb,
   WEAPON.gun,
   WEAPON.rocket,
   WEAPON.c4,
-  WEAPON.airstrike,
   WEAPON.teleport,
   WEAPON.carpet,
   WEAPON.fortify,
@@ -119,6 +122,7 @@ export const DEFAULT_ORDER: number[] = [
   WEAPON.blocklayer,
   WEAPON.kamikaze,
   WEAPON.flashbang,
+  WEAPON.airstrike,
 ];
 
 /** Items are numbered like the weapons (item 1 = gun ammo ...), plus one for bigger blasts. */

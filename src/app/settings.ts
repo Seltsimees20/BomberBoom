@@ -1,8 +1,9 @@
 // Controls, volume, weapons, game modes and username, remembered in this browser.
 
 import { audio } from '../audio/audio';
-import { DEFAULT_ORDER, LOADOUT_SIZE, MAX_LOCAL, MAX_SLOTS, WEAPONS } from '../game/constants';
+import { DEFAULT_ORDER, LOADOUT_SIZE, MAX_LOCAL, MAX_SLOTS, WEAPON, WEAPONS, isFoundOnly } from '../game/constants';
 import { MODES, isRules, type Rules } from '../game/modes';
+import { DEFAULT_PAD, PAD_ACTIONS, type Pad, type PadAction, type PadMap } from '../input/gamepad';
 import type { PlayerKeys } from '../input/keyboard';
 import { Store } from './store';
 
@@ -17,6 +18,12 @@ export interface Controls {
 
 export interface Settings {
   controls: Controls;
+  /** What the sticks and buttons of controllers do: once for all that are numbered the usual way, and
+   *  by name for each of the others. */
+  pads: Record<string, PadMap>;
+  /** How fast keys and sticks move a crosshair. 1 is how it comes, and 2 is twice as fast. */
+  keyAim: number;
+  padAim: number;
   /** For every player at this keyboard all weapons, the ones they want most first. Their loadout is
    *  as many of them as there are slots, and they switch through it in this order. */
   orders: number[][];
@@ -61,6 +68,9 @@ export const DEFAULT_CONTROLS: Controls = {
 
 const DEFAULTS: Settings = {
   controls: DEFAULT_CONTROLS,
+  pads: {},
+  keyAim: 1,
+  padAim: 1,
   orders: Array.from({ length: MAX_LOCAL }, () => DEFAULT_ORDER),
   limited: true,
   slots: LOADOUT_SIZE,
@@ -86,6 +96,9 @@ const isKeys = (k: unknown): k is Omit<PlayerKeys, 'second' | 'take'> & { second
   ACTIONS.every((action) => LATER.includes(action) || typeof (k as Record<string, unknown>)[action] === 'string');
 
 const isVolume = (v: unknown): v is number => typeof v === 'number' && v >= 0 && v <= 1;
+
+export const AIM_SPEEDS = { min: 0.25, max: 3 };
+const isAimSpeed = (v: unknown): v is number => typeof v === 'number' && v >= AIM_SPEEDS.min && v <= AIM_SPEEDS.max;
 
 /** Fills the gaps in saved controls, and makes sure that no key does two things. */
 export function readControls(saved: Partial<Controls> | undefined): Controls {
@@ -133,7 +146,10 @@ function withNewWeapons(rules: Rules): Rules | null {
 
 function readRules(saved: Partial<Settings> & { drops?: number }, mode: number): Rules | null {
   const rules = saved.modes?.[mode];
-  if (rules) return [rules, withNewWeapons(rules)].find(isRules) ?? null;
+  if (rules) {
+    const known = [rules, withNewWeapons(rules)].find(isRules);
+    return known ? { ...known, start: known.start.map((amount, item) => (isFoundOnly(item) ? 0 : amount)) } : null;
+  }
   // Before there were modes, the drop chance was all that could be changed.
   const old = { ...MODES[0].rules, drops: saved.drops };
   return mode === 0 && !saved.modes && isRules(old) && old.drops !== MODES[0].rules.drops ? old : null;
@@ -146,6 +162,9 @@ export const rulesOf = (mode: number) => settings.get().modes[mode] ?? MODES[mod
 export function readSettings(saved: Partial<Settings>): Settings {
   return {
     controls: readControls(saved.controls),
+    pads: Object.fromEntries(Object.entries(saved.pads ?? {}).filter(([, map]) => isPadMap(map))),
+    keyAim: isAimSpeed(saved.keyAim) ? saved.keyAim : DEFAULTS.keyAim,
+    padAim: isAimSpeed(saved.padAim) ? saved.padAim : DEFAULTS.padAim,
     orders: readOrders(saved),
     limited: typeof saved.limited === 'boolean' ? saved.limited : DEFAULTS.limited,
     slots: isSlots(saved.slots) ? saved.slots : DEFAULTS.slots,
@@ -176,13 +195,44 @@ export const isOrder = (value: unknown): value is number[] =>
   value.every((weapon) => Number.isInteger(weapon) && weapon >= 0 && weapon < WEAPONS.length);
 
 /** Earlier versions saved only the six weapons of the loadout, and before that one order of the first
- *  ten weapons for everybody at a keyboard. What is missing comes after them. */
+ *  ten weapons for everybody at a keyboard. What is missing comes after them. The bomb was anywhere,
+ *  and now it is always the first one. */
 function readOrders(saved: Partial<Settings> & { loadouts?: unknown[]; order?: unknown }) {
   const shared = Array.isArray(saved.order) && saved.order.some((weapon, i) => weapon !== i) ? saved.order : null;
   return DEFAULTS.orders.map((usual, player) => {
     const own = [saved.orders?.[player], saved.loadouts?.[player], shared].find(isOrder) ?? [];
-    return [...own, ...usual.filter((weapon) => !own.includes(weapon))];
+    return [...new Set([WEAPON.bomb, ...own, ...usual])];
   });
+}
+
+// --- Controllers ---
+
+const isPadMap = (value: unknown): value is PadMap => {
+  const { walk, aim, buttons } = (value ?? {}) as Partial<PadMap>;
+  const isNumbers = (list: unknown) => Array.isArray(list) && list.every((n) => Number.isInteger(n));
+  return isNumbers(walk) && isNumbers(aim) && walk!.length === 2 && aim!.length === 2 && PAD_ACTIONS.every((action) => isNumbers(buttons?.[action]));
+};
+
+const kindOf = (pad?: Pick<Pad, 'id' | 'isStandard'>) => (pad && !pad.isStandard ? pad.id : 'standard');
+export const padMapOf = (pad?: Pick<Pad, 'id' | 'isStandard'>) => settings.get().pads[kindOf(pad)] ?? DEFAULT_PAD;
+
+/** Null: back to how it comes. */
+export function changePad(pad: Pad | undefined, map: PadMap | null) {
+  const { [kindOf(pad)]: _, ...others } = settings.get().pads;
+  settings.update({ pads: map ? { ...others, [kindOf(pad)]: map } : others });
+}
+
+/** Assigns the first or second button for something. If it did something else already, the two swap. */
+export function withButton(map: PadMap, action: PadAction, place: number, button: number): PadMap {
+  const old = map.buttons[action][place];
+  const buttons = Object.fromEntries(
+    PAD_ACTIONS.map((other) => {
+      const list = map.buttons[other].flatMap((b) => (b !== button ? [b] : old === undefined ? [] : [old]));
+      if (other !== action) return [other, list];
+      return [other, place < list.length ? list.with(place, button) : [...list, button]];
+    }),
+  ) as PadMap['buttons'];
+  return { ...map, buttons };
 }
 
 export type KeySlot =

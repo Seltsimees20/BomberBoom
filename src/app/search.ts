@@ -28,6 +28,7 @@ export interface OpenRoom {
   mode: number;
   /** 0 when there are none. */
   teams: number;
+  /** 0 when it is just a big screen so far, see Room.party. */
   players: number;
   /** A round is going on. Whoever joins now plays from the next one. */
   playing: boolean;
@@ -100,7 +101,7 @@ const isCount = (n: unknown, below: number) => typeof n === 'number' && Number.i
 function isOpenRoom(s: Partial<OpenRoom>): s is OpenRoom {
   const { host, code, map, mode, teams, players, playing, place } = s;
   if (typeof host !== 'string' || !isValidName(host) || typeof code !== 'string' || !/^[a-z0-9]{1,20}$/.test(code)) return false;
-  if (!isCount(map, MAPS.length) || !isCount(mode, MODES.length) || !isCount(players, MAX_PLAYERS + 1) || !players) return false;
+  if (!isCount(map, MAPS.length) || !isCount(mode, MODES.length) || !isCount(players, MAX_PLAYERS + 1)) return false;
   if (!TEAM_COUNTS.some((count) => count === teams) || typeof playing !== 'boolean' || typeof place !== 'object' || place === null) return false;
   const { center, country, zone, echo } = place as Partial<Place>;
   return typeof center === 'string' && typeof country === 'string' && typeof zone === 'number' && typeof echo === 'object' && echo !== null;

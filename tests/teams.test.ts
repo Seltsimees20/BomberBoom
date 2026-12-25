@@ -108,7 +108,7 @@ describe('a round with teams', () => {
 
   it('is a draw when the last players of all teams die together', () => {
     const w = world(4, { teams: 2 });
-    w.players.forEach((p, i) => place(w, p.slot, 10 + i, 8));
+    w.players.forEach((p, i) => place(w, p.slot, 11 + (i % 3), 8 + Math.floor(i / 3)));
     w.strikes.push({ id: 900, kind: 0, sx: 0, sy: 0, ex: 12, ey: 8, owner: 9, t0: 0, t1: 2 });
     run(w, 6);
     expect([alive(w), w.winner]).toEqual([[false, false, false, false], -1]);
@@ -192,6 +192,8 @@ describe('friendly fire', () => {
       expect(of(events, 'die').map((e) => e[1])).toEqual(friendlyFire ? [0, 1, 2] : [0, 1]);
 
       const plane = scene(friendlyFire, WEAPON.bomb);
+      place(plane, 0, 9, 7);
+      place(plane, 1, 10, 8);
       plane.strikes.push({ id: 900, kind: 0, sx: 0, sy: 0, ex: 9, ey: 8, owner: 1, t0: 0, t1: 2 });
       run(plane, 5);
       // The enemy called it, so it always hits you two. Whoever called it is hit as well.

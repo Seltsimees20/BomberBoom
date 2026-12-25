@@ -1,16 +1,17 @@
 // The game modes. Each one says what everybody starts with, and how often a broken block drops
 // something. This is how they come: the host can change every one of them in the lobby.
 
-import { INFINITE, ITEM_FLAME, WEAPON, WEAPONS } from './constants';
+import { INFINITE, ITEM_FLAME, WEAPON, WEAPONS, isFoundOnly } from './constants';
 
 export interface Rules {
-  /** What everybody starts with, numbered like the items: the weapons, and then the blast size. */
+  /** What everybody starts with, numbered like the items: the weapons, and then the blast size. Always 0
+   *  for what can only be found. */
   start: number[];
   /** How often a broken block drops something, in percent. */
   drops: number;
 }
 
-const each = (amount: (item: number) => number) => Array.from({ length: ITEM_FLAME + 1 }, (_, item) => amount(item));
+const each = (amount: (item: number) => number) => Array.from({ length: ITEM_FLAME + 1 }, (_, item) => (isFoundOnly(item) ? 0 : amount(item)));
 
 const NORMAL: Rules = { start: each((item) => WEAPONS[item]?.start ?? 1), drops: 80 };
 

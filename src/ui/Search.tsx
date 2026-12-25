@@ -25,7 +25,9 @@ export function RoomBrowser() {
     <main className="mx-auto grid w-full max-w-[820px] grid-cols-[minmax(0,1fr)] content-start gap-5">
       <div className="flex items-center justify-between gap-4">
         <h1 className="text-2xl text-yellow-300">Rooms</h1>
-        <Button onClick={() => app.goHome()}>Back</Button>
+        <Button data-back onClick={() => app.goHome()}>
+          Back
+        </Button>
       </div>
       {!named && <NameField onEnter={() => app.confirmName()} />}
       <Panel title="Open rooms" side={rooms.list.length > 0 && <span className="text-xs text-gray-400">{rooms.list.length}</span>}>
@@ -41,7 +43,7 @@ export function RoomBrowser() {
           </p>
         )}
       </Panel>
-      <Button look="go" big disabled={!ready} onClick={() => app.openLobby(true)}>
+      <Button look="go" big disabled={!ready} data-main onClick={() => app.openLobby(true)}>
         Make a room
       </Button>
     </main>

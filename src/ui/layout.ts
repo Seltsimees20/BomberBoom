@@ -10,7 +10,7 @@ export type Arrangement =
   | 'side'
   /** A column on either side. */
   | 'sides'
-  /** A phone held sideways: weapons on top, and the thumbs beside the board, not on it. */
+  /** A phone held sideways: weapons on top, and the thumbs beside the board, not on it. For one player. */
   | 'thumbs';
 
 export interface Layout {
@@ -31,6 +31,7 @@ export interface Situation {
   rivals: number;
   /** What each player has: their weapons and the size of their blasts. */
   cells: number;
+  /** One of them plays with their thumbs on this screen. */
   touch: boolean;
   /** Screen pixels per CSS pixel. */
   density: number;
@@ -69,7 +70,7 @@ function fits(kind: Arrangement, tile: number, scale: number, s: Situation) {
         ? Math.ceil(s.locals / 2) * (weaponGrid(s.cells) + GAP) + Math.ceil(s.rivals / 2) * RIVAL + GAP + TOOLS
         : Math.max(weaponColumn(s.cells), s.rivals * RIVAL + GAP + TOOLS);
   } else if (kind === 'thumbs') {
-    if (!s.touch || s.locals === 0) return false;
+    if (!s.touch || s.locals !== 1) return false;
     width += 2 * (THUMB + GAP);
     height += TOP + GAP;
   } else {

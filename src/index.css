@@ -26,10 +26,17 @@
   button:not(:disabled) {
     cursor: pointer;
   }
-  :focus-visible {
+  :focus-visible,
+  [data-ring] {
     outline: 4px solid #fde047;
     outline-offset: 2px;
   }
+}
+
+/* Somebody plays with a controller, and nobody uses the mouse. */
+[data-mouse='hidden'],
+[data-mouse='hidden'] * {
+  cursor: none !important;
 }
 
 /* Menus sit inside an arena: solid wall tiles all around, faint floor tiles inside. */

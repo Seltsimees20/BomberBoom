@@ -52,6 +52,11 @@ describe('fitting the game to the screen', () => {
     const upright = on(390, 664, { touch: true, density: 3 });
     expect(upright.kind).toBe('stack');
     expect(upright.tile * GRID_W).toBeGreaterThan(355);
+    // Somebody with a controller plays along on the tablet: there has to be space for the weapons of both.
+    expect(on(1180, 820, { touch: true, density: 2, locals: 2 }).kind).toBe('stack');
+    // With a controller nobody needs the thumbs, and the board is bigger.
+    expect(on(844, 340, { density: 3 }).tile).toBeGreaterThan(sideways.tile);
+    expect(on(390, 664, { density: 3 }).tile).toBeGreaterThanOrEqual(upright.tile);
   });
 
   it('makes tiles a whole number of screen pixels, so that edges stay sharp', () => {

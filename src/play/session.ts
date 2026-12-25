@@ -2,7 +2,12 @@
 
 import { BLAST_TICKS } from '../game/constants';
 import type { Offer } from '../game/player';
-import type { BlastKind, Dir, GameEvent, Item, ShotKind, StrikeKind } from '../game/types';
+import type { BlastKind, Dir, GameEvent, Item, Point, ShotKind, StrikeKind } from '../game/types';
+
+/** The crosshair of one of the players. */
+export interface Spot extends Point {
+  slot: number;
+}
 
 /** Everything needed to draw one picture. */
 export interface Frame {
@@ -17,11 +22,14 @@ export interface Frame {
   blasts: { kind: BlastKind; tiles: number[]; age: number }[];
   players: FramePlayer[];
   friendlyFire: boolean;
-  /** For the only player at this computer: where their next shot goes, and where their mouse is. */
-  sight?: { slot: number; x: number; y: number };
-  pointer?: { slot: number; x: number; y: number };
-  /** The tiles that their kamikaze would reach. */
-  reach?: number[];
+  /** Whether everybody looks at this picture, see Room.party. Then it shows everybody's crosshair. */
+  party: boolean;
+  /** Where the next shot of our own players goes, if they look around on their own. */
+  sights: Spot[];
+  /** Where people point at: our own mouse, and in a party the crosshairs of everybody else. */
+  pointers: Spot[];
+  /** The tiles that our kamikazes would reach. */
+  reach: number[];
 }
 
 export interface FramePlayer {
@@ -81,10 +89,15 @@ export interface HudPlayer {
 export interface Session {
   readonly round: number;
   readonly map: number;
+  /** Everybody looks at one big screen, see Room.party. */
+  readonly party: boolean;
   /** Runs the game up to the given time (milliseconds, performance.now). */
   advance(now: number): void;
+  /** Without what depends on our own mouse, keys and controllers. */
   frame(now: number): Frame;
   hud(): Hud;
+  /** In a party: where the crosshairs of our own players are, for everybody else to see. */
+  share(cursors: Spot[]): void;
 }
 
 /** Reads and uses up the key presses of one of the players on this keyboard. */
@@ -171,6 +184,27 @@ export class Mover {
     return { x: this.px + (this.x - this.px) * alpha + o.x, y: this.py + (this.y - this.py) * alpha + o.y };
   }
 }
+
+/** Follows a crosshair that comes over the network, which means in uneven steps. */
+export class Follower {
+  private before: Point;
+
+  constructor(private now: Point) {
+    this.before = now;
+  }
+
+  /** One tick, most of the way to where it is by now. */
+  step(to: Point) {
+    this.before = this.now;
+    this.now = between(this.now, to, 0.7);
+  }
+
+  at(alpha: number) {
+    return between(this.before, this.now, alpha);
+  }
+}
+
+export const between = (a: Point, b: Point, k: number): Point => ({ x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k });
 
 /** Remembers blasts for as long as they are visible. */
 export class BlastList {

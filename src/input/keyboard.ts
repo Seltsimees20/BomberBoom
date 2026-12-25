@@ -2,8 +2,8 @@
 // the same with Shift or Caps Lock on, on any language layout, and on the number pad with
 // Num Lock on or off. (In the first version Player 4's number pad never worked at all.)
 
-import { TPS } from '../game/constants';
-import { BTN_FIRE, BTN_NEXT, BTN_PREV, BTN_SECOND, BTN_STEP, BTN_TAKE, btnElse, btnLook, btnStepToo, btnTile, btnWeapon, type Dir } from '../game/types';
+import { MAX_LOCAL, TPS } from '../game/constants';
+import { BTN_FIRE, BTN_FREE, BTN_NEXT, BTN_PREV, BTN_SECOND, BTN_STEP, BTN_TAKE, btnElse, btnLook, btnStepToo, btnTile, btnWeapon, type Dir } from '../game/types';
 
 export interface PlayerKeys {
   up: string;
@@ -22,17 +22,36 @@ export interface PlayerKeys {
 const DIRECTIONS = ['up', 'down', 'left', 'right'] as const;
 const isSideways = (dir: Dir) => dir > 2;
 
-// Holding a look key moves a crosshair one tile at once, and after a moment on and on.
-const FIRST_STEP = Math.round(TPS * 0.2);
-const NEXT_STEP = Math.round(TPS * 0.065);
+/** Moves a crosshair with keys: one tile at once, and while a key is held on and on. */
+class Steps {
+  /** For how many ticks the key for each direction has been down. -1: it is not. */
+  private held = [-1, -1, -1, -1, -1];
+
+  /** How many ticks it takes until the second step, and from then on. */
+  constructor(private first: number, private next: number) {}
+
+  /** One tick with these keys, at so many times the usual speed. Says for which directions it is time. */
+  read(keys: { dir: Dir; fresh: boolean }[], speed: number) {
+    this.held = this.held.map((ticks, dir) => {
+      const key = keys.find((k) => k.dir === dir);
+      return !key ? -1 : key.fresh ? 0 : ticks + 1;
+    });
+    // However fast it goes on after that, the first step is always just one tile.
+    const first = Math.max(Math.min(TPS * 0.13, this.first), Math.min(TPS * 0.3, this.first / speed));
+    const steps = (ticks: number) => (ticks < 0 ? 0 : ticks < first ? 1 : 2 + Math.floor(((ticks - first) * speed) / this.next));
+    return (dir: Dir) => steps(this.held[dir]) > steps(this.held[dir] - 1);
+  }
+}
 
 export class Keyboard {
   /** Keys held down, oldest first. */
   private held: string[] = [];
   /** Presses that no tick has used yet. */
   private pressed = new Map<string, number>();
-  /** For how many ticks each look key has been down, by direction. -1: it is not. */
-  private looking = [-1, -1, -1, -1, -1];
+  /** For whoever has look keys. They leave more time before the second step, so that a tap is one tile. */
+  private look = new Steps(TPS / 5, TPS / 15);
+  /** For several players at this keyboard, who move it with the keys that they walk with. */
+  private shared = Array.from({ length: MAX_LOCAL }, () => new Steps(TPS / 12, TPS / 12));
   /** Where the mouse is from the player, and the tile it is on. Null when the look keys were used
    *  after it: whatever was used last counts. */
   private mouse: { dir: Dir; tile: number | null } | null = null;
@@ -77,6 +96,11 @@ export class Keyboard {
     return this.mouse !== null;
   }
 
+  /** Somebody aims with something else now. The mouse counts again as soon as it moves. */
+  leaveMouse() {
+    this.mouse = null;
+  }
+
   up(code: string) {
     this.held = this.held.filter((c) => c !== code);
   }
@@ -108,14 +132,12 @@ export class Keyboard {
   }
 
   /** The directions held, the one pressed last first. A tap shorter than a tick still counts. */
-  private directions(sets: PlayerKeys[]) {
+  private directions(keys: PlayerKeys) {
     const found: { dir: Dir; age: number; fresh: boolean }[] = [];
     DIRECTIONS.forEach((name, i) => {
-      for (const keys of sets) {
-        const at = this.held.indexOf(keys[name]);
-        const fresh = this.use([keys[name]]);
-        if (at >= 0 || fresh) found.push({ dir: (i + 1) as Dir, age: at >= 0 ? at : Infinity, fresh });
-      }
+      const at = this.held.indexOf(keys[name]);
+      const fresh = this.use([keys[name]]);
+      if (at >= 0 || fresh) found.push({ dir: (i + 1) as Dir, age: at >= 0 ? at : Infinity, fresh });
     });
     found.sort((a, b) => b.age - a.age);
     const dir = found[0]?.dir ?? 0;
@@ -125,40 +147,36 @@ export class Keyboard {
   }
 
   /**
-   * One tick of input for a player. Each key press is used exactly once. `weapons` holds, for
-   * each place in the weapon order, the keys that go straight to it.
+   * One tick of input for the nth player of several at this keyboard, each with a set of keys. Every
+   * key press is used exactly once. `speed` is that of a crosshair, 1 is the usual one. `weapons`
+   * holds, for each place in the weapon order, the keys that go straight to it.
    */
-  sample(sets: PlayerKeys[], weapons: string[][] = []): number {
-    return this.directions(sets).dir | this.actions(sets, weapons);
+  sample(nth: number, keys: PlayerKeys, speed = 1, weapons: string[][] = []): number {
+    const { dir, found } = this.directions(keys);
+    const isStep = this.shared[nth].read(found, speed);
+    return dir | (isStep(dir) ? BTN_STEP : 0) | this.actions([keys], weapons);
   }
 
   /**
    * The same for a player who walks with one set of keys, and looks and aims with the other or
    * with the mouse. The game remembers where they looked last, so silence means: no change.
    */
-  sampleFreeLook(walkKeys: PlayerKeys, lookKeys: PlayerKeys, weapons: string[][] = []): number {
+  sampleFreeLook(walkKeys: PlayerKeys, lookKeys: PlayerKeys, speed = 1, weapons: string[][] = []): number {
     // Holding a second key means: take that way until the first one opens up.
-    const walk = this.directions([walkKeys]);
+    const walk = this.directions(walkKeys);
 
     // Every look key keeps its own time, so that two of them move a crosshair both ways.
-    const { dir, across, found } = this.directions([lookKeys]);
-    this.looking = this.looking.map((ticks, d) => {
-      const key = found.find((f) => f.dir === d);
-      return !key ? -1 : key.fresh ? 0 : ticks + 1;
-    });
-    const isStep = (d: Dir) => {
-      const ticks = this.looking[d];
-      return ticks === 0 || (ticks >= FIRST_STEP && (ticks - FIRST_STEP) % NEXT_STEP === 0);
-    };
+    const { dir, across, found } = this.directions(lookKeys);
+    const isStep = this.look.read(found, speed);
     const steps = (isStep(dir) ? BTN_STEP : 0) | (isStep(across) ? btnStepToo(across) : 0);
-    if (dir) this.mouse = null; // whatever was used last counts: these keys or the mouse
+    if (dir) this.leaveMouse(); // whatever was used last counts: these keys or the mouse
 
     const { mouse, shot, rightClick } = this;
     this.shot = null;
     this.rightClick = false;
     const tile = (shot ?? mouse)?.tile ?? null;
     const pointed = (tile === null ? 0 : btnTile(tile)) | (shot ? BTN_FIRE : 0) | (rightClick ? BTN_SECOND : 0);
-    return walk.dir | btnElse(walk.across) | btnLook(dir || mouse?.dir || 0) | steps | pointed | this.actions([walkKeys, lookKeys], weapons);
+    return BTN_FREE | walk.dir | btnElse(walk.across) | btnLook(dir || mouse?.dir || 0) | steps | pointed | this.actions([walkKeys, lookKeys], weapons);
   }
 
   /** Fire, secondary fire, taking things and changing weapon. */

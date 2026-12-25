@@ -6,6 +6,12 @@ export type Dir = 0 | 1 | 2 | 3 | 4;
 export const DX = [0, 0, 0, -1, 1];
 export const DY = [0, -1, 1, 0, 0];
 
+/** In tiles. Whole numbers are the middle of a tile. */
+export interface Point {
+  x: number;
+  y: number;
+}
+
 // One byte per tile:
 //   0        floor
 //   1        wall
@@ -34,14 +40,14 @@ export interface Player {
   ty: number;
   moving: boolean;
   dir: Dir;
-  /** Alone at their computer: one set of keys walks, the other looks around and aims. */
+  /** Walks one way and looks another: with two sets of keys, the mouse or a controller. Otherwise,
+   *  with only a few keys, walking turns them. Every tick of input says which it is, see BTN_FREE. */
   freeLook: boolean;
   turnWait: number;
   /** There is a crosshair at ax/ay. Without freeLook the player stands still meanwhile. */
   aiming: boolean;
   ax: number;
   ay: number;
-  aimWait: number;
   weapon: number;
   /** By weapon index. ammo[0] is how many bombs can be down at once. */
   ammo: number[];
@@ -51,6 +57,8 @@ export interface Player {
   loadout: (number | null)[];
   /** What they want there, from the buy menu. */
   chosen: number[];
+  /** How many blocks they have broken in this round. Only the host counts them. */
+  broken: number;
   /** Newest tick of the world this player had on screen (guests see it slightly late). */
   seen: number;
   respawnAt: number;
@@ -164,6 +172,7 @@ export type GameEvent =
   | [type: 'flash', x: number, y: number, by: number]
   | [type: 'blast', kind: BlastKind, tiles: number[], by: number]
   | [type: 'item', id: number, i: number, kind: number, n: number]
+  /** Whoever picked it up. -1: nobody, a blast destroyed it. */
   | [type: 'item-', id: number, slot: number, i: number, kind: number, n: number]
   | [type: 'warp', slot: number, x0: number, y0: number, x1: number, y1: number]
   | [type: 'die', slot: number, by: number, cause: DeathCause, x: number, y: number]
@@ -178,8 +187,10 @@ export interface World {
   teams: number;
   /** Whether you can hurt your own team. */
   friendlyFire: boolean;
-  /** People play on more than one screen, so that a flashbang makes sense. */
+  /** People play at more than one computer, so that nobody can wait for somebody who is buying. */
   online: boolean;
+  /** Everybody looks at a screen of their own, so that a flashbang makes sense. */
+  ownScreens: boolean;
   /** How many different weapons everybody can carry. */
   slots: number;
   tiles: Uint8Array;
@@ -206,19 +217,20 @@ export interface World {
 }
 
 // One tick of input, packed into one number:
-//   0 - 2    direction to walk
+//   0 - 2    direction to walk, or for a crosshair if there are no other keys for it
 //   3        fire
 //   4 - 7    change of weapon
+//   14       move the crosshair one tile in that direction
 // and for players with freeLook:
 //   8 - 10   direction to look
 //   11 - 13  another direction to walk, for when the first one is blocked
 //   14       move the crosshair one tile in the direction to look
+//   15       always set, so that the game knows
 //   16 - 25  the tile the mouse points at, counting from 1, as long as it is used to aim
 //   26 - 28  another direction to move the crosshair in, for two look keys at the same time
 // and for everybody:
 //   29       secondary fire
 //   30       take what lies here, for a weapon that they put down
-// Bit 15 is taken: on its way to the host it says whether there is an upper half, see packets.ts.
 export const BTN_FIRE = 8;
 export const BTN_NEXT = 1 << 4;
 export const BTN_PREV = 2 << 4;
@@ -227,10 +239,21 @@ export const btnWeapon = (n: number) => (n + 3) << 4;
 export const btnLook = (dir: Dir) => dir << 8;
 export const btnElse = (dir: Dir) => dir << 11;
 export const BTN_STEP = 1 << 14;
+export const BTN_FREE = 1 << 15;
 export const btnTile = (tile: number) => (tile + 1) << 16;
 export const btnStepToo = (dir: Dir) => dir << 26;
 export const BTN_SECOND = 1 << 29;
 export const BTN_TAKE = 1 << 30;
+
+const WALKING = 7 | (7 << 11);
+export const AIMING = (7 << 8) | BTN_STEP | (1023 << 16) | (7 << 26);
+const CHANGING = 15 << 4;
+
+/** For somebody who uses two things to play with. Where both of them say something, the first one counts. */
+export function mergeInput(first: number, second: number) {
+  const pick = (bits: number) => (first & bits ? first : second) & bits;
+  return pick(WALKING) | pick(AIMING) | pick(CHANGING) | ((first | second) & ~(WALKING | AIMING | CHANGING));
+}
 
 export interface TickInput {
   btn: number;

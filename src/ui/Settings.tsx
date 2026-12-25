@@ -9,8 +9,10 @@ import type { Route } from '../net/mailbox';
 import { checkRelay } from '../net/relay';
 import { ICONS } from '../render/sprites';
 import { useLoadouts } from './BuyMenu';
+import { Glyph, type GlyphName } from './Glyph';
+import { AimSpeed, PadControls } from './PadControls';
 import { isTouch } from './TouchPad';
-import { Button, Icon, Panel, SoundButton } from './parts';
+import { Button, Icon, Panel, Slider, SoundButton } from './parts';
 
 const ACTION_NAMES: Record<keyof PlayerKeys, string> = {
   up: 'Up',
@@ -27,7 +29,7 @@ const ACTION_NAMES: Record<keyof PlayerKeys, string> = {
 type Capture = { waiting: KeySlot | null; listen(slot: KeySlot): void };
 
 export function Settings() {
-  const { room } = useStore(app.state);
+  const { room, usesPad } = useStore(app.state);
   const [waiting, setWaiting] = useState<KeySlot | null>(null);
   useEffect(() => () => void (app.captureKey = null), []);
   const capture: Capture = {
@@ -44,13 +46,18 @@ export function Settings() {
     <main className="@container w-full">
       <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
         <h1 className="text-2xl text-yellow-300">Settings</h1>
-        <Button look="main" onClick={() => app.go(room ? 'lobby' : 'home')}>
+        <Button look="main" data-main data-back onClick={() => app.go(room ? 'lobby' : 'home')}>
           Done
         </Button>
       </div>
       <div className="grid items-start gap-5 @3xl:grid-cols-[minmax(0,1fr)_370px]">
         <div className="grid gap-5">
-          {!isTouch && <Controls capture={capture} />}
+          {(!isTouch || usesPad) && <Controls capture={capture} />}
+          {isTouch && (
+            <Panel title="Right thumb">
+              <AimSpeed by="keyAim">How fast a crosshair moves while you hold the right pad. For the weapons that you can aim anywhere.</AimSpeed>
+            </Panel>
+          )}
           <div className="grid items-start gap-5 @xl:grid-cols-2">
             <Volume />
             <Connection />
@@ -85,10 +92,41 @@ function KeyButton({ slot, label, capture, className = '' }: { slot: KeySlot; la
 }
 
 function Controls({ capture }: { capture: Capture }) {
+  const { usesPad } = useStore(app.state);
+  const [isPad, setPad] = useState(isTouch || usesPad);
+  const tab = (glyph: GlyphName, name: string, pad: boolean) => (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={pad === isPad}
+      className={`tile-edge flex items-center gap-2.5 px-3 py-1.5 text-[10px] ${pad === isPad ? 'border-yellow-600 bg-yellow-500 text-gray-950' : 'border-gray-800 bg-gray-700 text-white hover:bg-gray-600'}`}
+      onClick={() => {
+        app.click();
+        setPad(pad);
+      }}
+    >
+      <Glyph name={glyph} className="size-[18px]" />
+      {name}
+    </button>
+  );
+  return (
+    <Panel title="Controls" side={<Button onClick={() => settings.update(isPad ? { pads: {}, padAim: 1 } : { controls: DEFAULT_CONTROLS, keyAim: 1 })}>Reset</Button>}>
+      {!isTouch && (
+        <div role="tablist" aria-label="Controls for" className="mb-3 flex flex-wrap gap-1.5">
+          {tab('keyboard', 'Keyboard and mouse', false)}
+          {tab('gamepad', 'Controller', true)}
+        </div>
+      )}
+      {isPad ? <PadControls /> : <KeyControls capture={capture} />}
+    </Panel>
+  );
+}
+
+function KeyControls({ capture }: { capture: Capture }) {
   const { controls } = useStore(settings);
   return (
-    <Panel title="Keys" side={<Button onClick={() => settings.update({ controls: DEFAULT_CONTROLS })}>Reset</Button>}>
-      <p className="mb-4 min-h-5 text-[10px] leading-5 text-gray-400" role="status">
+    <>
+      <p className="mb-3 min-h-5 text-[10px] leading-5 text-gray-400" role="status">
         {capture.waiting ? (
           <span className="text-yellow-200">Press the new key, or Esc to keep the old one.</span>
         ) : (
@@ -96,7 +134,7 @@ function Controls({ capture }: { capture: Capture }) {
         )}
       </p>
       <p className="mb-4 border-l-4 border-yellow-600 pl-3 text-[10px] leading-5 text-gray-300">
-        Alone at this computer, you walk with Player 1's keys, and look and aim with Player 2's or with the mouse. Walking
+        Alone at the keyboard, you walk with Player 1's keys, and look and aim with Player 2's or with the mouse. Walking
         does not turn you. Both fire keys work, and so does a click. Secondary fire sets off your C4: both keys or a right click.
         When all your slots are full, another weapon waits on the floor until you take it for one of yours.
       </p>
@@ -141,34 +179,31 @@ function Controls({ capture }: { capture: Capture }) {
           </span>
         ))}
       </div>
-    </Panel>
+      <div className="mt-4 border-t-4 border-gray-800 pt-4">
+        <AimSpeed by="keyAim" label="Aiming speed with the arrow keys">
+          How fast a crosshair moves while you hold the key, for the weapons that you can aim anywhere. When several of you share
+          the keyboard, it counts for all of your keys.
+        </AimSpeed>
+      </div>
+    </>
   );
 }
 
 function Volume() {
   const { music, sfx } = useStore(settings);
-  const slider = (label: string, value: number, key: 'music' | 'sfx') => (
-    <label className="grid gap-2 text-[10px] text-gray-300">
-      <span className="flex justify-between">
-        {label}
-        <span className="text-white">{Math.round(value * 100)}</span>
-      </span>
-      <input
-        type="range"
-        min="0"
-        max="1"
-        step="0.01"
-        value={value}
-        onChange={(e) => settings.update({ [key]: Number(e.target.value) })}
-        onPointerUp={() => key === 'sfx' && app.click()}
-      />
-    </label>
-  );
+  const range = { min: 0, max: 1, step: 0.01 };
   return (
     <Panel title="Sound" side={<SoundButton />}>
       <div className="grid gap-5">
-        {slider('Music', music, 'music')}
-        {slider('Effects', sfx, 'sfx')}
+        <Slider label="Music" text={`${Math.round(music * 100)}`} value={music} {...range} onChange={(value) => settings.update({ music: value })} />
+        <Slider
+          label="Effects"
+          text={`${Math.round(sfx * 100)}`}
+          value={sfx}
+          {...range}
+          onChange={(value) => settings.update({ sfx: value })}
+          onDone={() => app.click()}
+        />
       </div>
     </Panel>
   );
@@ -273,8 +308,9 @@ function Weapons({ capture }: { capture: Capture }) {
   const [dragging, setDragging] = useState<number | null>(null);
 
   const change = (order: number[]) => orders.map((old, i) => (i === player ? order : old));
+  /** The bomb stays in the first slot. */
   const move = (from: number, to: number) => {
-    if (to < 0 || to >= loadout.length || from === to) return;
+    if (from < 1 || to < 1 || to >= loadout.length || from === to) return;
     const order = orders[player];
     const others = order.filter((weapon) => weapon !== loadout[from]);
     settings.update({ orders: change(others.toSpliced(order.indexOf(loadout[to]), 0, loadout[from])) });
@@ -309,14 +345,14 @@ function Weapons({ capture }: { capture: Capture }) {
       )}
       {!isTouch && (
         <p className="mb-3 text-[10px] leading-5 text-gray-400">
-          Drag to change the order.{player === 0 && ' Click a key to change it.'}
+          Drag to change the order. The bomb stays first.{player === 0 && ' Click a key to change it.'}
         </p>
       )}
       <ol className="grid gap-1.5">
         {loadout.map((weapon, place) => (
           <li
             key={weapon}
-            draggable
+            draggable={place > 0}
             onDragStart={(e) => {
               e.dataTransfer.effectAllowed = 'move';
               e.dataTransfer.setData('text/plain', WEAPONS[weapon].name);
@@ -324,13 +360,13 @@ function Weapons({ capture }: { capture: Capture }) {
             }}
             onDragOver={(e) => {
               e.preventDefault();
-              if (dragging === null || dragging === place) return;
+              if (dragging === null || dragging === place || place === 0) return;
               move(dragging, place);
               setDragging(place);
             }}
             onDrop={(e) => e.preventDefault()}
             onDragEnd={() => setDragging(null)}
-            className={`flex cursor-grab items-center gap-2 border-2 px-2 py-1 text-[10px] ${
+            className={`flex items-center gap-2 border-2 px-2 py-1 text-[10px] ${place > 0 ? 'cursor-grab' : ''} ${
               dragging === place ? 'border-yellow-400 bg-yellow-400/20' : 'border-gray-700 bg-gray-800'
             }`}
           >
@@ -347,7 +383,7 @@ function Weapons({ capture }: { capture: Capture }) {
                 key={word}
                 type="button"
                 aria-label={`Move ${WEAPONS[weapon].name} ${word}`}
-                disabled={place + step < 0 || place + step >= loadout.length}
+                disabled={place === 0 || place + step === 0 || place + step >= loadout.length}
                 className="grid size-7 place-items-center bg-gray-700 text-xs hover:bg-gray-600 disabled:opacity-30"
                 onClick={() => {
                   app.click();

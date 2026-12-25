@@ -6,7 +6,6 @@
 
 import {
   AIM_AHEAD,
-  AIM_REPEAT,
   CELLS,
   DT,
   GRID_H,
@@ -26,6 +25,7 @@ import {
 import { isBorder } from './maps';
 import {
   BTN_FIRE,
+  BTN_FREE,
   BTN_SECOND,
   BTN_STEP,
   BTN_TAKE,
@@ -271,13 +271,6 @@ function startAiming(p: Player) {
   p.ay = gy + DY[dir] * AIM_AHEAD;
 }
 
-function aim(p: Player, dir: Dir) {
-  if (p.aimWait > 0) p.aimWait--;
-  if (!dir || p.aimWait > 0) return;
-  moveCrosshair(p, dir);
-  p.aimWait = AIM_REPEAT;
-}
-
 /** What comes out of each weapon that shoots straight ahead. */
 export const SHOTS: Record<number, ShotKind | undefined> = {
   [WEAPON.gun]: ShotKind.Bullet,
@@ -310,7 +303,6 @@ function fire(arena: Arena, p: Player, view: number, act: Actions) {
       p.aiming = true;
       p.ax = gx;
       p.ay = gy;
-      p.aimWait = 0;
       return;
     }
     p.aiming = p.freeLook; // then the crosshair stays, for the next shot
@@ -372,8 +364,13 @@ const distance = (p: Player, { i }: Item) => Math.max(Math.abs((i % GRID_W) - p.
 const inReach = (p: Player, items: Item[]) =>
   items.filter((item) => distance(p, item) < PICKUP_DISTANCE).sort((a, b) => distance(p, a) - distance(p, b));
 
+/** The empty slot for something that has no place of its own: the last one, so that everything else stays
+ *  where it is wanted. Not above 0 if there is none, because the very first one is only for the bomb. */
+const emptySlot = (p: Player) => p.loadout.lastIndexOf(null);
+
 /** Whether they get this without a key: a bigger blast, more of what they carry, or something for an empty slot. */
-const isFree = (p: Player, kind: number) => kind === ITEM_FLAME || p.loadout.includes(kind) || p.loadout.includes(null);
+const isFree = (p: Player, kind: number) =>
+  kind === ITEM_FLAME || kind === WEAPON.bomb || p.loadout.includes(kind) || emptySlot(p) > 0;
 
 /** Picks up everything a player touches, unless there is no slot for it. Returns what that was. */
 export function collect(p: Player, items: Item[]) {
@@ -386,9 +383,9 @@ export function collect(p: Player, items: Item[]) {
       continue;
     }
     if (!p.loadout.includes(item.kind)) {
-      // Into its own place from the buy menu, or else into the first empty slot.
+      // Into its own place from the buy menu, or else into the last empty slot.
       const own = p.chosen.indexOf(item.kind);
-      p.loadout = p.loadout.with(own >= 0 && p.loadout[own] === null ? own : p.loadout.indexOf(null), item.kind);
+      p.loadout = p.loadout.with(own >= 0 && p.loadout[own] === null ? own : emptySlot(p), item.kind);
       if (!p.loadout.includes(p.weapon)) p.weapon = item.kind; // they had nothing at all
     }
     p.ammo[item.kind] += item.n;
@@ -396,16 +393,19 @@ export function collect(p: Player, items: Item[]) {
   return found;
 }
 
-/** What a player could swap one of their weapons for. */
-export const offered = (p: Player, items: Item[]) => inReach(p, items).find((item) => !isFree(p, item.kind));
+/** What a player could swap one of their weapons for. The bomb always stays, so with a single slot there
+ *  is nothing to swap. */
+export const offered = (p: Player, items: Item[]) =>
+  p.loadout.length > 1 ? inReach(p, items).find((item) => !isFree(p, item.kind)) : undefined;
 
 /** The slot for it: one whose weapon is used up, if there is any, starting from the last because the best
- *  weapons come first. Otherwise that of the weapon in hand. */
+ *  weapons come first. Otherwise that of the weapon in hand, or the last one if that is the bomb. */
 function slotFor(p: Player) {
-  const inHand = p.loadout.indexOf(p.weapon);
-  if (p.ammo[p.weapon] === 0) return inHand;
-  const usedUp = p.loadout.findLastIndex((weapon) => weapon !== null && p.ammo[weapon] === 0);
-  return usedUp >= 0 ? usedUp : inHand;
+  const last = p.loadout.length - 1;
+  const inHand = p.weapon === WEAPON.bomb ? last : p.loadout.indexOf(p.weapon);
+  if (p.ammo[p.loadout[inHand]!] === 0) return inHand;
+  const usedUp = p.loadout.findLastIndex((weapon, slot) => slot > 0 && p.ammo[weapon!] === 0);
+  return usedUp > 0 ? usedUp : inHand;
 }
 
 export interface Offer {
@@ -440,6 +440,12 @@ export function takeItem(p: Player, { kind, n }: Pick<Item, 'kind' | 'n'>): Pick
 }
 
 export function stepPlayer(arena: Arena, p: Player, btn: number, view: number, act: Actions) {
+  // Somebody can put down the controller and go on with the keys. Silence says nothing about it.
+  const freeLook = (btn & BTN_FREE) !== 0;
+  if (btn && freeLook !== p.freeLook) {
+    p.freeLook = freeLook;
+    p.aiming = false;
+  }
   const change = (btn >> 4) & 15;
   if (change) switchWeapon(p, change, act);
   if (btn & BTN_TAKE) act.take();
@@ -451,7 +457,7 @@ export function stepPlayer(arena: Arena, p: Player, btn: number, view: number, a
 
   const dir = (btn & 7) as Dir;
   if (!p.freeLook) {
-    if (p.aiming) aim(p, dir);
+    if (p.aiming && btn & BTN_STEP) moveCrosshair(p, dir);
     walk(arena, p, p.aiming ? 0 : dir, pull !== null, view); // while aiming: only finish the current step
     return;
   }

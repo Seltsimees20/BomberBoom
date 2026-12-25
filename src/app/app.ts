@@ -9,8 +9,11 @@ import { MAPS } from '../game/maps';
 import type { Rules } from '../game/modes';
 import { slotsOf } from '../game/shop';
 import { fillTeams, teamSize } from '../game/teams';
-import type { DeathCause, Dir, GameEvent } from '../game/types';
+import { AIMING, mergeInput, type DeathCause, type Dir, type GameEvent } from '../game/types';
+import { Pads, type Pad } from '../input/gamepad';
+import { Hands, atKeyboard, type Hand } from '../input/hands';
 import { Keyboard, type PlayerKeys } from '../input/keyboard';
+import { hideRing, keepRing, moveRing, pressBack, pressMain, pressRing, showRing } from '../input/ring';
 import { isTouch } from '../input/touch';
 import { Link, type CloseReason, type Signal } from '../net/link';
 import { Mailbox, cleanName, isValidName, type NameState, type Route } from '../net/mailbox';
@@ -22,7 +25,7 @@ import { PROTOCOL, type FromGuest, type FromHost, type Room, type Seat } from '.
 import type { Session } from '../play/session';
 import { blinded } from '../play/sight';
 import { Crier, RoomList, type ListedRoom, type OpenRoom, type Place } from './search';
-import { allSlots, isOrder, keyAt, rulesOf, settings } from './settings';
+import { allSlots, isOrder, keyAt, padMapOf, rulesOf, settings } from './settings';
 import { Store } from './store';
 import { loadNewerVersion } from './update';
 
@@ -63,6 +66,10 @@ export interface AppState {
   buying: number | null;
   /** Somebody who joined while this tab was in the background. */
   arrival: string | null;
+  /** What each player at this computer plays with. */
+  hands: Hand[];
+  /** Whether somebody alone here has used their controller last, and not the keyboard. */
+  usesPad: boolean;
 }
 
 export interface Kill {
@@ -151,6 +158,8 @@ class App {
       rooms: { list: [], status: 'looking' },
       buying: null,
       arrival: null,
+      hands: [],
+      usesPad: false,
     });
     this.mailbox = new Mailbox(
       () => this.nameChanged(),
@@ -163,7 +172,11 @@ class App {
   start() {
     addEventListener('keydown', (e) => this.keyDown(e));
     addEventListener('keyup', (e) => this.keyUp(e));
-    addEventListener('pointerdown', () => audio.unlock());
+    addEventListener('pointerdown', (e) => {
+      audio.unlock();
+      // In a game on a phone the thumb pads come back. With a controller they are only in the way.
+      if (e.pointerType === 'touch' && this.s.screen === 'game' && this.s.usesPad) this.state.update({ usesPad: false });
+    });
     addEventListener('blur', () => this.keyboard.clear());
     addEventListener('hashchange', () => this.readLink());
     addEventListener('pagehide', () => this.leaveRoom());
@@ -181,7 +194,10 @@ class App {
       const { invites: [invite], arrival } = this.s;
       document.title = invite ? `${invite.from} invites you!` : arrival ? `${arrival} joined you!` : 'BomberBoom';
       this.mindRooms();
+      this.mindHands();
     });
+    addEventListener('gamepadconnected', () => this.watchPads());
+    addEventListener('pointermove', (e) => this.moveMouse(e));
     let { orders } = settings.get();
     settings.subscribe(() => {
       if (settings.get().orders === orders) return;
@@ -363,6 +379,7 @@ class App {
       seats: [],
       lineup: [],
       open,
+      party: false,
       pings: {},
       relayed: [],
     };
@@ -393,7 +410,7 @@ class App {
     for (const g of this.guests.values()) if (g.seated) g.link.send({ t: 'room', room });
   }
 
-  changeRoom(change: Partial<Pick<Room, 'map' | 'mode' | 'rules' | 'open' | 'friendlyFire' | 'limited' | 'slots'>>) {
+  changeRoom(change: Partial<Pick<Room, 'map' | 'mode' | 'rules' | 'open' | 'party' | 'friendlyFire' | 'limited' | 'slots'>>) {
     if (!this.s.room || !this.isHost) return;
     this.setRoom({ ...this.s.room, ...change });
   }
@@ -402,6 +419,21 @@ class App {
   changeSlots(change: Partial<Pick<Room, 'limited' | 'slots'>>) {
     settings.update(change);
     this.changeRoom(change);
+  }
+
+  /** Host only: everybody looks at one big screen, which shows everybody's crosshair. */
+  setParty(party: boolean) {
+    if (!party) this.setPlaying(true); // only at a party somebody else can do without a player here
+    this.changeRoom({ party });
+  }
+
+  /** Host only: whether somebody plays at this computer, or it is just the big screen. */
+  setPlaying(isPlaying: boolean) {
+    const { room } = this.s;
+    if (!room || !this.isHost || isPlaying === room.seats.some((seat) => seat.computer === 0)) return;
+    if (isPlaying && room.seats.length >= MAX_PLAYERS) return;
+    const others = room.seats.filter((seat) => seat.computer !== 0);
+    this.setSeats(isPlaying ? [this.newSeat(0), ...others] : others);
   }
 
   pickMode(mode: number) {
@@ -447,7 +479,7 @@ class App {
 
   // --- Players ---
 
-  /** Another player on this keyboard. */
+  /** Another player at this computer. */
   addLocalPlayer() {
     const { room, me } = this.s;
     if (!room) return;
@@ -482,12 +514,9 @@ class App {
     this.setRoom(gone ? withoutWins(next) : next);
   }
 
-  /** Anybody in the room can do this. */
   resetScore() {
     const { room } = this.s;
-    if (!room) return;
-    if (this.isHost) this.setRoom(withoutWins(room));
-    else this.uplink?.link.send({ t: 'reset' });
+    if (room && this.isHost) this.setRoom(withoutWins(room));
   }
 
   private updatePings() {
@@ -627,7 +656,7 @@ class App {
   /** Host only. Without a map it plays the one that is set. */
   play(map?: number) {
     let { room } = this.s;
-    if (!room || !this.isHost) return;
+    if (!room || !this.isHost || room.seats.length === 0) return;
     if (room.teams && room.seats.length > 1 && new Set(room.seats.map((seat) => seat.team)).size < 2) {
       this.toast('Everybody is in the same team. Somebody has to change.', true);
       if (this.s.session) this.backToLobby();
@@ -641,6 +670,7 @@ class App {
       return (this.guests.get(seat.computer)?.orders ?? settings.get().orders)[player];
     };
     const playersAt = (computer: number) => room.seats.flatMap((seat, slot) => (seat.computer === computer ? [slot] : []));
+    const online = room.seats.some((seat) => seat.computer !== 0);
     this.round = (this.round + 1) & 255;
     const session = new HostSession({
       round: this.round,
@@ -650,16 +680,19 @@ class App {
         name: seat.name,
         team: seat.team,
         order: orderOf(seat),
-        // Whoever has a keyboard to themselves gets the arrow keys to look around with.
+        // Whoever has a keyboard to themselves gets the arrow keys to look around with. That is only until
+        // the first key is pressed, see BTN_FREE.
         freeLook: playersAt(seat.computer).length === 1,
       })),
       teams: room.teams,
       friendlyFire: room.friendlyFire,
-      online: room.seats.some((seat) => seat.computer !== 0),
+      online,
+      ownScreens: online && !room.party,
+      party: room.party,
       slots: slotsOf(room),
       mine: playersAt(0),
       seed: Math.floor(Math.random() * 2 ** 31),
-      keys: (index) => this.readKeys(index, playersAt(0).length === 1),
+      keys: (index) => this.readKeys(index),
       onEvent: this.show,
       onEnd: (winner) => this.countWin(winner),
     });
@@ -678,6 +711,8 @@ class App {
   private attach(session: Session) {
     this.kills.set([]);
     this.keyboard.clear();
+    this.pads.flush();
+    hideRing();
     (document.activeElement as HTMLElement | null)?.blur?.();
     this.state.update({ session, screen: 'game', menu: false });
     this.stopClock = every(16, () => session.advance(performance.now()));
@@ -693,15 +728,35 @@ class App {
     if (this.s.session) this.state.update({ session: null, menu: false });
   }
 
-  /** Someone alone at a keyboard walks with the first set of keys and looks with the second. */
-  private readKeys(index: number, alone: boolean) {
-    const { players, weapons } = settings.get().controls;
-    const picks = index === 0 ? WEAPONS.map((_, place) => [weapons[place], `pick ${place}`].filter(Boolean)) : [];
-    if (alone) return this.keyboard.sampleFreeLook(players[0], players[1], picks);
-    return this.keyboard.sample([players[index]], picks);
+  /** One tick of input for one of the players here, from the keyboard, a controller or both. */
+  private readKeys(index: number) {
+    const { list } = this.hands;
+    const nth = atKeyboard(list).indexOf(index);
+    const keys = nth < 0 ? 0 : this.readKeyboard(nth, this.mouseOwner !== null);
+    this.pads.read(performance.now());
+    const pad = this.pads.at(list[index]);
+    if (!pad || this.isInMenu) return keys;
+    const own = pad.sample(padMapOf(pad), settings.get().padAim);
+    if (own & AIMING && index === this.mouseOwner) this.keyboard.leaveMouse();
+    return mergeInput(own, keys);
   }
 
-  /** A click or tap on the first player's weapon bar. */
+  /** Someone alone at a keyboard walks with the first set of keys and looks with the second. Otherwise
+   *  everybody there has a set of their own. */
+  private readKeyboard(nth: number, alone: boolean) {
+    const { controls: { players, weapons }, keyAim } = settings.get();
+    const picks = nth === 0 ? WEAPONS.map((_, place) => [weapons[place], `pick ${place}`].filter(Boolean)) : [];
+    if (alone) return this.keyboard.sampleFreeLook(players[0], players[1], keyAim, picks);
+    return this.keyboard.sample(nth, players[nth], keyAim, picks);
+  }
+
+  /** Which of the players here has the mouse: whoever is the only one at the keyboard. */
+  get mouseOwner(): number | null {
+    const [player, ...others] = atKeyboard(this.hands.list);
+    return others.length === 0 ? (player ?? null) : null;
+  }
+
+  /** A click or tap on the weapon bar of the first player at the keyboard. */
   pickWeapon(place: number) {
     this.keyboard.tap(`pick ${place}`);
   }
@@ -754,6 +809,7 @@ class App {
       session.setPaused(on);
       this.keyboard.flush();
     } else this.state.update({ menu: on });
+    this.pads.flush();
   }
 
   private togglePause() {
@@ -780,7 +836,7 @@ class App {
         break;
       }
       case 'item-':
-        audio.play('powerUp');
+        if (e[2] >= 0) audio.play('powerUp');
         break;
       case 'die': {
         audio.play('playerDie');
@@ -797,10 +853,146 @@ class App {
     if (session) this.onEffect?.(e);
   };
 
+  // --- Controllers -------------------------------------------------------------------
+
+  private pads = new Pads();
+  private hands = new Hands();
+  private lastUsed: Hand = null;
+  private isWatching = false;
+  private wasInMenu = false;
+  /** The settings screen listens to a controller itself, to learn which button is which. */
+  isLearning = false;
+
+  /** Runs with every picture for as long as there is a controller. In between, the game asks too. */
+  private watchPads(isRunning = false) {
+    if (this.isWatching && !isRunning) return;
+    const now = performance.now();
+    this.pads.read(now);
+    this.mindHands();
+    if (this.isInMenu && !this.wasInMenu) this.pads.letGo();
+    this.wasInMenu = this.isInMenu;
+    if (!this.isLearning) for (const pad of this.pads.all) this.serve(pad, now);
+    if (this.isInMenu) keepRing();
+    this.isWatching = this.pads.all.length > 0;
+    if (this.isWatching) requestAnimationFrame(() => this.watchPads(true));
+  }
+
+  /** Something other than a game is on screen, or covers it. */
+  private get isInMenu() {
+    const { screen, buying } = this.s;
+    return screen !== 'game' || buying !== null || document.querySelector('main [data-layer]') !== null;
+  }
+
+  /** Everything on a controller that is not for the player: menus, pause, and picking it up. */
+  private serve(pad: Pad, now: number) {
+    const map = padMapOf(pad);
+    const { room, buying, screen } = this.s;
+    const player = this.hands.list.indexOf(pad.index);
+    if (pad.fresh !== undefined || pad.leaning !== null) {
+      this.lastUsed = pad.index;
+      this.hideMouse();
+      if (!this.s.usesPad) this.state.update({ usesPad: true });
+    }
+    if (pad.fresh !== undefined && room && player < 0) return this.pickUp(pad);
+    if (player >= 0 && (screen === 'lobby' || screen === 'game') && pad.use(map.buttons.buy)) {
+      if (buying !== null) return this.closeBuyMenu();
+      this.openBuyMenu(player);
+      return showRing();
+    }
+    if (pad.use(map.buttons.pause)) {
+      if (this.isInMenu) pressMain();
+      else this.togglePause();
+    }
+    if (!this.isInMenu) return;
+    const dir = pad.step(map, now);
+    if (dir) moveRing(dir);
+    if (pad.use(map.buttons.fire)) pressRing();
+    else if (pad.use(map.buttons.second)) pressBack();
+    pad.flush();
+  }
+
+  /** The first press on a controller that nobody plays with: somebody wants to, and it does nothing else. */
+  private pickUp(pad: Pad) {
+    pad.flush();
+    const isPlayed = this.hands.pickUp(pad.index, (index) => this.pads.at(index) !== undefined);
+    if (!isPlayed && this.s.screen !== 'game') this.addLocalPlayer();
+    this.showHands();
+    audio.play('powerUp');
+  }
+
+  /** Whoever clicks on what a player plays with gives them the next thing: the keyboard, or a controller. */
+  changeHand(player: number) {
+    this.hands.change(player, this.pads.all.map((pad) => pad.index));
+    this.showHands();
+  }
+
+  padAt(hand: Hand | undefined) {
+    return this.pads.at(hand);
+  }
+
+  get allPads() {
+    return this.pads.all;
+  }
+
+  /** The controller to show in the settings: the one that was used last. */
+  get lastPad() {
+    return this.pads.at(this.lastUsed) ?? this.pads.all[0];
+  }
+
+  private showHands() {
+    if (JSON.stringify(this.hands.list) !== JSON.stringify(this.s.hands)) this.state.update({ hands: this.hands.list });
+  }
+
+  private seatsHere = '';
+  private hasLost = false;
+
+  /** Players come and go, and so do controllers. */
+  private mindHands() {
+    const { room, me, screen } = this.s;
+    const seats = room?.seats.filter((seat) => seat.computer === me) ?? [];
+    const ids = seats.map((seat) => seat.id);
+    if (ids.join() !== this.seatsHere) {
+      this.seatsHere = ids.join();
+      this.hands.follow(ids);
+    }
+    const lost = this.hands.list.filter((hand): hand is number => hand !== null && !this.pads.at(hand));
+    const isWaiting = lost.length > 0 && screen === 'game' && seats.length > 1;
+    if (lost.length > 0 && !isWaiting) this.hands.putDown(lost);
+    // All of this first, because everything below changes the state, and that brings us back here.
+    const isNews = isWaiting && !this.hasLost;
+    this.hasLost = isWaiting;
+    this.showHands();
+    if (!isNews) return;
+    // In the middle of a round it is probably the battery. They get their player back with the next press.
+    const player = seats[this.hands.list.indexOf(lost[0])];
+    this.toast(`${player.name} has lost the controller. Press a button on it to go on.`, true);
+    if (!this.isOnline) this.pause(true);
+  }
+
+  /** Where the mouse was when it last moved, and when that was. */
+  private mouse = { x: NaN, y: NaN, time: -Infinity };
+
+  private moveMouse({ clientX: x, clientY: y }: PointerEvent) {
+    // Browsers also report a mouse that lies still, when something else appears below it.
+    if (Math.abs(x - this.mouse.x) + Math.abs(y - this.mouse.y) < 4) return;
+    const isFirst = Number.isNaN(this.mouse.x);
+    this.mouse = { x, y, time: isFirst ? -Infinity : performance.now() };
+    if (isFirst) return;
+    delete document.documentElement.dataset.mouse;
+    hideRing();
+  }
+
+  /** With a controller in use the mouse pointer is only in the way, unless somebody else has the mouse. */
+  private hideMouse() {
+    if (performance.now() - this.mouse.time > 3000) document.documentElement.dataset.mouse = 'hidden';
+  }
+
   // --- Keyboard ----------------------------------------------------------------------
 
   private keyDown(e: KeyboardEvent) {
     audio.unlock();
+    hideRing();
+    if (this.s.usesPad) this.state.update({ usesPad: false });
     if (this.captureKey) {
       e.preventDefault();
       const capture = this.captureKey;
@@ -821,7 +1013,7 @@ class App {
     if (e.code === controls.buy || (e.code === 'Escape' && this.s.buying !== null)) {
       if (e.repeat || e.ctrlKey || e.metaKey) return;
       if (this.s.buying !== null) this.closeBuyMenu();
-      else if (this.s.room && (screen === 'lobby' || screen === 'game')) this.openBuyMenu();
+      else if (this.s.hands.length > 0 && (screen === 'lobby' || screen === 'game')) this.openBuyMenu(atKeyboard(this.s.hands)[0]);
       return;
     }
     if (screen !== 'game' || !session || this.s.buying !== null || e.ctrlKey || e.metaKey) return;
@@ -1029,9 +1221,6 @@ class App {
     } else if (message.t === 'team') {
       const seat = room.seats.find((other) => other.id === message.seat && other.computer === number);
       if (seat) this.changeTeam(seat, message.team);
-    } else if (message.t === 'reset') {
-      this.resetScore();
-      this.toast(`${guest.name} reset the score.`);
     } else if (message.t === 'players') {
       const theirs = room.seats.filter((seat) => seat.computer === number);
       const others = room.seats.length - theirs.length;
@@ -1126,7 +1315,7 @@ class App {
             round: message.round,
             mine,
             world: message.world,
-            keys: (index) => this.readKeys(index, mine.length === 1),
+            keys: (index) => this.readKeys(index),
             sendFast: (data) => this.uplink?.link.sendFast(data),
             onEvent: this.show,
           }),

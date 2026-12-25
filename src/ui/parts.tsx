@@ -29,6 +29,75 @@ export function Button({ look = 'stone', big, className = '', onClick, ...rest }
   );
 }
 
+/** Something that is on or off, with a word of explanation. */
+export function Switch({ label, on, disabled, onChange, children, className = '' }: SwitchProps) {
+  return (
+    <div className={className}>
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="text-xs text-yellow-300">{label}</h3>
+        <Button
+          className="shrink-0 !px-3 !py-1.5"
+          role="switch"
+          aria-checked={on}
+          aria-label={label}
+          disabled={disabled}
+          look={on ? 'go' : 'stone'}
+          onClick={() => onChange(!on)}
+        >
+          {on ? 'On' : 'Off'}
+        </Button>
+      </div>
+      <p className="mt-1.5 text-[10px] leading-4 text-gray-400">{children}</p>
+    </div>
+  );
+}
+
+/** Something with a size. `text` is how it reads next to the name, for example "50 %". */
+export function Slider({ label, text, value, min, max, step, onChange, onDone, children }: SliderProps) {
+  return (
+    <div className="grid gap-2 text-[10px] text-gray-300">
+      <label className="grid gap-2">
+        <span className="flex justify-between">
+          {label}
+          <span className="text-white">{text}</span>
+        </span>
+        <input
+          type="range"
+          min={min}
+          max={max}
+          step={step}
+          value={value}
+          aria-valuetext={text}
+          onChange={(e) => onChange(Number(e.target.value))}
+          onPointerUp={onDone}
+        />
+      </label>
+      {children && <p className="leading-4 text-gray-400">{children}</p>}
+    </div>
+  );
+}
+
+interface SliderProps {
+  label: string;
+  text: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  onChange: (value: number) => void;
+  onDone?: () => void;
+  children?: ReactNode;
+}
+
+interface SwitchProps {
+  label: string;
+  on: boolean;
+  disabled?: boolean;
+  onChange: (on: boolean) => void;
+  children: ReactNode;
+  className?: string;
+}
+
 export function Panel({ title, side, children, className = '' }: { title?: string; side?: ReactNode; children: ReactNode; className?: string }) {
   return (
     <section className={`border-4 border-gray-700 bg-gray-900 p-4 ${className}`}>

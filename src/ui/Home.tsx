@@ -24,14 +24,14 @@ export function Home() {
         <NameField onEnter={go} />
         {waitingFor ? (
           <>
-            <Button look="main" big disabled={!ready} onClick={go}>
+            <Button look="main" big disabled={!ready} data-main onClick={go}>
               {`Join ${waitingFor}`}
             </Button>
             <Button onClick={() => app.forgetLink()}>Not now</Button>
           </>
         ) : (
           <div className="grid gap-3 sm:grid-cols-2">
-            <Button look="main" big className="!px-2" onClick={go}>
+            <Button look="main" big className="!px-2" data-main onClick={go}>
               Play
             </Button>
             <Button look="go" big className="!px-2" onClick={() => app.browse()}>
@@ -51,7 +51,7 @@ export function Home() {
           )}
         </div>
         <p className="mt-4 text-[10px] leading-5 text-gray-400">
-          Play is for you and your friends: up to 8 online, 4 on one keyboard, or both together. In Rooms you can join others,
+          Play is for you and your friends: up to 8 online, 4 at one computer, or both together. In Rooms you can join others,
           or make a room that anybody can join.
         </p>
       </div>

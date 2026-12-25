@@ -3,8 +3,11 @@
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { app } from '../app/app';
+import { useStore } from '../app/store';
 import { MAX_LOCAL, MAX_PLAYERS } from '../game/constants';
 import { TEAMS, TEAM_COUNTS, lineUp, teamSize } from '../game/teams';
+import { padName } from '../input/gamepad';
+import type { Hand } from '../input/hands';
 import type { Room, Seat } from '../play/messages';
 import { Glyph } from './Glyph';
 import { isTouch } from './TouchPad';
@@ -83,6 +86,7 @@ function useDrag(find: (id: number, x: number, y: number) => Target | null, drop
 }
 
 export function Players({ room, me }: { room: Room; me: number }) {
+  const { hands } = useStore(app.state);
   const host = me === 0;
   const { seats, teams } = room;
   const mine = seats.filter((seat) => seat.computer === me);
@@ -128,12 +132,14 @@ export function Players({ room, me }: { room: Room; me: number }) {
       room={room}
       me={me}
       low={low}
+      hand={hands.some((hand) => hand !== null) ? hands[mine.indexOf(seat)] : undefined}
+      onChangeHand={mine.length > 1 ? () => app.changeHand(mine.indexOf(seat)) : undefined}
       onGrab={isMovable(seat) ? (e) => start(e, seat) : undefined}
       isGone={drag?.seat.id === seat.id}
       isPartner={drag?.target?.partner?.id === seat.id}
     />
   );
-  const others = TEAMS.slice(0, teams).flatMap((_, team) => (team === mine[0]?.team ? [] : [team]));
+  const others = TEAMS.slice(0, teams).flatMap((_, team) => (mine.length === 0 || team === mine[0].team ? [] : [team]));
 
   return (
     <Panel title="Players" side={<span className="text-xs text-gray-400">{`${seats.length} of ${MAX_PLAYERS}`}</span>}>
@@ -204,14 +210,14 @@ export function Players({ room, me }: { room: Room; me: number }) {
           )}
         </ul>
       )}
-      {(teams ? room.teamWins : seats.map((seat) => seat.wins)).some((wins) => wins > 0) && (
+      {host && (teams ? room.teamWins : seats.map((seat) => seat.wins)).some((wins) => wins > 0) && (
         <Button className="mt-3 w-full" onClick={() => app.resetScore()}>
           Reset score
         </Button>
       )}
       {!isTouch && (
         <Button className="mt-3 w-full" disabled={mine.length >= MAX_LOCAL || open === 0} onClick={() => app.addLocalPlayer()}>
-          Add player on this keyboard
+          {hands.some((hand) => hand !== null) ? 'Add player' : 'Add player on this keyboard'}
         </Button>
       )}
     </Panel>
@@ -274,6 +280,9 @@ interface SeatRowProps {
   room: Room;
   me: number;
   low: boolean;
+  /** What they play with, if somebody at this computer has a controller. */
+  hand?: Hand;
+  onChangeHand?: () => void;
   /** Somebody takes hold of it to put this player in another team. */
   onGrab?: (e: PointerEvent) => void;
   /** It is on its way to another team, or would trade places with the one that is. */
@@ -281,7 +290,7 @@ interface SeatRowProps {
   isPartner: boolean;
 }
 
-function SeatRow({ seat, color, room, me, low, onGrab, isGone, isPartner }: SeatRowProps) {
+function SeatRow({ seat, color, room, me, low, hand, onChangeHand, onGrab, isGone, isPartner }: SeatRowProps) {
   const host = me === 0;
   const own = seat.computer === me;
   const first = room.seats.find((other) => other.computer === seat.computer) === seat;
@@ -315,6 +324,7 @@ function SeatRow({ seat, color, room, me, low, onGrab, isGone, isPartner }: Seat
           {own && first && room.host && <span className="text-gray-400"> (you)</span>}
         </span>
       </span>
+      {hand !== undefined && <HandSign hand={hand} onChange={onChangeHand} className={button} />}
       {!room.teams && seat.wins > 0 && <span className="text-[10px] text-yellow-300">{winsText(seat.wins)}</span>}
       {note && <span className="text-[10px] text-gray-400">{note}</span>}
       {removable && (
@@ -332,5 +342,33 @@ function SeatRow({ seat, color, room, me, low, onGrab, isGone, isPartner }: Seat
         </button>
       )}
     </li>
+  );
+}
+
+/** The keyboard or the controller. With several players here, a click gives them something else. */
+function HandSign({ hand, onChange, className }: { hand: Hand; onChange?: () => void; className: string }) {
+  const pad = app.padAt(hand);
+  const name = pad ? padName(pad) : 'Keyboard';
+  const glyph = <Glyph name={hand === null ? 'keyboard' : 'gamepad'} className="size-[18px]" />;
+  if (!onChange) {
+    return (
+      <span role="img" aria-label={name} title={name} className={`${className} text-green-400`}>
+        {glyph}
+      </span>
+    );
+  }
+  return (
+    <button
+      type="button"
+      aria-label={`${name}. Change`}
+      title={`${name}. Click to change`}
+      className={`${className} bg-gray-700 hover:bg-gray-600 ${hand === null ? 'text-gray-300' : 'text-green-400'}`}
+      onClick={() => {
+        app.click();
+        onChange();
+      }}
+    >
+      {glyph}
+    </button>
   );
 }

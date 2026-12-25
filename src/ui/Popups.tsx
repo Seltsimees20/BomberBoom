@@ -9,7 +9,7 @@ export function Popups() {
   return (
     <>
       {joining && (
-        <div className="fixed inset-0 z-40 grid place-items-center bg-black/75 p-6">
+        <div data-layer className="fixed inset-0 z-40 grid place-items-center bg-black/75 p-6">
           <div className="grid max-w-md gap-6 border-4 border-yellow-500 bg-gray-900 p-6 text-center" style={{ transform }}>
             <p className="text-base leading-8">Connecting to {joining}...</p>
             <Button onClick={() => app.cancelJoin()}>Cancel</Button>
@@ -22,7 +22,7 @@ export function Popups() {
         aria-live="assertive"
       >
         {invites.map((invite) => (
-          <div key={invite.id} role="alertdialog" aria-label="Game invite" className="border-4 border-yellow-500 bg-gray-900 p-4">
+          <div key={invite.id} data-layer role="alertdialog" aria-label="Game invite" className="border-4 border-yellow-500 bg-gray-900 p-4">
             <p className="text-xs leading-6">
               <span className="text-yellow-300">{invite.from}</span> invites you
               {invite.host.toLowerCase() === invite.from.toLowerCase() ? ' to play.' : ` to ${invite.host}'s game.`}

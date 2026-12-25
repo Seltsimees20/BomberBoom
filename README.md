@@ -1,6 +1,6 @@
 # BomberBoom
 
-A Bomberman-style arena game for 1 to 8 players. Play online with friends by username, join open rooms, or play with up to 4 people on one keyboard. There are 13 weapons, a buy menu to choose yours, 14 maps, 5 modes, teams and bomb chain reactions.
+A Bomberman-style arena game for 1 to 8 players. Play online with friends by username, join open rooms, or play with up to 4 people at one computer, with the keyboard, the mouse and controllers. There are 13 weapons, a buy menu to choose yours, 14 maps, 5 modes, teams, a party mode for one big screen, and bomb chain reactions.
 
 Players connect straight to each other. You do not run a server, and nobody has to open ports. When a network blocks the direct way, a small relay on your own free Cloudflare account takes over.
 
@@ -175,7 +175,7 @@ With the airstrike, fortification, teleport, implosion and flashbang you can aim
 
 Secondary fire sets off your C4, whatever you hold.
 
-Several players at one keyboard each have their own keys, and there is no mouse and no crosshair for the gun. A tap turns you, holding the key walks. For the airstrike and its like, the first press of the fire key shows the crosshair, and the second one fires.
+Several players at one keyboard each have their own keys, and there is no mouse and no crosshair for the gun. A tap turns you, holding the key walks. With a weapon that can aim anywhere, the first press of the fire key shows the crosshair, and the second one fires.
 
 | | Move | Fire | Secondary fire | Take from the floor | Previous / next weapon |
 | --- | --- | --- | --- | --- | --- |
@@ -186,28 +186,53 @@ Several players at one keyboard each have their own keys, and there is no mouse 
 
 The number keys pick a weapon at once: `1` to `6`, and `7` to `0` when the host allows more than six. They belong to the first player at the keyboard. You can also click a weapon, or tap it on a phone.
 
-Pause is `P` or `Esc`. Sound is off at first: press `M` or click the button to switch it on. All keys can be changed in Settings, and so can the order of your weapons. Phones and tablets get two pads on the screen: the left one walks, the right one looks and aims, and there too walking does not turn you. The buttons between them fire, change the weapon, set off C4 and take what you stand on. Use a current version of Chrome, Edge, Firefox or Safari.
+Pause is `P` or `Esc`. Sound is off at first: press `M` or click the button to switch it on. All keys can be changed in Settings, and so can the order of your weapons and how fast the arrow keys move a crosshair. Phones and tablets get two pads on the screen: the left one walks, the right one looks and aims, and there too walking does not turn you. The buttons between them fire, change the weapon, set off C4 and take what you stand on. Use a current version of Chrome, Edge, Firefox or Safari.
+
+### Controllers
+
+Connect a controller by cable or Bluetooth and press any button on it. The first one is for you. When another one is used in the lobby, a new player joins with it. Up to 4 people can play at one computer, for example three with controllers and one with the keyboard and the mouse. The small sign next to a name in the lobby shows what that player uses. Click it to change it.
+
+| Walk | Look and aim | Fire | Secondary fire | Weapons | Take from the floor | Buy menu | Pause, start |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Left stick or D-pad | Right stick | RT or A | LT or B | LB / RB | X | Y | Start |
+
+These are the names on an Xbox controller. On other ones it is the button in the same place, and the game shows the right name. Everything can be changed in **Settings**, under **Controller**, and so can the aiming speed.
+
+Walking never turns you, only the right stick does. With a weapon that can aim anywhere, a flick of the right stick moves the crosshair by one tile. Hold it and the crosshair moves on, the faster the further you push.
+
+In menus the left stick or the D-pad goes from button to button, fire presses, and secondary fire goes back. If a controller loses its connection in the middle of a round, press any button on it, or on another one, and that player goes on. At one computer the game waits meanwhile.
+
+### Party mode
+
+For when you all sit in front of one big screen, and everybody has a computer of their own to play with. The host switches on **Party mode** in the lobby, and then every screen shows the crosshairs of all players, each in the color of its player and with the name.
+
+1. Open the game on the computer that has the big screen, and make the room there.
+2. Everybody else joins with their own computer. Everybody aims with their own mouse, arrow keys or controller, and looks at the big screen.
+3. If nobody plays at the big screen itself, switch on **Just the big screen**. That computer then only shows the game.
+
+The button with the four corners makes the game fill the whole screen. There are no flashbangs in party mode, because nobody could see anything.
 
 ### Loadout and buy menu
 
-You carry 6 of the 13 weapons. The host can change that in the lobby: the slider under **Limited loadout** goes from 1 to 12 slots, and with **Limited loadout** off everybody carries every weapon.
+You carry 6 weapons. Slot 1 is always the bomb, and only the bomb. The host can change the number of slots in the lobby: the slider under **Limited loadout** goes from 1 (only bombs) to 12, and with **Limited loadout** off everybody carries every weapon. Only the airstrike cannot be chosen: you have to find one.
 
 Choose your weapons in the **buy menu**: press `B` in the lobby or during the game, or click the cart. Click two weapons and they trade places, or drag one onto another. It also works with number keys: first the column, then the weapon, and then the slot.
 
-- Everybody at one keyboard has a loadout of their own. In the lobby, click **Change** next to a name. In the game, click the cart next to it.
+- Everybody at one computer has a loadout of their own. In the lobby, click **Change** next to a name. In the game, click the cart next to it.
 - Online, a change counts at once during the first 10 seconds of a round (**buy time**), and after that from the next round. When everybody plays at one computer, it counts at any time.
 - You cannot trade in what you have already used or put down. In practice you can.
-- At one keyboard and in practice the game waits while the menu is open. Online it goes on.
-- If you would have nothing at all at the start (in Hard mode without the bomb), you get a bomb instead of your last weapon.
+- At one computer and in practice the game waits while the menu is open. Online it goes on.
 
 ### Power-ups
 
-Every power-up gives you one more of what is on it: one bomb, one bullet, one rocket, or one tile more of blast.
+Broken blocks can drop anything: ammunition, a weapon that you do not have yet, an extra bomb, or a bigger blast. And whoever dies drops everything they still had, each thing on a tile of its own around them.
 
-- When you break a block, it drops something from your own loadout, or a bigger blast. Everybody else can pick it up too.
+- For the gun you get 25 bullets. Everything else is one: one bomb, one rocket, or one tile more of blast. What somebody else has left behind is as much as they still had.
+- An explosion destroys everything that lies on the floor there. Only what falls out of a block, or out of a player, in that very explosion stays.
 - You pick something up as soon as you touch it, if you already have it or a slot is empty. Slots are empty when the mode gives you nothing for them, like all but the bomb in Hard. A weapon that is used up shows 0 and keeps its slot.
-- When all your slots are full, any other weapon waits on the floor until you press `E`. Above your head you see what you would get, and what you would put down for it. It takes the slot of a weapon that is used up, if you have one, or else that of the weapon in your hand.
+- When all your slots are full, any other weapon waits on the floor until you press `E`. Above your head you see what you would get, and what you would put down for it. It takes the slot of a weapon that is used up, if you have one, or else that of the weapon in your hand. The bomb always stays, so if that is in your hand, it takes the last slot.
 - What you put down stays there with everything that is left of it, for you or for somebody else.
+- An airstrike is something that you can only find, but never in the first 5 blocks that you break in a round. Everybody has a count of their own.
 
 What you find is yours for this round. In the next one you have your own loadout again.
 
@@ -217,7 +242,7 @@ Next to **Teams** in the lobby, the host picks 2 teams of up to 4 players, or 4 
 
 - Click **Join** to change to another team, if there is space in it.
 - The host can put everybody in any team: drag a player onto it, with the mouse, or with a finger by the dots in front of the name. If the team is full, two players trade places.
-- Whoever has several players at one keyboard can drag those too, to a team with space.
+- Whoever has several players at one computer can drag those too, to a team with space.
 - **Friendly fire** is off at first: your team's shots go past you, and their explosions do not hurt you. Your own always do. The host can switch it on.
 
 ### Modes and score
@@ -227,13 +252,13 @@ The host picks the map and the mode in the lobby:
 | Mode | Everybody starts with | Drop chance |
 | --- | --- | --- |
 | Normal | The amounts in the table below | 80 % |
-| Infinite | 1 bomb and 3 flashbangs. Everything else never runs out, so blocks only drop more of these two. | 10 % |
+| Infinite | 1 bomb and 3 flashbangs. Everything else never runs out, so blocks only drop more of these two, and airstrikes. | 10 % |
 | Hard | 1 bomb and nothing else. Find the rest in the blocks. | 80 % |
 | Custom 1 and Custom 2 | Whatever you like. They come as a copy of Normal. | 80 % |
 
 The drop chance is how often a broken block drops something. The host can change it in every mode, and also how much of each weapon everybody starts with: click **Change** next to **Mode**. **Reset** puts a mode back to how it was. Your changes are remembered in your browser.
 
-The score counts the rounds everybody has won. It starts over when somebody clicks **Reset score** or leaves.
+The score counts the rounds everybody has won. It starts over when the host clicks **Reset score**, or when somebody leaves.
 
 | Weapon | At the start (Normal) | What it does |
 | --- | --- | --- |
@@ -245,11 +270,11 @@ The score counts the rounds everybody has won. It starts over when somebody clic
 | Blockbuster | 5 | Flies through everything and breaks every brick on its way. Strong bricks take two. |
 | Block layer | 1 | Leaves a row of bricks behind it. |
 | Carpet bomb | 1 | Leaves a row of live bombs behind it, until it touches a player. |
-| Airstrike | 1 | Aim it anywhere. Clears 9 x 9 tiles, even solid walls. |
+| Airstrike | None, find one | Aim it anywhere. The plane is there within a second and clears 5 x 5 tiles, even solid walls. |
 | Fortification | 1 | Aim it. Builds a thick ring of strong bricks. |
 | Teleport | 1 | Aim at a free tile and jump there. |
 | Implosion | 2 | Aim it. Pulls players and bombs in for 5 seconds. |
-| Flashbang | 2 | Only online. Blinds everybody who has a clear view of it for 2 to 4 seconds, whichever way they look, and the closer the longer. You too, if you can see it. |
+| Flashbang | 2 | Only online, and not in party mode. Blinds everybody who has a clear view of it for 2 to 4 seconds, whichever way they look, and the closer the longer. You too, if you can see it. |
 
 Everything that flies can be shot down with the gun or a rocket. A rocket explodes, everything else vanishes. Only the plane of the airstrike flies too high.
 
@@ -300,6 +325,8 @@ This has no relay, everything else works. `npm test` runs the tests: the game ru
 | What | Where |
 | --- | --- |
 | Speeds, damage, what drops, how much a power-up gives, the usual loadout, buy time, colours | `src/game/constants.ts` |
+| How many blocks it takes until there can be an airstrike | `BLOCKS_BEFORE_AIRSTRIKE` in `src/game/constants.ts` |
+| What the sticks and buttons of a controller do at first | `DEFAULT_PAD` in `src/input/gamepad.ts` |
 | The modes as they come | `src/game/modes.ts` |
 | Teams: names, colours, who starts where | `src/game/teams.ts` |
 | What the buy menu says and in which column | `src/game/shop.ts` |

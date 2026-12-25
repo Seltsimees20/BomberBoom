@@ -4,7 +4,9 @@ import { settings } from '../app/settings';
 import { useStore } from '../app/store';
 import { MAX_PLAYERS, MAX_SLOTS } from '../game/constants';
 import { MAPS, buildTiles } from '../game/maps';
-import { slotsOf } from '../game/shop';
+import { hasSwaps, slotsOf } from '../game/shop';
+import { PAD_ACTIONS, type PadAction } from '../input/gamepad';
+import { atKeyboard } from '../input/hands';
 import { keyName, moveKeys } from '../input/keyboard';
 import { NAME_MAX, cleanName, isValidName } from '../net/mailbox';
 import type { Room } from '../play/messages';
@@ -15,29 +17,32 @@ import { DropChance, ModePicker, StartLine } from './Modes';
 import { NameField } from './NameField';
 import { Players, startsOf } from './Players';
 import { isTouch } from './TouchPad';
-import { Button, Face, Icon, Panel } from './parts';
+import { padButton, padStick } from './devices';
+import { Button, Face, Icon, Panel, Switch } from './parts';
 
 export function Lobby() {
   const { room, me } = useStore(app.state);
   if (!room) return null;
   const host = me === 0;
   const mine = room.seats.filter((seat) => seat.computer === me).length;
-  const keys = !isTouch && <KeyHints room={room} count={mine} />;
-  // Goes to the column that is shorter without it: roughly how much taller each of them gets.
-  const isLeft = 34 * room.seats.length + (room.teams && 35 + 38 * room.teams) <= 218 + 38 * mine;
+  const hasKeys = !isTouch && mine > 0;
+  const keys = hasKeys && <KeyHints room={room} />;
+  const loadouts = <Loadouts room={room} me={me} host={host} />;
+  const isLeft = pickLeft(room, mine, host, hasKeys);
   return (
     <main className="@container flex w-full flex-col">
       <div className="grid flex-1 grid-cols-[minmax(0,1fr)] content-start items-start gap-5 @3xl:grid-cols-2">
         <div className="grid grid-cols-[minmax(0,1fr)] gap-5">
           <Players room={room} me={me} />
           <Invites room={room} host={host} />
-          {isLeft && keys}
+          {isLeft === 'keys' && keys}
+          {isLeft === 'loadouts' && loadouts}
         </div>
         <div className="grid grid-cols-[minmax(0,1fr)] gap-5">
           <MapPanel room={room} host={host} />
           <ModePanel room={room} host={host} />
-          <Loadouts room={room} me={me} host={host} />
-          {!isLeft && keys}
+          {isLeft !== 'loadouts' && loadouts}
+          {isLeft !== 'keys' && keys}
         </div>
       </div>
       {/* Stays in view on small screens, so starting never needs scrolling. */}
@@ -46,7 +51,7 @@ export function Lobby() {
           Leave
         </Button>
         {host ? (
-          <Button look="go" big className="min-w-0 flex-1 sm:max-w-md" onClick={() => app.play()}>
+          <Button look="go" big className="min-w-0 flex-1 sm:max-w-md" disabled={room.seats.length === 0} data-main onClick={() => app.play()}>
             {room.seats.length === 1 ? 'Practice alone' : 'Start game'}
           </Button>
         ) : (
@@ -55,6 +60,22 @@ export function Lobby() {
       </div>
     </main>
   );
+}
+
+/** Which panel goes to the left, below the players and the invites, so that the lobby is as low as possible
+ *  and everything in it as big as possible. All heights are in pixels, and roughly right. */
+function pickLeft({ seats, teams, host: name, party }: Room, mine: number, host: boolean, hasKeys: boolean) {
+  const rows = seats.length * (seats.length + teams > 5 ? 34 : 40);
+  const left = 222 + rows + 37 * teams + (name ? 298 + (party && host ? 46 : 0) : 262);
+  const right = 520; // the map and the mode
+  const keys = !hasKeys ? 0 : mine === 1 ? 256 : 120 + 40 * mine;
+  const loadouts = 172 + 43 * mine;
+  const heights = [
+    ['loadouts', Math.max(left + loadouts, right + keys)],
+    ['keys', Math.max(left + keys, right + loadouts)],
+    ['nothing', Math.max(left, right + loadouts + keys)],
+  ] as const;
+  return heights.reduce((best, other) => (other[1] < best[1] ? other : best))[0];
 }
 
 function ModePanel({ room, host }: { room: Room; host: boolean }) {
@@ -79,11 +100,14 @@ function Loadouts({ room, me, host }: { room: Room; me: number; host: boolean })
     <Panel
       title={mine.length > 1 ? 'Loadouts' : 'Loadout'}
       side={
-        <Button look="main" onClick={() => app.openBuyMenu()}>
-          {isTouch || !controls.buy ? 'Buy menu' : `Buy menu (${keyName(controls.buy)})`}
-        </Button>
+        mine.length > 0 && (
+          <Button look="main" onClick={() => app.openBuyMenu()}>
+            {isTouch || !controls.buy ? 'Buy menu' : `Buy menu (${keyName(controls.buy)})`}
+          </Button>
+        )
       }
     >
+      {mine.length === 0 && <p className="text-[10px] leading-5 text-gray-400">Nobody plays on this computer.</p>}
       <ul className="grid gap-1.5">
         {mine.map((seat, player) => (
           <li key={seat.id}>
@@ -164,6 +188,7 @@ function Invites({ room, host }: { room: Room; host: boolean }) {
   const [friend, setFriend] = useState('');
   const [copied, setCopied] = useState(false);
   const full = room.seats.length >= MAX_PLAYERS;
+  const isPlaying = room.seats.some((seat) => seat.computer === 0);
 
   if (!room.host) {
     return (
@@ -192,7 +217,14 @@ function Invites({ room, host }: { room: Room; host: boolean }) {
     }
   };
   return (
-    <Panel title="Invite friends">
+    <Panel
+      title="Invite friends"
+      side={
+        <Button className="shrink-0" title="For friends who are not on the site yet" onClick={() => void copy()}>
+          {copied ? 'Copied' : 'Copy link'}
+        </Button>
+      }
+    >
       <form onSubmit={submit} className="flex gap-2">
         <input
           type="text"
@@ -222,7 +254,7 @@ function Invites({ room, host }: { room: Room; host: boolean }) {
       )}
       {sent.some((s) => s.state === 'absent' || s.state === 'silent') && (
         <p className="mt-3 text-[10px] leading-5 text-gray-400">
-          They need to have the page open, with the screen on. You can also send them the link.
+          They need to have the page open, with the screen on. You can also click Copy link and send them that.
         </p>
       )}
       {nameState !== 'mine' && (
@@ -230,30 +262,20 @@ function Invites({ room, host }: { room: Room; host: boolean }) {
           The name service does not answer right now, so invites have to wait. Trying again.
         </p>
       )}
-      <div className="mt-4 flex items-center justify-between gap-3 border-t-4 border-gray-800 pt-4">
-        <p className="text-[10px] leading-5 text-gray-400">Not on the site yet? Send them a link.</p>
-        <Button className="shrink-0" onClick={() => void copy()}>
-          {copied ? 'Copied' : 'Copy link'}
-        </Button>
-      </div>
-      <div className="mt-4 flex items-center justify-between gap-3 border-t-4 border-gray-800 pt-4">
-        <div>
-          <h3 className="text-xs text-yellow-300">Open room</h3>
-          <p className="text-[10px] leading-5 text-gray-400">
+      <div className="@container mt-4 border-t-4 border-gray-800 pt-3">
+        <div className="grid gap-x-6 gap-y-3 @md:grid-cols-2">
+          <Switch label="Open room" on={room.open} disabled={!host} onChange={(open) => app.changeRoom({ open })}>
             {room.open ? 'Anybody can find it under Rooms and join.' : 'Off: only people you invite can join.'}
-          </p>
+          </Switch>
+          <Switch label="Party mode" on={room.party} disabled={!host} onChange={(party) => app.setParty(party)}>
+            One big screen, with everybody's cursor.
+          </Switch>
+          {room.party && host && (
+            <Switch label="Just the big screen" on={!isPlaying} onChange={(on) => app.setPlaying(!on)} className="@md:col-span-2">
+              {isPlaying ? 'Off: somebody plays on this computer too.' : 'Nobody plays on this computer, it only shows the game.'}
+            </Switch>
+          )}
         </div>
-        <Button
-          className="shrink-0"
-          role="switch"
-          aria-checked={room.open}
-          aria-label="Open room"
-          disabled={!host}
-          look={room.open ? 'go' : 'stone'}
-          onClick={() => app.changeRoom({ open: !room.open })}
-        >
-          {room.open ? 'On' : 'Off'}
-        </Button>
       </div>
     </Panel>
   );
@@ -305,17 +327,31 @@ function MapPanel({ room, host }: { room: Room; host: boolean }) {
   );
 }
 
-/** Which keys each player on this keyboard uses. */
-function KeyHints({ room, count }: { room: Room; count: number }) {
+/** Which keys or sticks each player at this computer uses. */
+function KeyHints({ room }: { room: Room }) {
   const { controls } = useStore(settings);
+  const { hands } = useStore(app.state);
+  const keyboard = atKeyboard(hands);
   const lastWeapon = controls.weapons.slice(0, slotsOf(room)).findLast((key) => key) ?? '';
-  const sets = controls.players.slice(0, count);
   const [walk, look] = controls.players;
+  const isAlone = keyboard.length === 1;
+  /** Controllers whose buttons have the same names share a line. */
+  const pads: { players: number[]; names: Record<PadAction | 'walk' | 'aim', string> }[] = [];
+  hands.forEach((hand, player) => {
+    const pad = app.padAt(hand);
+    if (!pad) return;
+    const buttons = Object.fromEntries(PAD_ACTIONS.map((action) => [action, padButton(pad, action)])) as Record<PadAction, string>;
+    const names = { ...buttons, walk: padStick(pad, 'walk'), aim: padStick(pad, 'aim') };
+    const same = pads.find((other) => JSON.stringify(other.names) === JSON.stringify(names));
+    if (same) same.players.push(player);
+    else pads.push({ players: [player], names });
+  });
   return (
-    <Panel title={count === 1 ? 'Your keys' : 'Keys'} side={<Button onClick={() => app.go('settings')}>Change</Button>}>
+    <Panel title={hands.length === 1 ? 'Your keys' : 'Keys'} side={<Button onClick={() => app.go('settings')}>Change</Button>}>
       <ul className="grid gap-2 text-[10px] leading-4 text-gray-300">
-        {count === 1 ? (
+        {isAlone && (
           <>
+            {hands.length > 1 && <li className="text-yellow-200">{`P${keyboard[0] + 1}`}</li>}
             <li className="flex flex-wrap gap-x-4 gap-y-1">
               <span>
                 Walk <Keys names={moveKeys(walk)} />
@@ -335,40 +371,71 @@ function KeyHints({ room, count }: { room: Room; count: number }) {
               or <Keys names={[keyName(look.second)]} />
               or right click
             </li>
-            {room.limited && (
+            {hasSwaps(room) && (
               <li>
                 Swap a weapon for one on the floor <Keys names={[keyName(walk.take)]} />
               </li>
             )}
           </>
-        ) : (
-          sets.map((keys, i) => (
-            <li key={i} className="flex flex-wrap gap-x-4 gap-y-1">
-              <span className="text-yellow-200">{`P${i + 1}`}</span>
-              <span>
-                Move <Keys names={moveKeys(keys)} />
-              </span>
-              <span>
-                Fire <Keys names={[keyName(keys.action)]} />
-              </span>
-              <span>
-                C4 <Keys names={[keyName(keys.second)]} />
-              </span>
-              {room.limited && (
-                <span>
-                  Take <Keys names={[keyName(keys.take)]} />
-                </span>
-              )}
-            </li>
-          ))
         )}
-        {slotsOf(room) > 1 && (
+        {!isAlone &&
+          keyboard.map((player, nth) => {
+            const keys = controls.players[nth];
+            return (
+              <li key={player} className="flex flex-wrap gap-x-4 gap-y-1">
+                <span className="text-yellow-200">{`P${player + 1}`}</span>
+                <span>
+                  Move <Keys names={moveKeys(keys)} />
+                </span>
+                <span>
+                  Fire <Keys names={[keyName(keys.action)]} />
+                </span>
+                <span>
+                  C4 <Keys names={[keyName(keys.second)]} />
+                </span>
+                {hasSwaps(room) && (
+                  <span>
+                    Take <Keys names={[keyName(keys.take)]} />
+                  </span>
+                )}
+              </li>
+            );
+          })}
+        {slotsOf(room) > 1 && keyboard.length > 0 && (
           <li>
             Weapons <Keys names={[keyName(controls.weapons[0])]} />
             to <Keys names={[keyName(lastWeapon)]} />
-            or <Keys names={[keyName(sets[0].prevWeapon), keyName(sets[0].nextWeapon)]} />
+            or <Keys names={[keyName(walk.prevWeapon), keyName(walk.nextWeapon)]} />
           </li>
         )}
+        {pads.map(({ players, names }) => (
+          <li key={`pad ${players[0]}`} className="flex flex-wrap gap-x-4 gap-y-1">
+            <span className="text-yellow-200">{hands.length > 1 ? players.map((player) => `P${player + 1}`).join(' ') : 'Controller'}</span>
+            <span>
+              Walk <Keys names={[names.walk]} />
+            </span>
+            <span>
+              Aim <Keys names={[names.aim]} />
+            </span>
+            <span>
+              Fire <Keys names={[names.fire]} />
+            </span>
+            <span>
+              C4 <Keys names={[names.second]} />
+            </span>
+            {hasSwaps(room) && (
+              <span>
+                Take <Keys names={[names.take]} />
+              </span>
+            )}
+            {slotsOf(room) > 1 && (
+              <span>
+                Weapons <Keys names={[names.prevWeapon, names.nextWeapon]} />
+              </span>
+            )}
+          </li>
+        ))}
+        {pads.length === 0 && <li className="text-gray-400">Controller: press any button on it to play with it.</li>}
       </ul>
     </Panel>
   );

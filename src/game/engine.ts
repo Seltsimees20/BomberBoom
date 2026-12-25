@@ -3,6 +3,7 @@
 
 import {
   AIRSTRIKE_RADIUS,
+  BLOCKS_BEFORE_AIRSTRIKE,
   BOMB_FUSE,
   BRICK_HP,
   BULLET_SPEED,
@@ -28,7 +29,6 @@ import {
   LAYER_INTERVAL,
   LAYER_SPEED,
   LOADOUT_SIZE,
-  PICKUP,
   PLANE_SPEED,
   RESPAWN_TICKS,
   ROCKET_RADIUS,
@@ -41,7 +41,9 @@ import {
   WALK_SPEED,
   WEAPON,
   WEAPONS,
-  isOnlineOnly,
+  isFoundOnly,
+  needsOwnScreen,
+  pickupOf,
 } from './constants';
 import { MAPS, buildTiles, clearSpawn, isBorder } from './maps';
 import type { Rules } from './modes';
@@ -101,6 +103,7 @@ export interface GameOptions {
   teams?: number;
   friendlyFire?: boolean;
   online?: boolean;
+  ownScreens?: boolean;
   slots?: number;
 }
 
@@ -109,9 +112,10 @@ export function createWorld(
   { start, drops }: Rules,
   seats: Seat[],
   seed: number,
-  { teams = 0, friendlyFire = false, online = false, slots = LOADOUT_SIZE }: GameOptions = {},
+  { teams = 0, friendlyFire = false, online = false, ownScreens = online, slots = LOADOUT_SIZE }: GameOptions = {},
 ): World {
-  const rules = { start: start.map((amount, item) => (online || !isOnlineOnly(item) ? amount : 0)), drops };
+  const isOut = (item: number) => isFoundOnly(item) || (!ownScreens && needsOwnScreen(item));
+  const rules = { start: start.map((amount, item) => (isOut(item) ? 0 : amount)), drops };
   const teamOf = seats.map((seat, slot) => (teams ? (seat.team ?? 0) : slot));
   const starts = lineUp(map, teams, teamOf);
   const w: World = {
@@ -121,6 +125,7 @@ export function createWorld(
     teams,
     friendlyFire,
     online,
+    ownScreens,
     slots,
     tiles: new Uint8Array(CELLS),
     players: [],
@@ -157,12 +162,12 @@ export function createWorld(
     aiming: false,
     ax: 0,
     ay: 0,
-    aimWait: 0,
     weapon: -1,
     ammo: [],
     flame: rules.start[ITEM_FLAME],
     loadout: [],
     chosen: [],
+    broken: 0,
     seen: 0,
     respawnAt: 0,
   }));
@@ -170,14 +175,11 @@ export function createWorld(
   return w;
 }
 
-/** What somebody wants in their slots: as many weapons as fit, the ones they want most. */
-export function loadoutFor(order: number[], { slots, online, rules }: Pick<World, 'slots' | 'online' | 'rules'>) {
-  const loadout = order.filter((weapon) => online || !isOnlineOnly(weapon)).slice(0, slots);
-  if (rules.start[WEAPON.bomb] === 0 || loadout.some((weapon) => rules.start[weapon] > 0)) return loadout;
-  // With nothing at all they could not even get out of their corner, so a bomb takes the place of the
-  // last one. That is up to the mode: in Hard there are only bombs.
-  return [...loadout.slice(0, slots - 1), WEAPON.bomb];
-}
+/** What somebody wants in their slots: the bomb, and then as many others as fit, the ones they want most. */
+export const loadoutFor = (order: number[], { slots, ownScreens }: Pick<World, 'slots' | 'ownScreens'>) => {
+  const isChoice = (weapon: number) => weapon !== WEAPON.bomb && !isFoundOnly(weapon) && (ownScreens || !needsOwnScreen(weapon));
+  return [WEAPON.bomb, ...order.filter(isChoice)].slice(0, slots);
+};
 
 /** Gives a player what everybody starts with. A slot stays empty if they have to find its weapon first. */
 function equip(w: World, p: Player, order: number[]) {
@@ -191,9 +193,9 @@ function equip(w: World, p: Player, order: number[]) {
 /** Puts the weapons that a player has into their slots: each into its own place from the buy menu, and
  *  whatever else they have found into those that are left. */
 function fillSlots(w: World, p: Player, carried: number[]) {
-  const size = Math.min(w.slots, WEAPONS.filter((_, weapon) => w.online || !isOnlineOnly(weapon)).length);
+  const size = Math.min(w.slots, WEAPONS.filter((_, weapon) => w.ownScreens || !needsOwnScreen(weapon)).length);
   p.loadout = Array.from({ length: size }, (_, i) => (carried.includes(p.chosen[i]) ? p.chosen[i] : null));
-  for (const weapon of carried) if (!p.loadout.includes(weapon)) p.loadout[p.loadout.indexOf(null)] = weapon;
+  for (const weapon of carried) if (!p.loadout.includes(weapon)) p.loadout[p.loadout.lastIndexOf(null)] = weapon;
   if (carried.includes(p.weapon)) return;
   // Bombs, or else the first weapon there is something of. The kamikaze only if there is nothing else:
   // whoever presses fire without looking should not be dead at once.
@@ -219,11 +221,13 @@ function crossTiles(tiles: Uint8Array, cx: number, cy: number, range: number, th
   return out;
 }
 
-/** Whether a block that this player breaks can drop something: a bigger blast, more of what they carry,
- *  or what they want for a slot that is still empty. Not what never runs out. */
-const isUseful = (w: World, p: Player, item: number) =>
+/** Whether a block that this player breaks can drop this: not what never runs out, and nothing that nobody
+ *  could use. */
+const canDrop = (w: World, p: Player, item: number) =>
   w.rules.start[item] < INFINITE &&
-  (item === ITEM_FLAME || p.loadout.includes(item) || (p.chosen.includes(item) && p.loadout.includes(null)));
+  (w.slots > 1 || item === WEAPON.bomb || item === ITEM_FLAME) &&
+  (w.ownScreens || !needsOwnScreen(item)) &&
+  (!isFoundOnly(item) || p.broken > BLOCKS_BEFORE_AIRSTRIKE);
 
 function squareTiles(cx: number, cy: number, radius: number) {
   const out: number[] = [];
@@ -231,6 +235,18 @@ function squareTiles(cx: number, cy: number, radius: number) {
     for (let x = Math.max(0, cx - radius); x <= Math.min(GRID_W - 1, cx + radius); x++) out.push(y * GRID_W + x);
   }
   return out;
+}
+
+/** Every free tile, the closest first: step by step wherever you can walk to from here, and then the rest. */
+function freeTiles(tiles: Uint8Array, x: number, y: number) {
+  const found = new Set([y * GRID_W + x]);
+  for (const i of found) {
+    // This loop also goes over everything that is added on the way.
+    for (let d = 1; d <= 4; d++) if (tiles[i + DX[d] + DY[d] * GRID_W] === FLOOR) found.add(i + DX[d] + DY[d] * GRID_W);
+  }
+  const distance = (i: number) => Math.hypot((i % GRID_W) - x, Math.floor(i / GRID_W) - y);
+  const rest = [...tiles.keys()].filter((i) => !found.has(i)).sort((a, b) => distance(a) - distance(b));
+  return [...found, ...rest].filter((i) => tiles[i] === FLOOR);
 }
 
 /** What a kamikaze reaches: everything close by, and without an end in all four directions. */
@@ -246,6 +262,9 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
   const events: GameEvent[] = [];
   /** What bricks have to take in this tick, and whose doing it is. */
   const damage = new Map<number, { amount: number; by: number }>();
+  /** Who has died in this tick. */
+  const fallen: Player[] = [];
+  const firstNewId = w.nextId;
   w.tick++;
 
   const setTile = (i: number, tile: number) => {
@@ -259,19 +278,22 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
     w.items.push(item);
     events.push(['item', item.id, i, kind, n]);
   };
-  const pickedUp = (item: Item, p: Player) => {
+  /** Somebody has picked something up, or a blast has destroyed it: then `slot` is -1. */
+  const takeAway = (item: Item, slot: number) => {
     w.items = w.items.filter((other) => other !== item);
-    events.push(['item-', item.id, p.slot, item.i, item.kind, item.n]);
+    events.push(['item-', item.id, slot, item.i, item.kind, item.n]);
   };
 
   const breakBrick = (i: number, by: number) => {
+    const p = w.players[by];
+    p.broken++;
     setTile(i, FLOOR);
     if (nextRandom(w) * 100 >= w.rules.drops) return;
-    const useful = ITEM_WEIGHTS.filter(([kind]) => isUseful(w, w.players[by], kind));
-    let roll = nextRandom(w) * useful.reduce((sum, [, weight]) => sum + weight, 0);
-    const found = useful.find(([, weight]) => (roll -= weight) < 0);
+    const possible = ITEM_WEIGHTS.filter(([kind]) => canDrop(w, p, kind));
+    let roll = nextRandom(w) * possible.reduce((sum, [, weight]) => sum + weight, 0);
+    const found = possible.find(([, weight]) => (roll -= weight) < 0);
     if (!found) return;
-    putDown(i, found[0], PICKUP);
+    putDown(i, found[0], pickupOf(found[0]));
   };
 
   /** Removes everything on these tiles, even solid walls, but not the outer ones. */
@@ -299,6 +321,16 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
     w.lastDeath = w.tick;
     if (w.kamikaze && cause === 'kamikaze' && by === w.kamikaze.by) w.kamikaze.left = w.kamikaze.left.filter((slot) => slot !== p.slot);
     events.push(['die', p.slot, by, cause, p.x, p.y]);
+    fallen.push(p);
+  };
+
+  /** Everything they still had falls to the floor, each thing on a tile of its own. Where something lies
+   *  already, it goes to the next one, and nothing gets lost under a bomb. */
+  const dropAll = (p: Player) => {
+    const taken = new Set([...w.items.map((item) => item.i), ...w.bombs.map((b) => tileAt(b.x, b.y))]);
+    const free = freeTiles(w.tiles, Math.round(p.x), Math.round(p.y)).filter((i) => !taken.has(i));
+    const things = [...p.loadout.flatMap((weapon) => (weapon === null ? [] : [[weapon, p.ammo[weapon]]])), [ITEM_FLAME, p.flame % INFINITE]];
+    things.filter(([, n]) => n > 0).forEach(([kind, n], nth) => putDown(free[nth] ?? tileAt(p.x, p.y), kind, n));
   };
 
   /** Something that was flying is gone, without an explosion. */
@@ -313,6 +345,8 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
       s.hp = 0;
       fizzle(s.x, s.y);
     }
+    // Nor does anything on the floor, apart from what has fallen out of a block in this very tick.
+    for (const item of w.items) if (item.id < firstNewId && set.has(item.i)) takeAway(item, -1);
     if (!decided()) w.hazards.push({ tick: w.tick, tiles: set, by, cause: kind });
     if (kind !== 'air') hurt(tiles, EXPLOSION_DAMAGE, by);
     for (const c of w.charges) if (set.has(tileAt(c.x, c.y))) c.fuse = Math.min(c.fuse, CHAIN_DELAY);
@@ -593,7 +627,7 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
       take: () => {
         const item = offered(p, w.items);
         if (!item) return;
-        pickedUp(item, p);
+        takeAway(item, p.slot);
         const old = takeItem(p, item);
         if (old) putDown(item.i, old.kind, old.n);
       },
@@ -608,8 +642,11 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
     if (p.alive && p.seen < w.tick - MAX_LAG) checkBlasts(w.tick - MAX_LAG);
     if (!p.alive) continue;
 
-    for (const item of collect(p, w.items)) pickedUp(item, p);
+    for (const item of collect(p, w.items)) takeAway(item, p.slot);
   }
+
+  // In practice they come back at once, and still have everything.
+  if (!alone) for (const p of fallen) dropAll(p);
 
   // --- 9. Forget what nobody can see any more ------------------------------
   const old = w.tick - MAX_LAG - 2;
@@ -667,11 +704,12 @@ export function changeLoadout(w: World, slot: number, order: number[]) {
   let chosen = loadoutFor(order, w);
   const added = chosen.filter((weapon) => !p.chosen.includes(weapon));
   const carried = new Set(p.loadout.filter((weapon) => weapon !== null));
+  const hasSpace = () => [...carried].filter((weapon) => weapon !== WEAPON.bomb).length < p.loadout.length - 1;
   p.chosen
     .filter((old) => !chosen.includes(old))
     .forEach((old, i) => {
       const isThere = carried.has(old) && p.ammo[old] >= start[old];
-      const isEmpty = !carried.has(old) && start[old] === 0 && carried.size < p.loadout.length;
+      const isEmpty = !carried.has(old) && start[old] === 0 && hasSpace();
       if (buyTime(w.online, w.tick) === 0 || !(isThere || isEmpty)) {
         chosen = chosen.map((weapon) => (weapon === added[i] ? old : weapon));
         return;

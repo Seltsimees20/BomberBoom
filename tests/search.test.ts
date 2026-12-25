@@ -108,7 +108,7 @@ describe('the room browser', () => {
     const wrong: unknown[] = [
       null, 7, 'room', {}, { k: 'room' }, { ...good }, { k: 'room', ...good, host: '<b>x</b>' }, { k: 'room', ...good, host: 5 },
       { k: 'room', ...good, code: 'A B' }, { k: 'room', ...good, code: undefined }, { k: 'room', ...good, map: MAPS.length }, { k: 'room', ...good, map: 1.5 },
-      { k: 'room', ...good, map: -1 }, { k: 'room', ...good, mode: MODES.length }, { k: 'room', ...good, mode: '0' }, { k: 'room', ...good, teams: 1 }, { k: 'room', ...good, teams: undefined }, { k: 'room', ...good, players: 0 },
+      { k: 'room', ...good, map: -1 }, { k: 'room', ...good, mode: MODES.length }, { k: 'room', ...good, mode: '0' }, { k: 'room', ...good, teams: 1 }, { k: 'room', ...good, teams: undefined },
       { k: 'room', ...good, players: MAX_PLAYERS + 1 }, { k: 'room', ...good, playing: 'yes' }, { k: 'room', ...good, place: null }, { k: 'room', ...good, place: { center: 'TLL' } },
       { k: 'gone' }, { k: 'gone', host: {} },
     ];

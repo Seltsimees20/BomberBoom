@@ -21,6 +21,7 @@ import {
   type GameEvent,
   type Item,
   type Player,
+  type Point,
   type Strike,
   type Vortex,
 } from '../game/types';
@@ -29,12 +30,14 @@ import type { FromHost, WorldCopy } from './messages';
 import {
   BlastList,
   Mover,
+  between,
   type EventSink,
   type Frame,
   type FramePlayer,
   type Hud,
   type KeySource,
   type Session,
+  type Spot,
 } from './session';
 
 interface SeenBomb {
@@ -89,6 +92,7 @@ export interface GuestOptions {
 export class GuestSession implements Session {
   readonly round: number;
   readonly map: number;
+  readonly party: boolean;
 
   private tiles: Uint8Array;
   private bombs: SeenBomb[];
@@ -112,6 +116,8 @@ export class GuestSession implements Session {
   private freshShots: SeenShot[] = [];
   private unconfirmed: KeyTick[] = [];
   private seq = 0;
+  /** In a party: the crosshairs of your players, for everybody else. */
+  private cursors: (Point | null)[] = [];
 
   private snaps: Snapshot[] = [];
   /** Event messages received, and the newest tick up to which none is missing. */
@@ -138,6 +144,7 @@ export class GuestSession implements Session {
     const w = options.world;
     this.round = options.round;
     this.map = w.map;
+    this.party = w.party;
     this.tiles = Uint8Array.from(w.tiles);
     this.players = w.players;
     this.alive = w.players.map((p) => p.alive);
@@ -379,7 +386,11 @@ export class GuestSession implements Session {
       this.predict(arena, me, i, keys, true);
       me.mover.step(me.player.x, me.player.y);
     });
-    this.options.sendFast(encodeKeys(this.round, this.unconfirmed));
+    this.options.sendFast(encodeKeys(this.round, this.unconfirmed, this.cursors));
+  }
+
+  share(cursors: Spot[]) {
+    this.cursors = this.options.mine.map((slot) => cursors.find((cursor) => cursor.slot === slot) ?? null);
   }
 
   /** Something reached the screen clock: change the picture and pass it on for sound. */
@@ -535,7 +546,20 @@ export class GuestSession implements Session {
       blasts: this.blasts.visible(tick),
       players: this.players.map((p) => this.drawPlayer(p, tick, alpha)),
       friendlyFire: this.options.world.friendlyFire,
+      party: this.party,
+      sights: [],
+      pointers: this.pointersAt(tick),
+      reach: [],
     };
+  }
+
+  /** The crosshairs of everybody else, in a party. */
+  private pointersAt(tick: number): Spot[] {
+    const [a, b, k] = this.around(tick) ?? [];
+    if (!a || !b || k === undefined) return [];
+    return b.players.flatMap(({ slot, cursor }) =>
+      cursor && !this.isMine(slot) ? [{ slot, ...between(a.players[slot]?.cursor ?? cursor, cursor, Math.min(1, k)) }] : [],
+    );
   }
 
   /** Works out where a shot is by now. Bullets and rockets are hidden once they hit something. */

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CONTROLS, allSlots, isOrder, keyAt, readControls, readSettings, rebind, settings } from '../src/app/settings';
 import { DEFAULT_ORDER, WEAPONS } from '../src/game/constants';
-import { BTN_FIRE, BTN_NEXT, BTN_PREV, BTN_SECOND, BTN_STEP, BTN_TAKE, btnElse, btnLook, btnTile, btnWeapon, DX, DY } from '../src/game/types';
+import { BTN_FIRE, BTN_FREE, BTN_NEXT, BTN_PREV, BTN_SECOND, BTN_STEP, BTN_TAKE, btnElse, btnLook, btnTile, btnWeapon, DX, DY } from '../src/game/types';
 import { Keyboard, keyName } from '../src/input/keyboard';
 import { addressOf, isValidName } from '../src/net/mailbox';
 import { MODES } from '../src/game/modes';
@@ -9,61 +9,64 @@ import { DOWN, LEFT, RIGHT, UP } from './helpers';
 
 const [p1, p2, , p4] = DEFAULT_CONTROLS.players;
 
+/** One tick for the first of several players, without what is only for a crosshair. */
+const first = (k: Keyboard, weapons?: string[][]) => k.sample(0, p1, 1, weapons) & ~BTN_STEP;
+
 describe('keyboard', () => {
   it('the direction pressed last wins, and the older one comes back', () => {
     const k = new Keyboard();
     k.down('KeyW');
-    expect(k.sample([p1])).toBe(UP);
+    expect(first(k)).toBe(UP);
     k.down('KeyD');
-    expect(k.sample([p1])).toBe(RIGHT);
+    expect(first(k)).toBe(RIGHT);
     k.up('KeyD');
-    expect(k.sample([p1])).toBe(UP);
+    expect(first(k)).toBe(UP);
     k.up('KeyW');
-    expect(k.sample([p1])).toBe(0);
+    expect(first(k)).toBe(0);
   });
 
   it('counts a tap that was over before the game looked', () => {
     const k = new Keyboard();
     k.down('KeyA');
     k.up('KeyA');
-    expect(k.sample([p1])).toBe(LEFT);
-    expect(k.sample([p1])).toBe(0);
+    expect(first(k)).toBe(LEFT);
+    expect(first(k)).toBe(0);
   });
 
   it('fires once per press, however long the key is held', () => {
     const k = new Keyboard();
     for (const code of ['Space', 'KeyE', 'KeyR']) k.down(code);
-    expect(k.sample([p1])).toBe(BTN_FIRE | BTN_TAKE | BTN_NEXT);
-    expect(k.sample([p1])).toBe(0);
+    expect(first(k)).toBe(BTN_FIRE | BTN_TAKE | BTN_NEXT);
+    expect(first(k)).toBe(0);
     k.up('Space');
     k.down('Space');
-    expect(k.sample([p1])).toBe(BTN_FIRE);
+    expect(first(k)).toBe(BTN_FIRE);
   });
 
   it('goes straight to a weapon, one change per tick, and fires with it', () => {
     const k = new Keyboard();
     const weapons = DEFAULT_CONTROLS.weapons.map((key) => [key]);
     for (const code of ['Digit3', 'Space', 'KeyR', 'Digit6']) k.down(code);
-    expect(k.sample([p1], weapons)).toBe(BTN_FIRE | BTN_NEXT);
-    expect(k.sample([p1], weapons)).toBe(btnWeapon(2));
-    expect(k.sample([p1], weapons)).toBe(btnWeapon(5));
-    expect(k.sample([p1], weapons)).toBe(0);
+    expect(first(k, weapons)).toBe(BTN_FIRE | BTN_NEXT);
+    expect(first(k, weapons)).toBe(btnWeapon(2));
+    expect(first(k, weapons)).toBe(btnWeapon(5));
+    expect(first(k, weapons)).toBe(0);
     k.tap('Digit1');
-    expect(k.sample([p1])).toBe(0); // another player's turn: the press is not theirs
-    expect(k.sample([p1], weapons)).toBe(btnWeapon(0));
+    expect(first(k)).toBe(0); // another player's turn: the press is not theirs
+    expect(first(k, weapons)).toBe(btnWeapon(0));
     expect(btnWeapon(9) | BTN_FIRE | 7).toBeLessThan(256); // still fits in a byte
   });
 
   it('works for four players at once, number pad included', () => {
     const k = new Keyboard();
     for (const code of ['KeyS', 'ArrowUp', 'KeyJ', 'Numpad6', 'Numpad0', 'KeyY']) k.down(code);
-    expect(DEFAULT_CONTROLS.players.map((keys) => k.sample([keys]))).toEqual([DOWN, UP, LEFT | BTN_PREV, RIGHT | BTN_FIRE]);
+    expect(DEFAULT_CONTROLS.players.map((keys, nth) => k.sample(nth, keys) & ~BTN_STEP)).toEqual([DOWN, UP, LEFT | BTN_PREV, RIGHT | BTN_FIRE]);
     expect(p4.up).toBe('Numpad8');
   });
 
   it('everybody has their own keys for secondary fire and for taking things, once per press', () => {
     const k = new Keyboard();
-    const all = () => DEFAULT_CONTROLS.players.map((keys) => k.sample([keys]));
+    const all = () => DEFAULT_CONTROLS.players.map((keys, nth) => k.sample(nth, keys) & ~BTN_STEP);
     for (const [btn, codes] of [[BTN_SECOND, ['KeyF', 'Slash', 'KeyH', 'NumpadDecimal']], [BTN_TAKE, ['KeyE', 'Quote', 'KeyN', 'NumpadAdd']]] as const) {
       codes.forEach((code, player) => {
         k.down(code);
@@ -73,10 +76,43 @@ describe('keyboard', () => {
     }
   });
 
+  it('moves the crosshair of each player with the keys that they walk with: one tile at once, and on and on', () => {
+    const k = new Keyboard();
+    const steps = (ticks: number, speed?: number, nth = 0) =>
+      Array.from({ length: ticks }, () => (k.sample(nth, DEFAULT_CONTROLS.players[nth], speed) & BTN_STEP ? 1 : 0)).join('');
+    k.down('KeyD');
+    expect(steps(16)).toBe('1000010000100001');
+    k.down('KeyW'); // another way: at once
+    expect(steps(6)).toBe('100001');
+    k.up('KeyW');
+    k.up('KeyD');
+    expect(steps(3)).toBe('000');
+    k.down('KeyD');
+    k.up('KeyD'); // over before the game looked
+    expect(steps(3)).toBe('100');
+    // Everybody in their own time.
+    k.down('KeyD');
+    expect(steps(3)).toBe('100');
+    k.down('ArrowLeft');
+    expect([steps(6, 1, 1), steps(3)]).toEqual(['100001', '001']);
+    // Faster, but the first step is still just one tile for whoever only taps. Slower.
+    k.clear();
+    k.down('KeyA');
+    expect(steps(15, 3)).toBe('100001010110101');
+    k.up('KeyA');
+    k.down('KeyA');
+    expect(steps(31, 0.5).split('').flatMap((n, tick) => (n === '1' ? [tick] : []))).toEqual([0, 10, 20, 30]);
+  });
+
   describe('for someone alone at it', () => {
-    const start = () => {
+    const start = (speed = 1) => {
       const k = new Keyboard();
-      return { k, next: () => k.sampleFreeLook(p1, p2, DEFAULT_CONTROLS.weapons.map((key) => [key])) };
+      const next = () => {
+        const btn = k.sampleFreeLook(p1, p2, speed, DEFAULT_CONTROLS.weapons.map((key) => [key]));
+        expect(btn & BTN_FREE).toBe(BTN_FREE); // every single time
+        return btn & ~BTN_FREE;
+      };
+      return { k, next };
     };
     const looksAt = (btn: number) => (btn >> 8) & 7;
 
@@ -88,7 +124,7 @@ describe('keyboard', () => {
       for (const code of ['Space', 'Comma', 'Digit3']) k.down(code);
       expect(next()).toBe(RIGHT | btnLook(UP) | BTN_FIRE | BTN_PREV);
       expect(next()).toBe(RIGHT | btnLook(UP) | btnWeapon(2));
-      expect(RIGHT | btnElse(4) | btnLook(4) | BTN_STEP | btnWeapon(9) | BTN_FIRE).toBeLessThan(65536); // fits in two bytes
+      expect(RIGHT | btnElse(4) | btnLook(4) | BTN_STEP | BTN_FREE | btnWeapon(9) | BTN_FIRE).toBeLessThan(65536); // fits in two bytes
     });
 
     it('passes on a second key held at the same time, unless it is the opposite one', () => {
@@ -152,6 +188,20 @@ describe('keyboard', () => {
       expect([x, y]).toEqual([16, -16]);
       k.down('ArrowLeft'); // the opposite of a key that is still down: the newer one counts
       expect(travel(1)[0]).toBe(-1);
+    });
+
+    it('moves a crosshair as fast as they like, and a tap is always one tile', () => {
+      const tilesIn = (speed: number, ticks: number) => {
+        const { k, next } = start(speed);
+        k.down('ArrowRight');
+        return Array.from({ length: ticks }, () => Number((next() & BTN_STEP) !== 0)).reduce((a, b) => a + b, 0);
+      };
+      for (const speed of [0.25, 0.5, 1, 1.5, 2, 3]) {
+        expect(tilesIn(speed, 7), `a tap at ${speed}`).toBe(1);
+        // After the first moment: 15 tiles per second is the usual speed.
+        expect((tilesIn(speed, 300) - tilesIn(speed, 60)) / 4, `${speed}`).toBeCloseTo(15 * speed, -0.5);
+      }
+      expect([0.25, 1, 3].map((speed) => tilesIn(speed, 60))).toEqual([4, 13, 40]);
     });
 
     it('tells where the mouse is for as long as it is used to aim, and never loses a click', () => {
@@ -337,13 +387,13 @@ describe('settings', () => {
   it('understands what earlier versions have saved', () => {
     const fresh = readSettings({});
     expect(fresh.orders).toEqual(Array(4).fill(DEFAULT_ORDER));
-    expect(DEFAULT_ORDER.slice(0, 6)).toEqual([0, 1, 2, 11, 6, 8]);
+    expect(DEFAULT_ORDER.slice(0, 6)).toEqual([0, 1, 2, 11, 8, 5]);
     expect(fresh.modes).toEqual([null, null, null, null, null]);
     expect([fresh.limited, fresh.slots]).toEqual([true, 6]);
 
     // One order of ten weapons for everybody at the keyboard, and one drop chance.
     const first = readSettings({ order: [9, 8, 7, 6, 5, 4, 3, 2, 1, 0], drops: 45, name: 'Martin' } as never);
-    expect(first.orders).toEqual(Array(4).fill([9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 11, 10, 12]));
+    expect(first.orders).toEqual(Array(4).fill([0, 9, 8, 7, 6, 5, 4, 3, 2, 1, 11, 10, 12])); // the bomb always comes first
     expect(first.modes[0]).toEqual({ ...MODES[0].rules, drops: 45 });
     expect(first.name).toBe('Martin');
     // Never changed: then the new choice is better than the first six of the old one.
@@ -353,16 +403,21 @@ describe('settings', () => {
     const old = { start: [3, 60, 2, 5, 1, 1, 1, 0, 999, 2, 4], drops: 35 };
     const second = readSettings({ mode: 3, modes: [null, null, null, old, { start: [1], drops: 5 }] } as never);
     expect(second.mode).toBe(3);
-    expect(second.modes).toEqual([null, null, null, { start: [3, 60, 2, 5, 1, 1, 1, 0, 999, 2, 1, 2, 2, 4], drops: 35 }, null]);
+    // Nobody starts with an airstrike any more.
+    expect(second.modes).toEqual([null, null, null, { start: [3, 60, 2, 5, 1, 1, 0, 0, 999, 2, 1, 2, 2, 4], drops: 35 }, null]);
 
     // And from now on: everything comes back as it was.
     const own = readSettings({ loadouts: [[5, 4, 3, 2, 1, 0], [10, 1], 'x', [1, 1]], modes: second.modes, limited: false, slots: 9 } as never);
-    const with5 = [5, 4, 3, 2, 1, 0, 11, 6, 8, 7, 9, 10, 12];
-    expect(own.orders).toEqual([with5, [10, 1, 0, 2, 11, 6, 8, 5, 7, 9, 3, 4, 12], DEFAULT_ORDER, DEFAULT_ORDER]);
+    const with5 = [0, 5, 4, 3, 2, 1, 11, 8, 7, 9, 10, 12, 6];
+    expect(own.orders).toEqual([with5, [0, 10, 1, 2, 11, 8, 5, 7, 9, 3, 4, 12, 6], DEFAULT_ORDER, DEFAULT_ORDER]);
     for (const order of own.orders) expect(new Set(order).size).toBe(WEAPONS.length);
     expect([own.limited, own.slots]).toEqual([false, 9]);
     expect(readSettings(JSON.parse(JSON.stringify(own)))).toEqual(own);
     for (const slots of [0, 13, 2.5, '6', null]) expect(readSettings({ slots } as never).slots).toBe(6);
+    // The aiming speed came with version 10.
+    expect([fresh.keyAim, fresh.padAim]).toEqual([1, 1]);
+    expect(readSettings({ keyAim: 2.5, padAim: 0.25 } as never)).toMatchObject({ keyAim: 2.5, padAim: 0.25 });
+    for (const speed of [0, 0.2, 3.1, NaN, '2', null]) expect(readSettings({ keyAim: speed, padAim: speed } as never)).toMatchObject({ keyAim: 1, padAim: 1 });
   });
 });
 

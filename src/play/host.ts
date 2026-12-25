@@ -4,17 +4,19 @@ import { DT, TPS } from '../game/constants';
 import { buyTime, changeLoadout, createWorld, removePlayer, shotSpeed, stepWorld, strikeSpeed, type GameOptions, type Seat } from '../game/engine';
 import type { Rules } from '../game/modes';
 import { offerFor, strikePosition } from '../game/player';
-import { DX, DY, type GameEvent, type TickInput, type World } from '../game/types';
+import { DX, DY, type GameEvent, type Point, type TickInput, type World } from '../game/types';
 import { decodeKeys, encodeSnapshot, type KeyTick } from '../net/packets';
 import {
   BlastList,
   COUNTDOWN_TICKS,
+  Follower,
   Mover,
   type EventSink,
   type Frame,
   type Hud,
   type KeySource,
   type Session,
+  type Spot,
 } from './session';
 import type { FromHost, WorldCopy } from './messages';
 
@@ -53,6 +55,8 @@ export interface HostOptions extends GameOptions {
   /** Which slots are played on this keyboard. */
   mine: number[];
   seed: number;
+  /** Everybody looks at one big screen, see Room.party. */
+  party?: boolean;
   keys: KeySource;
   onEvent: EventSink;
   onEnd: (winner: number) => void;
@@ -61,9 +65,13 @@ export interface HostOptions extends GameOptions {
 export class HostSession implements Session {
   readonly round: number;
   readonly map: number;
+  readonly party: boolean;
   readonly world: World;
   private guests = new Map<number, Guest>();
   private movers: Mover[];
+  /** In a party: everybody's crosshair by slot, and how those of the guests move on this screen. */
+  private cursors = new Map<number, Point>();
+  private followers = new Map<number, Follower>();
   private blasts = new BlastList();
   private last: number | null = null;
   private behind = 0;
@@ -72,6 +80,7 @@ export class HostSession implements Session {
   constructor(private options: HostOptions) {
     this.round = options.round;
     this.map = options.map;
+    this.party = options.party ?? false;
     this.world = createWorld(options.map, options.rules, options.seats, options.seed, options);
     this.world.tick = -COUNTDOWN_TICKS;
     this.movers = this.world.players.map((p) => new Mover(p.x, p.y, !options.mine.includes(p.slot)));
@@ -90,19 +99,33 @@ export class HostSession implements Session {
     const guest = this.guests.get(id);
     if (!guest) return;
     this.guests.delete(id);
-    for (const slot of guest.slots) this.publish(removePlayer(this.world, slot));
+    for (const slot of guest.slots) {
+      this.cursors.delete(slot);
+      this.publish(removePlayer(this.world, slot));
+    }
   }
 
   onKeys(id: number, data: ArrayBuffer) {
     const guest = this.guests.get(id);
     if (!guest) return;
-    const { round, ticks } = decodeKeys(data);
+    const { round, ticks, cursors } = decodeKeys(data);
     if (round !== this.round) return;
     for (const tick of ticks) {
       if (tick.seq <= guest.received) continue;
       guest.received = tick.seq;
       guest.queue.push(tick);
+      // Not from a packet that comes in after a newer one.
+      if (tick === ticks.at(-1)) guest.slots.forEach((slot, i) => this.point(slot, cursors[i]));
     }
+  }
+
+  private point(slot: number, cursor: Point | null | undefined) {
+    if (cursor && this.party) this.cursors.set(slot, cursor);
+    else this.cursors.delete(slot);
+  }
+
+  share(cursors: Spot[]) {
+    for (const slot of this.options.mine) this.point(slot, cursors.find((cursor) => cursor.slot === slot));
   }
 
   /** From the buy menu of one of the computers, 0 is this one: an order for each player there. */
@@ -118,6 +141,7 @@ export class HostSession implements Session {
       map: w.map,
       teams: w.teams,
       friendlyFire: w.friendlyFire,
+      party: this.party,
       tiles: [...w.tiles],
       players: w.players,
       bombs: w.bombs,
@@ -176,10 +200,21 @@ export class HostSession implements Session {
 
     const events = stepWorld(w, inputs);
     w.players.forEach((p, i) => this.movers[i].step(p.x, p.y));
+    this.moveCursors();
     this.publish(events);
 
     for (const g of this.guests.values()) {
       if (w.tick % (g.pipe.viaRelay ? UPDATE_EVERY_VIA_RELAY : UPDATE_EVERY) === 0) this.sendUpdate(g);
+    }
+  }
+
+  private moveCursors() {
+    for (const slot of this.followers.keys()) if (!this.cursors.has(slot)) this.followers.delete(slot);
+    for (const [slot, cursor] of this.cursors) {
+      if (this.options.mine.includes(slot)) continue; // on this screen those are always up to date
+      const follower = this.followers.get(slot);
+      if (follower) follower.step(cursor);
+      else this.followers.set(slot, new Follower(cursor));
     }
   }
 
@@ -203,7 +238,7 @@ export class HostSession implements Session {
       g.sent++;
       g.outbox = [];
     }
-    g.pipe.sendFast(encodeSnapshot(this.round, this.world, g.ack, g.sent, g.slots));
+    g.pipe.sendFast(encodeSnapshot(this.round, this.world, g.ack, g.sent, g.slots, this.cursors));
   }
 
   // --- Picture --------------------------------------------------------------
@@ -230,6 +265,10 @@ export class HostSession implements Session {
       blasts: this.blasts.visible(tick),
       friendlyFire: w.friendlyFire,
       players: w.players.map((p, i) => ({ ...p, ...this.movers[i].at(alpha), mine: this.options.mine.includes(p.slot) })),
+      party: this.party,
+      sights: [],
+      pointers: [...this.followers].map(([slot, follower]) => ({ slot, ...follower.at(alpha) })),
+      reach: [],
     };
   }
 

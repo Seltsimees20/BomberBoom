@@ -1,7 +1,7 @@
 // Paints the board on a canvas. The floor and bricks are kept as one finished picture and only
 // repainted where a tile changed, so a full board with 8 players stays smooth.
 
-import { AIRSTRIKE_RADIUS, BOMB_FUSE, CELLS, FORT_RADIUS, FORT_WALL, GRID_H, GRID_W, INFINITE, ITEM_FLAME, PICKUP, TPS, VORTEX_RADIUS, WEAPON, WEAPONS } from '../game/constants';
+import { AIRSTRIKE_RADIUS, BOMB_FUSE, CELLS, FORT_RADIUS, FORT_WALL, GRID_H, GRID_W, INFINITE, ITEM_FLAME, TPS, VORTEX_RADIUS, WEAPON, WEAPONS } from '../game/constants';
 import { DX, DY, FLOOR, ShotKind, StrikeKind, WALL, hpOf, isBrick, isFort, type BlastKind, type GameEvent } from '../game/types';
 import type { Frame, FramePlayer } from '../play/session';
 import { blinded, inView } from '../play/sight';
@@ -256,8 +256,12 @@ export class Renderer {
         const [, , slot, i, kind, n] = e;
         const x = i % GRID_W;
         const y = Math.floor(i / GRID_W);
+        if (slot < 0) {
+          this.scatter(x, y, ['#f97316', '#9ca3af', '#111827'], 9, 4.5, 0.09, 0.6); // burnt
+          break;
+        }
         this.scatter(x, y, ['#fde047', '#fff'], 7, 3.5, 0.06, 0.4);
-        if (!frame.players[slot]?.mine) break;
+        if (!frame.players[slot]?.mine && !frame.party) break;
         const text = `${n >= INFINITE ? '' : `+${n} `}${WEAPONS[kind]?.name ?? 'Blast'}`;
         // Two at the same time go below each other, or above each other if there is no space at the top.
         const others = this.labels.filter((l) => l.age < 0.5 && Math.abs(l.x - x) < 3 && Math.abs(l.y - y) < 1.5).length;
@@ -317,8 +321,11 @@ export class Renderer {
     this.paintParticles(dt);
     this.paintFlares(dt);
     ctx.setTransform(1, 0, 0, 1, 0, 0); // when the board shakes, the mouse does not
-    const owner = frame.pointer && frame.players[frame.pointer.slot];
-    if (frame.pointer && owner) this.crosshair(frame.pointer.x, frame.pointer.y, owner.color);
+    for (const { slot, x, y } of frame.pointers) {
+      const p = frame.players[slot];
+      if (p?.alive) this.crosshair(x, y, p.color);
+    }
+    if (frame.party) this.paintOwners(frame);
     this.paintBlindness(frame);
   }
 
@@ -362,8 +369,7 @@ export class Renderer {
       const x = item.i % GRID_W;
       const y = Math.floor(item.i / GRID_W) + bob;
       this.put(plate, x, y);
-      // Something that a player has put down can be more than one.
-      if (item.n === PICKUP || item.n >= INFINITE) continue;
+      if (item.n === 1 || item.n >= INFINITE) continue;
       ctx.strokeStyle = '#111827';
       ctx.strokeText(`${item.n}`, (x + 0.98) * t, (y + 0.96) * t);
       ctx.fillStyle = '#fff';
@@ -538,27 +544,37 @@ export class Renderer {
       }
       this.put(this.sprite(`p-${p.color}-${p.dir}-${step}`, playerSvg(p.color, p.dir, step)), p.x, p.y);
     }
-    if (crowd > 1) for (const p of frame.players) if (p.alive) this.nameTag(p, frame.tick);
+    // At the start, point out which one is you. On a shared screen everybody wants to know.
+    const isStart = frame.tick <= 2.5 * TPS;
+    if (crowd > 1) for (const p of frame.players) if (p.alive) this.nameTag(p, isStart && (p.mine || frame.party));
   }
 
-  private nameTag(p: FramePlayer, tick: number) {
-    const { ctx, t } = this;
-    const size = Math.max(7, Math.round(t * 0.2));
+  /** A name around this point, in pixels. */
+  private caption(name: string, x: number, y: number, size: number, color: string) {
+    const { ctx } = this;
     ctx.font = `${size}px ${FONT}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const width = ctx.measureText(p.name).width;
-    const x = Math.max(width / 2 + 4, Math.min(this.canvas.width - width / 2 - 4, (p.x + 0.5) * t));
-    const above = p.y > 0.8;
-    const y = (above ? p.y - 0.2 : p.y + 1.22) * t;
+    const width = ctx.measureText(name).width;
+    x = Math.max(width / 2 + 4, Math.min(this.canvas.width - width / 2 - 4, x));
     ctx.lineWidth = Math.max(2, size * 0.45);
     ctx.lineJoin = 'round';
     ctx.strokeStyle = 'rgba(11,15,23,.82)';
-    ctx.strokeText(p.name, x, y);
-    ctx.fillStyle = p.mine ? '#fff' : '#d1d5db';
-    ctx.fillText(p.name, x, y);
-    // At the start, point out which one is you.
-    if (!p.mine || tick > 2.5 * TPS) return;
+    ctx.strokeText(name, x, y);
+    ctx.fillStyle = color;
+    ctx.fillText(name, x, y);
+  }
+
+  private get captionSize() {
+    return Math.max(7, Math.round(this.t * 0.2));
+  }
+
+  private nameTag(p: FramePlayer, hasArrow: boolean) {
+    const { ctx, t, captionSize: size } = this;
+    const above = p.y > 0.8;
+    const y = (above ? p.y - 0.2 : p.y + 1.22) * t;
+    this.caption(p.name, (p.x + 0.5) * t, y, size, p.mine ? '#fff' : '#d1d5db');
+    if (!hasArrow) return;
     const bounce = this.calm ? 0 : Math.abs(Math.sin(this.seconds * 5)) * 0.18;
     const sign = above ? -1 : 1;
     const tip = y + sign * (size * 0.9 + bounce * t);
@@ -661,30 +677,42 @@ export class Renderer {
     ctx.restore();
   }
 
+  /** Whose crosshair is whose, next to every one of them. */
+  private paintOwners({ players, pointers, sights }: Frame) {
+    const { t, captionSize: size } = this;
+    for (const { slot, name, color, alive, aiming, ax, ay } of players) {
+      const spot = aiming ? { x: ax, y: ay } : [...pointers, ...sights].find((other) => other.slot === slot);
+      if (!alive || !spot) continue;
+      const below = spot.y < GRID_H - 1.5;
+      this.caption(name, (spot.x + 0.5) * t, (spot.y + 0.5) * t + (below ? 1 : -1) * (0.58 * t + size), size, color);
+    }
+  }
+
   private paintAims(frame: Frame) {
     const { ctx, t } = this;
-    const shooter = frame.sight && frame.players[frame.sight.slot];
-    for (const i of frame.reach ?? []) this.dot(i % GRID_W, Math.floor(i / GRID_W));
-    if (frame.sight && shooter) {
-      this.dots(shooter, frame.sight);
-      if (frame.pointer) this.target(frame.sight.x, frame.sight.y);
-      else this.crosshair(frame.sight.x, frame.sight.y, shooter.color);
+    for (const i of frame.reach) this.dot(i % GRID_W, Math.floor(i / GRID_W));
+    for (const { slot, x, y } of frame.sights) {
+      const p = frame.players[slot];
+      this.dots(p, { x, y });
+      if (frame.pointers.some((other) => other.slot === slot)) this.target(x, y);
+      else this.crosshair(x, y, p.color);
     }
     for (const p of frame.players) {
-      if (!p.mine || !p.alive || !p.aiming) continue; // nobody else has to know
+      if (!p.alive || !p.aiming || !(p.mine || frame.party)) continue; // nobody else has to know
       const { ax: x, ay: y } = p;
+      const strength = p.mine ? 0.8 : 0.65;
       if (p.weapon === WEAPON.airstrike) {
-        this.area(x, y, AIRSTRIKE_RADIUS, p.color, 0.8);
+        this.area(x, y, AIRSTRIKE_RADIUS, p.color, strength);
         this.crosshair(x, y, p.color);
       } else if (p.weapon === WEAPON.teleport) {
-        this.crosshair(x, y, TELEPORT_COLOR);
+        this.crosshair(x, y, frame.party ? p.color : TELEPORT_COLOR);
       } else if (p.weapon === WEAPON.flashbang) {
         ctx.fillStyle = 'rgba(255,255,255,.13)'; // whoever is here would see it
         for (const i of inView(frame.tiles, x, y)) ctx.fillRect((i % GRID_W) * t, Math.floor(i / GRID_W) * t, t, t);
         this.crosshair(x, y, p.color);
       } else if (p.weapon === WEAPON.fortify) {
-        this.area(x, y, FORT_RADIUS, p.color, 0.8);
-        this.area(x, y, FORT_RADIUS - FORT_WALL, p.color, 0.5);
+        this.area(x, y, FORT_RADIUS, p.color, strength);
+        this.area(x, y, FORT_RADIUS - FORT_WALL, p.color, strength * 0.625);
         ctx.strokeStyle = p.color;
         ctx.lineWidth = Math.max(2, t * 0.09);
         const [l, u, s, k] = [x * t, y * t, t, t * 0.3];
@@ -697,9 +725,9 @@ export class Renderer {
         ctx.stroke();
       } else {
         ctx.save();
-        ctx.globalAlpha = 0.6 + 0.3 * Math.sin(this.seconds * 6);
+        ctx.globalAlpha = (0.6 + 0.3 * Math.sin(this.seconds * 6)) * (strength / 0.8);
         ctx.translate((x + 0.5) * t, (y + 0.5) * t);
-        ctx.strokeStyle = '#c4b5fd';
+        ctx.strokeStyle = frame.party ? p.color : '#c4b5fd';
         ctx.lineWidth = Math.max(1.5, t * 0.06);
         ctx.setLineDash([t * 0.3, t * 0.2]);
         ctx.beginPath();
