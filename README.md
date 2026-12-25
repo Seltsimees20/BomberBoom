@@ -190,7 +190,11 @@ Pause is `P` or `Esc`. Sound is off at first: press `M` or click the button to s
 
 ### Controllers
 
-Connect a controller by cable or Bluetooth and press any button on it. The first one is for you. When another one is used in the lobby, a new player joins with it. Up to 4 people can play at one computer, for example three with controllers and one with the keyboard and the mouse. The small sign next to a name in the lobby shows what that player uses. Click it to change it.
+Connect a controller by cable or Bluetooth and press any button on it. The first one is for you. Press a button on another one, and a new player joins with that. Up to 4 people can play at one computer, for example three with controllers and one with the keyboard and the mouse.
+
+- It is easiest in the lobby, before the game starts. In the middle of a round, whoever joins has to wait for the next one. When you are only practicing, a new round starts at once.
+- For somebody at the keyboard, click **Add player**.
+- The small sign next to a name in the lobby shows what that player uses. Click it to change it.
 
 | Walk | Look and aim | Fire | Secondary fire | Weapons | Take from the floor | Buy menu | Pause, start |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -245,9 +249,17 @@ Next to **Teams** in the lobby, the host picks 2 teams of up to 4 players, or 4 
 - Whoever has several players at one computer can drag those too, to a team with space.
 - **Friendly fire** is off at first: your team's shots go past you, and their explosions do not hurt you. Your own always do. The host can switch it on.
 
+### Maps
+
+The host clicks the map to play in the lobby. For another one every round, the host clicks **Random: off** to switch it on, and then the maps that can come up. Those with a yellow frame are selected. **All** and **None** change all of them at once. The selection is remembered for the next time.
+
+After a round there is **Next map** for another one out of the selection, and **Same map again**. Without random maps it is **Play again**, or **Random map** for one out of the selection.
+
+The Fortress and Empty Box are not for Hard: bombs never get at a block there, so nobody could ever find anything. The same goes for a mode of your own where everybody starts with nothing but bombs.
+
 ### Modes and score
 
-The host picks the map and the mode in the lobby:
+The host picks the mode in the lobby:
 
 | Mode | Everybody starts with | Drop chance |
 | --- | --- | --- |

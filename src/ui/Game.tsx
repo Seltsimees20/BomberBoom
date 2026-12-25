@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
-import { app } from '../app/app';
+import { app, choicesOf } from '../app/app';
 import { settings } from '../app/settings';
 import { useStore } from '../app/store';
 import { audio } from '../audio/audio';
@@ -693,6 +693,7 @@ function KillFeed({ players, tile }: { players: HudPlayer[]; tile: number }) {
 function Overlay({ session, hud, tile }: { session: Session; hud: Hud; tile: number }) {
   const { room, menu, buying } = useStore(app.state);
   const host = session instanceof HostSession;
+  const hasChoice = room !== null && choicesOf(room).length > 1;
   const [result, setResult] = useState(false);
   const [go, setGo] = useState(false);
   const started = hud.countdown <= 0;
@@ -721,12 +722,27 @@ function Overlay({ session, hud, tile }: { session: Session; hud: Hud; tile: num
         <FinalScore hud={hud} host={host} />
         {host ? (
           <div className="grid w-64 gap-3">
-            <Button look="go" big data-main onClick={() => app.play()}>
-              Play again
-            </Button>
-            <Button look="brick" onClick={() => app.playRandom()}>
-              Random map
-            </Button>
+            {room?.random ? (
+              <>
+                <Button look="go" big data-main onClick={() => app.play()}>
+                  {hasChoice ? 'Next map' : 'Play again'}
+                </Button>
+                {hasChoice && (
+                  <Button look="brick" onClick={() => app.play(room.map)}>
+                    Same map again
+                  </Button>
+                )}
+              </>
+            ) : (
+              <>
+                <Button look="go" big data-main onClick={() => app.play()}>
+                  Play again
+                </Button>
+                <Button look="brick" onClick={() => app.playRandom()}>
+                  Random map
+                </Button>
+              </>
+            )}
             <Button onClick={() => app.backToLobby()}>Lobby</Button>
           </div>
         ) : (

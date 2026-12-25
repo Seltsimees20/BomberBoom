@@ -18,13 +18,13 @@ export class Hands {
   /** The one that was picked up last. Whoever opens another room alone goes on with it. */
   private last: Hand = null;
 
-  /** Players have come or gone at this computer. */
-  follow(seats: number[]) {
+  /** Players have come or gone at this computer. Returns who is new here, if anybody, counting from 0. */
+  follow(seats: number[]): number | null {
     const { list, seats: before } = this;
     const added = seats.findIndex((id) => !before.includes(id));
     this.seats = seats;
     this.list = seats.map((id) => list[before.indexOf(id)] ?? null);
-    if (added < 0) return;
+    if (added < 0) return null;
     if (this.waiting !== null) this.list[added] = this.waiting;
     else if (before.length === 0) this.list[added] = this.last;
     else if (before.length === 1 && this.list[0] !== null) {
@@ -33,23 +33,32 @@ export class Hands {
       this.list[0] = null;
     }
     this.waiting = null;
+    return added;
   }
 
   /**
    * Somebody has picked up a controller that nobody plays with. It goes to whoever has lost theirs, or
-   * else to the last player at the keyboard. Returns false if there is neither: then it waits for a new
-   * player.
+   * else to the last player at the keyboard. But not in the middle of a round, if they have the keyboard
+   * to themselves and others are playing with controllers. Returns which player it is, or null if there is
+   * none: then it waits for a new one.
    */
-  pickUp(pad: number, isThere: (pad: number) => boolean): boolean {
+  pickUp(pad: number, isThere: (pad: number) => boolean, isPlaying = false): number | null {
     this.last = pad;
     const lost = this.list.findIndex((hand) => hand !== null && !isThere(hand));
-    const player = lost >= 0 ? lost : this.list.lastIndexOf(null);
-    if (player < 0) {
+    const keyboard = this.list.flatMap((hand, player) => (hand === null ? [player] : []));
+    const isTaken = isPlaying && keyboard.length === 1 && this.list.length > 1;
+    const player = lost >= 0 ? lost : isTaken ? undefined : keyboard.at(-1);
+    if (player === undefined) {
       this.waiting = pad;
-      return false;
+      return null;
     }
     this.list = this.list.with(player, pad);
-    return true;
+    return player;
+  }
+
+  /** Whoever is alone here goes on with the keys, because somebody else comes with another controller. */
+  keepKeyboard() {
+    if (this.list.length === 1) this.list = [null];
   }
 
   /** The next thing to play with for one of the players: the keyboard, or one of these controllers. Whoever

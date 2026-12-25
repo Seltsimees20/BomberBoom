@@ -2,6 +2,7 @@
 
 import { audio } from '../audio/audio';
 import { DEFAULT_ORDER, LOADOUT_SIZE, MAX_LOCAL, MAX_SLOTS, WEAPON, WEAPONS, isFoundOnly } from '../game/constants';
+import { MAPS } from '../game/maps';
 import { MODES, isRules, type Rules } from '../game/modes';
 import { DEFAULT_PAD, PAD_ACTIONS, type Pad, type PadAction, type PadMap } from '../input/gamepad';
 import type { PlayerKeys } from '../input/keyboard';
@@ -30,6 +31,9 @@ export interface Settings {
   /** The last choice in a lobby of our own: whether loadouts are limited, and to how many weapons. */
   limited: boolean;
   slots: number;
+  /** Whether every round takes another map, and which ones can come up. */
+  random: boolean;
+  pool: number[];
   /** The game mode last picked in a lobby. */
   mode: number;
   /** What this player has made of each mode. Null: left as it comes. */
@@ -74,6 +78,8 @@ const DEFAULTS: Settings = {
   orders: Array.from({ length: MAX_LOCAL }, () => DEFAULT_ORDER),
   limited: true,
   slots: LOADOUT_SIZE,
+  random: false,
+  pool: MAPS.map((_, map) => map),
   mode: 0,
   modes: MODES.map(() => null),
   muted: true,
@@ -168,6 +174,8 @@ export function readSettings(saved: Partial<Settings>): Settings {
     orders: readOrders(saved),
     limited: typeof saved.limited === 'boolean' ? saved.limited : DEFAULTS.limited,
     slots: isSlots(saved.slots) ? saved.slots : DEFAULTS.slots,
+    random: saved.random === true,
+    pool: isPool(saved.pool) ? saved.pool : DEFAULTS.pool,
     mode: MODES[saved.mode ?? 0] ? (saved.mode ?? 0) : 0,
     modes: MODES.map((_, mode) => readRules(saved, mode)),
     muted: typeof saved.muted === 'boolean' ? saved.muted : DEFAULTS.muted,
@@ -186,6 +194,9 @@ function load(): Settings {
 }
 
 const isSlots = (value: unknown): value is number => Number.isInteger(value) && Number(value) >= 1 && Number(value) <= MAX_SLOTS;
+
+const isPool = (value: unknown): value is number[] =>
+  Array.isArray(value) && new Set(value).size === value.length && value.every((map) => Number.isInteger(map) && map >= 0 && map < MAPS.length);
 
 /** At least one weapon, and none of them twice. */
 export const isOrder = (value: unknown): value is number[] =>

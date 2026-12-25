@@ -4,7 +4,7 @@ import type { Rules } from '../game/modes';
 import type { Bomb, Charge, GameEvent, Item, Player, Shot, Strike, Vortex } from '../game/types';
 
 /** Bumped whenever old and new versions of the game could not play together. */
-export const PROTOCOL = 10;
+export const PROTOCOL = 11;
 
 export interface Seat {
   /** Stays the same for as long as this player is in the room. */
@@ -22,7 +22,11 @@ export interface Room {
   host: string;
   /** Lets invited people in without asking the host again. */
   code: string;
+  /** The one that is played, or that comes next. */
   map: number;
+  /** Every round takes another map, by chance: one of those in the pool. */
+  random: boolean;
+  pool: number[];
   /** The game mode, and what the host has made of it. */
   mode: number;
   rules: Rules;

@@ -5,6 +5,7 @@ import { useStore } from '../app/store';
 import { MAX_PLAYERS } from '../game/constants';
 import { MAPS } from '../game/maps';
 import { MODES } from '../game/modes';
+import { Glyph } from './Glyph';
 import { MapPicture } from './Lobby';
 import { NameField } from './NameField';
 import { Button, Panel } from './parts';
@@ -57,13 +58,19 @@ function RoomRow({ room }: { room: ListedRoom }) {
   return (
     <li className="flex items-center gap-3 bg-gray-800 p-2">
       <span className="hidden w-[70px] shrink-0 sm:block">
-        <MapPicture map={room.map} tile={3} />
+        {room.random ? (
+          <span className="grid h-[42px] place-items-center bg-gray-950">
+            <Glyph name="dice" className="size-6 text-yellow-400" />
+          </span>
+        ) : (
+          <MapPicture map={room.map} tile={3} />
+        )}
       </span>
       <div className="min-w-0 flex-1">
         <p className="truncate text-xs text-white">{room.host}</p>
         <p className="mt-1.5 text-[10px] leading-4 text-gray-300 sm:hidden">{`${players}, ${ping}`}</p>
         <p className="mt-0.5 text-[10px] leading-4 text-gray-400 sm:mt-1.5">
-          {`${MAPS[room.map].name}, ${MODES[room.mode].name}${room.teams ? `, ${room.teams} teams` : ''}`}
+          {`${room.random ? 'Random maps' : MAPS[room.map].name}, ${MODES[room.mode].name}${room.teams ? `, ${room.teams} teams` : ''}`}
           {room.playing && <span className="text-orange-300">, playing</span>}
         </p>
       </div>

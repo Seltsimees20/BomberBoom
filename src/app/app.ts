@@ -5,12 +5,12 @@
 
 import { audio } from '../audio/audio';
 import { MAX_LOCAL, MAX_PLAYERS, WEAPONS } from '../game/constants';
-import { MAPS } from '../game/maps';
-import type { Rules } from '../game/modes';
+import { pickMap } from '../game/maps';
+import { mapsFor, type Rules } from '../game/modes';
 import { slotsOf } from '../game/shop';
 import { fillTeams, teamSize } from '../game/teams';
 import { AIMING, mergeInput, type DeathCause, type Dir, type GameEvent } from '../game/types';
-import { Pads, type Pad } from '../input/gamepad';
+import { Pads, padName, type Pad } from '../input/gamepad';
 import { Hands, atKeyboard, type Hand } from '../input/hands';
 import { Keyboard, type PlayerKeys } from '../input/keyboard';
 import { hideRing, keepRing, moveRing, pressBack, pressMain, pressRing, showRing } from '../input/ring';
@@ -103,6 +103,13 @@ const withoutWins = (room: Room): Room => ({
   seats: room.seats.map((seat) => ({ ...seat, wins: 0 })),
   teamWins: room.teamWins.map(() => 0),
 });
+/** The maps that can come up by chance: those that the host has selected, as far as they go with the mode. */
+export const choicesOf = ({ mode, rules, pool }: Room) => mapsFor(mode, rules).filter((map) => pool.includes(map));
+/** Changes the map if it does not go with the mode. */
+const withMap = (room: Room): Room => {
+  const maps = mapsFor(room.mode, room.rules);
+  return maps.includes(room.map) ? room : { ...room, map: maps[0] };
+};
 /** Someone who has the page open answers within this time. */
 const ANSWER_TIME = 6000;
 /** An invite keeps trying for this long, in case their page opens or wakes up. */
@@ -363,11 +370,13 @@ class App {
 
   private makeRoom(open: boolean) {
     this.removed.clear();
-    const { mode, limited, slots } = settings.get();
+    const { mode, limited, slots, random, pool } = settings.get();
     const room: Room = {
       host: this.username,
       code: code(),
       map: 0,
+      random,
+      pool,
       mode,
       rules: rulesOf(mode),
       teams: 0,
@@ -410,9 +419,16 @@ class App {
     for (const g of this.guests.values()) if (g.seated) g.link.send({ t: 'room', room });
   }
 
-  changeRoom(change: Partial<Pick<Room, 'map' | 'mode' | 'rules' | 'open' | 'party' | 'friendlyFire' | 'limited' | 'slots'>>) {
+  changeRoom(change: Partial<Pick<Room, 'map' | 'random' | 'pool' | 'mode' | 'rules' | 'open' | 'party' | 'friendlyFire' | 'limited' | 'slots'>>) {
     if (!this.s.room || !this.isHost) return;
-    this.setRoom({ ...this.s.room, ...change });
+    this.setRoom(withMap({ ...this.s.room, ...change }));
+  }
+
+  /** Whether every round takes another map, and which ones can come up. Also for the next time. */
+  changeMaps(change: Partial<Pick<Room, 'random' | 'pool'>>) {
+    if (!this.s.room || !this.isHost) return;
+    settings.update(change);
+    this.changeRoom(change);
   }
 
   /** How many weapons everybody can carry, also for the next time. */
@@ -479,14 +495,17 @@ class App {
 
   // --- Players ---
 
+  private get canAddPlayer() {
+    const { room } = this.s;
+    return room !== null && this.namesHere.length < MAX_LOCAL && room.seats.length < MAX_PLAYERS;
+  }
+
   /** Another player at this computer. */
   addLocalPlayer() {
-    const { room, me } = this.s;
-    if (!room) return;
-    const mine = room.seats.filter((seat) => seat.computer === me).length;
-    if (mine >= MAX_LOCAL || room.seats.length >= MAX_PLAYERS) return;
+    const { room } = this.s;
+    if (!room || !this.canAddPlayer) return;
     if (this.isHost) this.setSeats([...room.seats, this.newSeat(0)]);
-    else this.uplink?.link.send({ t: 'players', count: mine + 1 });
+    else this.uplink?.link.send({ t: 'players', count: this.namesHere.length + 1 });
   }
 
   removeSeat(seat: Seat) {
@@ -593,8 +612,8 @@ class App {
   private get openRoom(): OpenRoom | null {
     const { room } = this.s;
     if (!room?.open || !this.isHost || !room.host) return null;
-    const { host, code, map, mode, teams, playing, seats } = room;
-    return { host, code, map, mode, teams, playing, players: seats.length, place: this.place };
+    const { host, code, map, random, mode, teams, playing, seats } = room;
+    return { host, code, map, random, mode, teams, playing, players: seats.length, place: this.place };
   }
 
   /** Runs after every change, and a few times per second while there is something to do. */
@@ -653,10 +672,13 @@ class App {
 
   // --- Playing --------------------------------------------------------------------
 
-  /** Host only. Without a map it plays the one that is set. */
+  private lastMap: number | null = null;
+
+  /** Host only. Without a map it plays the one that is set, or one by chance if every round takes another one. */
   play(map?: number) {
     let { room } = this.s;
     if (!room || !this.isHost || room.seats.length === 0) return;
+    if (map === undefined && room.random) return this.playRandom();
     if (room.teams && room.seats.length > 1 && new Set(room.seats.map((seat) => seat.team)).size < 2) {
       this.toast('Everybody is in the same team. Somebody has to change.', true);
       if (this.s.session) this.backToLobby();
@@ -664,6 +686,7 @@ class App {
     }
     this.endSession();
     room = { ...room, map: map ?? room.map, playing: true, lineup: room.seats.map((seat) => seat.id) };
+    this.lastMap = room.map;
 
     const orderOf = (seat: Seat) => {
       const player = room.seats.filter((other) => other.computer === seat.computer).indexOf(seat);
@@ -704,8 +727,11 @@ class App {
   playRandom() {
     const { room } = this.s;
     if (!room) return;
-    const other = Math.floor(Math.random() * (MAPS.length - 1));
-    this.play(other >= room.map ? other + 1 : other);
+    let choices = choicesOf(room);
+    // While every round is played on one map, nobody sees what is selected. It should not leave them without a choice.
+    if (!room.random && choices.length < 2) choices = mapsFor(room.mode, room.rules);
+    if (choices.length > 0) this.play(pickMap(choices, this.lastMap));
+    else this.toast('Select at least one map.', true);
   }
 
   private attach(session: Session) {
@@ -867,6 +893,8 @@ class App {
   private watchPads(isRunning = false) {
     if (this.isWatching && !isRunning) return;
     const now = performance.now();
+    // The press that makes the browser show a controller counts like any other.
+    if (!this.isWatching) this.wasInMenu = this.isInMenu;
     this.pads.read(now);
     this.mindHands();
     if (this.isInMenu && !this.wasInMenu) this.pads.letGo();
@@ -888,12 +916,15 @@ class App {
     const map = padMapOf(pad);
     const { room, buying, screen } = this.s;
     const player = this.hands.list.indexOf(pad.index);
-    if (pad.fresh !== undefined || pad.leaning !== null) {
+    const isNew = pad.fresh !== undefined && room !== null && player < 0;
+    const isUsed = pad.fresh !== undefined || pad.hasMoved;
+    if (isNew) this.pickUp(pad);
+    if (isUsed) {
       this.lastUsed = pad.index;
       this.hideMouse();
       if (!this.s.usesPad) this.state.update({ usesPad: true });
     }
-    if (pad.fresh !== undefined && room && player < 0) return this.pickUp(pad);
+    if (isNew) return;
     if (player >= 0 && (screen === 'lobby' || screen === 'game') && pad.use(map.buttons.buy)) {
       if (buying !== null) return this.closeBuyMenu();
       this.openBuyMenu(player);
@@ -914,10 +945,27 @@ class App {
   /** The first press on a controller that nobody plays with: somebody wants to, and it does nothing else. */
   private pickUp(pad: Pad) {
     pad.flush();
-    const isPlayed = this.hands.pickUp(pad.index, (index) => this.pads.at(index) !== undefined);
-    if (!isPlayed && this.s.screen !== 'game') this.addLocalPlayer();
-    this.showHands();
+    const { screen, session, usesPad } = this.s;
+    const player = this.hands.pickUp(pad.index, (index) => this.pads.at(index) !== undefined, screen === 'game');
+    if (player === null) {
+      if (!this.canAddPlayer) return this.toast(`No space for another player: ${MAX_LOCAL} at one computer, and ${MAX_PLAYERS} in a room.`, true);
+      if (!usesPad) this.hands.keepKeyboard();
+      this.addLocalPlayer();
+      // Nobody minds a new round when somebody was only practicing. Otherwise they have to wait for it.
+      if (session instanceof HostSession && session.world.players.length === 1) this.play(session.map);
+    } else {
+      this.showHands();
+      const names = this.namesHere;
+      if (names.length > 1) this.toast(`${names[player]} plays with the ${padName(pad)} now.`);
+      else this.toast(`${padName(pad)} is ready. Press a button on another one to join as well.`);
+    }
     audio.play('powerUp');
+  }
+
+  /** Of the players at this computer. */
+  private get namesHere() {
+    const { room, me } = this.s;
+    return room?.seats.flatMap((seat) => (seat.computer === me ? [seat.name] : [])) ?? [];
   }
 
   /** Whoever clicks on what a player plays with gives them the next thing: the keyboard, or a controller. */
@@ -953,7 +1001,12 @@ class App {
     const ids = seats.map((seat) => seat.id);
     if (ids.join() !== this.seatsHere) {
       this.seatsHere = ids.join();
-      this.hands.follow(ids);
+      const added = this.hands.follow(ids);
+      const pad = added === null ? undefined : this.pads.at(this.hands.list[added]);
+      if (pad && ids.length > 1) {
+        const isLater = this.s.session !== null && this.s.session.hud().players.length > 1;
+        this.toast(`${seats[added!].name} joins with the ${padName(pad)}${isLater ? ' in the next round' : ''}.`);
+      }
     }
     const lost = this.hands.list.filter((hand): hand is number => hand !== null && !this.pads.at(hand));
     const isWaiting = lost.length > 0 && screen === 'game' && seats.length > 1;

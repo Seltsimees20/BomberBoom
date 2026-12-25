@@ -191,6 +191,31 @@ describe('a controller', () => {
     expect(pad.fresh).toBe(0);
   });
 
+  it('knows which stick is being pushed, also when something else never rests in the middle', () => {
+    const pad = new Pad(0, 'Unusual', false);
+    const read = (...axes: number[]) => pad.read({ axes, buttons: [] });
+    // Two triggers that are axes: they rest at one end.
+    read(0, 0, -1, 0, 0, -1);
+    expect(pad.hasMoved).toBe(true); // this is the first time that anybody sees them
+    read(0.05, 0, -1, 0, 0, -1);
+    expect(pad.hasMoved).toBe(false);
+    pad.settle();
+    expect(pad.leaning).toBe(null);
+    read(0, 0, -1, 0.9, 0.1, -1);
+    expect([pad.leaning, pad.hasMoved]).toEqual([3, true]);
+    read(0, 0, -1, 0.1, -0.8, -1);
+    expect(pad.leaning).toBe(~4);
+    read(0, 0, 1, 0, 0, -1);
+    expect(pad.leaning).toBe(2);
+    // Such a thing does not keep a menu waiting for ever either.
+    const throttle = (pressed: boolean) => pad.read({ axes: [-1, 0], buttons: [{ pressed, touched: pressed, value: Number(pressed) }] });
+    throttle(false);
+    pad.letGo();
+    throttle(false);
+    throttle(true);
+    expect(pad.fresh).toBe(0);
+  });
+
   it('does what its settings say', () => {
     const map = withButton(DEFAULT_PAD, 'fire', 0, 5);
     expect([map.buttons.fire, map.buttons.nextWeapon]).toEqual([[5, 0], [7]]); // the two swap
@@ -259,7 +284,7 @@ describe('who plays with what', () => {
     const hands = new Hands();
     hands.follow([11]);
     expect([hands.list, atKeyboard(hands.list)]).toEqual([[null], [0]]);
-    expect(hands.pickUp(0, isThere)).toBe(true);
+    expect(hands.pickUp(0, isThere)).toBe(0);
     expect([hands.list, atKeyboard(hands.list)]).toEqual([[0], [0]]);
     // "Add player": whoever has just used the mouse for that keeps it.
     hands.follow([11, 12]);
@@ -272,12 +297,41 @@ describe('who plays with what', () => {
   it('a controller nobody has goes to the last one at the keyboard, or asks for another player', () => {
     const hands = new Hands();
     hands.follow([1, 2, 3]);
-    expect([hands.pickUp(4, isThere), hands.pickUp(5, isThere)]).toEqual([true, true]);
+    expect([hands.pickUp(4, isThere), hands.pickUp(5, isThere)]).toEqual([2, 1]);
     expect(hands.list).toEqual([null, 5, 4]);
-    expect(hands.pickUp(6, isThere)).toBe(true);
-    expect([hands.pickUp(7, isThere), hands.list]).toEqual([false, [6, 5, 4]]);
-    hands.follow([1, 2, 3, 9]);
+    expect(hands.pickUp(6, isThere)).toBe(0);
+    expect([hands.pickUp(7, isThere), hands.list]).toEqual([null, [6, 5, 4]]);
+    expect(hands.follow([1, 2, 3, 9])).toBe(3);
     expect([hands.list, atKeyboard(hands.list)]).toEqual([[6, 5, 4, 7], []]);
+    expect(hands.follow([1, 2, 3, 9])).toBe(null); // nobody new
+  });
+
+  it('in the middle of a round nobody loses the keyboard to it, if they have that to themselves', () => {
+    const hands = new Hands();
+    hands.follow([1, 2]);
+    // Two of them share the keyboard: one of the two takes the controller.
+    expect([hands.pickUp(0, isThere, true), hands.list]).toEqual([1, [null, 0]]);
+    // Another one is for somebody new.
+    expect([hands.pickUp(1, isThere, true), hands.list]).toEqual([null, [null, 0]]);
+    expect([hands.follow([1, 2, 3]), hands.list]).toEqual([2, [null, 0, 1]]);
+    // Unless somebody has lost theirs.
+    expect([hands.pickUp(2, (pad) => pad !== 0, true), hands.list]).toEqual([1, [null, 2, 1]]);
+    // Alone it is always for them.
+    const alone = new Hands();
+    alone.follow([1]);
+    expect([alone.pickUp(0, isThere, true), alone.list]).toEqual([0, [0]]);
+    // And a second one for somebody else. Whoever plays with the keys by then goes on with them.
+    expect(alone.pickUp(1, isThere, true)).toBe(null);
+    alone.keepKeyboard();
+    alone.follow([1, 2]);
+    expect([alone.list, atKeyboard(alone.list)]).toEqual([[null, 1], [0]]);
+  });
+
+  it('on a screen without players the first one is for a new player as well', () => {
+    const hands = new Hands();
+    hands.follow([]);
+    expect(hands.pickUp(3, isThere)).toBe(null);
+    expect([hands.follow([7]), hands.list]).toEqual([0, [3]]);
   });
 
   it('people take what they have with them when somebody leaves', () => {
@@ -301,7 +355,7 @@ describe('who plays with what', () => {
     hands.pickUp(0, isThere);
     hands.pickUp(1, isThere);
     expect(hands.list).toEqual([null, 1, 0]);
-    expect(hands.pickUp(2, (pad) => pad !== 1)).toBe(true);
+    expect(hands.pickUp(2, (pad) => pad !== 1)).toBe(1);
     expect(hands.list).toEqual([null, 2, 0]);
     // Or they go on with the keyboard.
     hands.putDown([0, 7]);

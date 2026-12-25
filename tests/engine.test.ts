@@ -18,8 +18,8 @@ import {
   WEAPONS,
 } from '../src/game/constants';
 import { createWorld, removePlayer, stepWorld } from '../src/game/engine';
-import { MAPS, buildTiles, isBorder, spawnsFor } from '../src/game/maps';
-import { MODES, isRules, type Rules } from '../src/game/modes';
+import { MAPS, buildTiles, hasBlocks, isBorder, pickMap, spawnsFor } from '../src/game/maps';
+import { MODES, isRules, mapsFor, type Rules } from '../src/game/modes';
 import {
   BTN_FIRE, BTN_FREE, BTN_NEXT, BTN_PREV, BTN_SECOND, BTN_STEP, DX, DY, FLOOR, ShotKind, StrikeKind, WALL, brick, btnElse, btnLook, btnStepToo, btnTile, btnWeapon, fort, isBrick, type Dir, type GameEvent, type World,
 } from '../src/game/types';
@@ -67,6 +67,46 @@ describe('maps', () => {
         expect(horizontal && vertical, `${MAPS[m].name} P${slot + 1}`).toBe(true);
       }
     }
+  });
+});
+
+describe('which maps can come up', () => {
+  const names = (maps: number[]) => maps.map((map) => MAPS[map].name);
+  const everywhere = MAPS.map((m) => m.name);
+  const withBlocks = everywhere.filter((name) => name !== 'The Fortress' && name !== 'Empty Box');
+  const modeOf = (name: string) => MODES.findIndex((mode) => mode.name === name);
+
+  it('on all but two maps a bomb gets at blocks: one has none, and on the other they are behind walls', () => {
+    expect(names(MAPS.flatMap((_, map) => (hasBlocks(map) ? [map] : [])))).toEqual(withBlocks);
+  });
+
+  it('those two are not for Hard, whatever the host makes of it', () => {
+    const hard = rules('Hard');
+    expect(names(mapsFor(modeOf('Hard'), hard))).toEqual(withBlocks);
+    expect(names(mapsFor(modeOf('Hard'), { ...hard, start: rules('Normal').start }))).toEqual(withBlocks);
+    for (const mode of ['Normal', 'Infinite', 'Custom 1', 'Custom 2']) expect(names(mapsFor(modeOf(mode), rules(mode)))).toEqual(everywhere);
+  });
+
+  it('nor for a mode of your own that starts with nothing but bombs', () => {
+    const custom = modeOf('Custom 1');
+    const { start, drops } = rules('Hard');
+    expect(names(mapsFor(custom, { start: start.map((n, item) => (item === WEAPON.bomb ? 5 : item === ITEM_FLAME ? 9 : n)), drops }))).toEqual(withBlocks);
+    expect(names(mapsFor(custom, { start: start.map((n, item) => (item === WEAPON.gun ? 1 : n)), drops }))).toEqual(everywhere);
+  });
+
+  it('by chance it is any of those that are selected, but never the same one twice in a row', () => {
+    let last: number | null = null;
+    const counts = new Map<number, number>();
+    for (let n = 0; n < 3000; n++) {
+      const map = pickMap([2, 5, 11], last);
+      expect(map).not.toBe(last);
+      counts.set(map, (counts.get(map) ?? 0) + 1);
+      last = map;
+    }
+    expect([...counts.keys()].sort((a, b) => a - b)).toEqual([2, 5, 11]);
+    for (const count of counts.values()) expect(count).toBeGreaterThan(850);
+    // With just one there is no choice.
+    expect([pickMap([7], 7), pickMap([7], null), pickMap([3, 7], 3, () => 0.999)]).toEqual([7, 7, 7]);
   });
 });
 

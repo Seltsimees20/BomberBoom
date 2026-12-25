@@ -117,6 +117,11 @@ export class Pad {
   private pressed = new Set<number>();
   /** Everything that is held down belongs to the game that was on screen until now. */
   private isLeftOver = false;
+  /** How the axes were when `settle` was called last. */
+  private rest: readonly number[] = [];
+  /** Whether a stick has just moved, more than it trembles. Where it rests does not matter. */
+  hasMoved = false;
+  private seen: readonly number[] = [];
   private walk = new WalkStick();
   private aim = new AimStick();
   private menu = { dir: 0 as Dir, next: 0 };
@@ -130,7 +135,9 @@ export class Pad {
 
   /** Takes over how it is right now. */
   read({ axes, buttons }: Pick<Gamepad, 'axes' | 'buttons'>) {
-    this.axes = axes;
+    this.axes = [...axes];
+    this.hasMoved = axes.some((value, i) => Math.abs(value - (this.seen[i] ?? 0)) > 0.3);
+    if (this.hasMoved) this.seen = this.axes;
     buttons.forEach((button, i) => {
       const isDown = button.pressed || button.value > 0.5;
       if (isDown && !this.held[i]) this.pressed.add(i);
@@ -138,7 +145,8 @@ export class Pad {
     });
     if (this.isLeftOver) {
       this.pressed.clear();
-      this.isLeftOver = this.held.includes(true) || axes.slice(0, 2).some((value) => Math.abs(value) > DEAD);
+      // Unusual ones may have something else there, which never goes back to the middle.
+      this.isLeftOver = this.held.includes(true) || (this.isStandard && axes.slice(0, 2).some((value) => Math.abs(value) > DEAD));
     }
   }
 
@@ -167,11 +175,17 @@ export class Pad {
     return { x: value(sideways), y: value(upright) };
   }
 
+  /** From now on the axes are taken to rest where they are. Not all of them do that in the middle: triggers
+   *  can be axes as well, and stay at one end. */
+  settle() {
+    this.rest = this.axes;
+  }
+
   /** The axis that leans the most, or null while they all rest. For finding out which one it is. */
   get leaning(): number | null {
-    const most = this.axes.reduce((best, value, i) => (Math.abs(value) > Math.abs(this.axes[best]) ? i : best), 0);
-    const value = this.axes[most] ?? 0;
-    return Math.abs(value) < 0.6 ? null : value > 0 ? most : ~most;
+    const lean = this.axes.map((value, i) => value - (this.rest[i] ?? 0));
+    const most = lean.reduce((best, value, i) => (Math.abs(value) > Math.abs(lean[best]) ? i : best), 0);
+    return Math.abs(lean[most] ?? 0) < 0.6 ? null : lean[most] > 0 ? most : ~most;
   }
 
   /** Where to walk: the D-pad, or else the stick. */

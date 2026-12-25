@@ -27,7 +27,11 @@ function useLesson() {
   useEffect(() => {
     if (!lesson) return;
     app.isLearning = true;
-    for (const pad of app.allPads) pad.flush();
+    for (const pad of app.allPads) {
+      pad.flush();
+      // Not in between, while the stick is still leaning to the right.
+      if (!('stick' in lesson) || lesson.sideways === null) pad.settle();
+    }
     /** Sticks that are not leaning any more from before. */
     const rested = new Set<Pad>();
     const learn = (pad: Pad): Lesson | null => {

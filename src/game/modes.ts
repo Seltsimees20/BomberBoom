@@ -2,6 +2,7 @@
 // something. This is how they come: the host can change every one of them in the lobby.
 
 import { INFINITE, ITEM_FLAME, WEAPON, WEAPONS, isFoundOnly } from './constants';
+import { MAPS, hasBlocks } from './maps';
 
 export interface Rules {
   /** What everybody starts with, numbered like the items: the weapons, and then the blast size. Always 0
@@ -23,6 +24,16 @@ export const MODES: { name: string; rules: Rules }[] = [
   { name: 'Custom 1', rules: NORMAL },
   { name: 'Custom 2', rules: NORMAL },
 ];
+
+const HARD = MODES.findIndex((mode) => mode.name === 'Hard');
+const WITH_BLOCKS = MAPS.flatMap((_, map) => (hasBlocks(map) ? [map] : []));
+
+/** The maps for a mode. Where everybody has to find their weapons, there has to be something to find. That
+ *  is always so in Hard, and in every other mode that starts with nothing but bombs. */
+export function mapsFor(mode: number, { start }: Rules) {
+  const isPoor = mode === HARD || WEAPONS.every((_, weapon) => weapon === WEAPON.bomb || start[weapon] === 0);
+  return isPoor ? WITH_BLOCKS : MAPS.map((_, map) => map);
+}
 
 export const MAX_START = 99;
 /** A bomb without any blast would do nothing. */

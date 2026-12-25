@@ -1,5 +1,5 @@
 import { BRICK_HP, CELLS, GRID_H as H, GRID_W as W } from './constants';
-import { FLOOR, WALL, brick } from './types';
+import { FLOOR, WALL, brick, isBrick } from './types';
 
 export type Point = { x: number; y: number };
 /** Returns '#' wall, 'B' brick or ' ' floor for every tile inside the outer border. */
@@ -132,4 +132,25 @@ export function buildTiles(map: number, starts: Point[], random: () => number): 
   }
   for (const start of starts) clearSpawn(tiles, start);
   return tiles;
+}
+
+/** Whether the bombs of anybody can get at a block at all. If not, there is never anything to find. */
+export const hasBlocks = (map: number) => {
+  const starts = spawnsFor(map);
+  const tiles = buildTiles(map, starts, () => 1);
+  const reached = new Set(starts.map(({ x, y }) => y * W + x));
+  for (const i of reached) {
+    for (const next of [i - 1, i + 1, i - W, i + W]) {
+      if (isBrick(tiles[next])) return true;
+      if (tiles[next] === FLOOR) reached.add(next);
+    }
+  }
+  return false;
+};
+
+/** One of these maps by chance, but not the last one again if there are others. */
+export function pickMap(maps: number[], last: number | null, random: () => number = Math.random) {
+  const others = maps.filter((map) => map !== last);
+  const from = others.length > 0 ? others : maps;
+  return from[Math.floor(random() * from.length)];
 }

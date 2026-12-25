@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { app, type SentState } from '../app/app';
+import { app, choicesOf, type SentState } from '../app/app';
 import { settings } from '../app/settings';
 import { useStore } from '../app/store';
-import { MAX_PLAYERS, MAX_SLOTS } from '../game/constants';
+import { GRID_H, GRID_W, MAX_LOCAL, MAX_PLAYERS, MAX_SLOTS } from '../game/constants';
 import { MAPS, buildTiles } from '../game/maps';
+import { mapsFor } from '../game/modes';
 import { hasSwaps, slotsOf } from '../game/shop';
 import { PAD_ACTIONS, type PadAction } from '../input/gamepad';
 import { atKeyboard } from '../input/hands';
@@ -13,6 +14,7 @@ import type { Room } from '../play/messages';
 import { paintMap } from '../render/renderer';
 import { ICONS } from '../render/sprites';
 import { useLoadouts } from './BuyMenu';
+import { Glyph } from './Glyph';
 import { DropChance, ModePicker, StartLine } from './Modes';
 import { NameField } from './NameField';
 import { Players, startsOf } from './Players';
@@ -51,7 +53,7 @@ export function Lobby() {
           Leave
         </Button>
         {host ? (
-          <Button look="go" big className="min-w-0 flex-1 sm:max-w-md" disabled={room.seats.length === 0} data-main onClick={() => app.play()}>
+          <Button look="go" big className="min-w-0 flex-1 sm:max-w-md" disabled={room.seats.length === 0 || (room.random && choicesOf(room).length === 0)} data-main onClick={() => app.play()}>
             {room.seats.length === 1 ? 'Practice alone' : 'Start game'}
           </Button>
         ) : (
@@ -295,34 +297,94 @@ export function MapPicture({ map, tile, room, className = '' }: { map: number; t
   return <canvas ref={ref} className={`block w-full ${className}`} style={{ imageRendering: 'pixelated' }} />;
 }
 
+/** The map that is played next, or all of those that take turns by chance. The host selects, and everybody sees it. */
 function MapPanel({ room, host }: { room: Room; host: boolean }) {
+  const { random, pool } = room;
+  const allowed = mapsFor(room.mode, room.rules);
+  const choices = choicesOf(room);
+  const others = MAPS.filter((_, map) => !allowed.includes(map)).map(({ name }) => name);
+  const pick = (map: number) => {
+    app.click();
+    if (!random) app.changeRoom({ map });
+    else app.changeMaps({ pool: pool.includes(map) ? pool.filter((other) => other !== map) : [...pool, map] });
+  };
   return (
-    <Panel title="Map" side={<span className="text-xs text-white">{MAPS[room.map].name}</span>}>
+    <Panel
+      title="Map"
+      side={
+        <span className="flex flex-wrap items-center justify-end gap-x-4 gap-y-2">
+          <span className="text-xs text-white">{random ? `${choices.length} selected` : MAPS[room.map].name}</span>
+          <Button
+            className="shrink-0 !px-3 !py-1.5"
+            role="switch"
+            aria-checked={random}
+            aria-label="Random map"
+            disabled={!host}
+            look={random ? 'go' : 'stone'}
+            onClick={() => app.changeMaps({ random: !random })}
+          >
+            {random ? 'Random: on' : 'Random: off'}
+          </Button>
+        </span>
+      }
+    >
       <div className="@container">
         <div className="grid gap-3 @md:grid-cols-[minmax(0,1fr)_224px]">
-          <MapPicture map={room.map} tile={16} room={room} className="mx-auto max-w-[350px]" />
-          <div role="radiogroup" aria-label="Map" className="grid grid-cols-5 content-between gap-1.5 @md:grid-cols-4">
-            {MAPS.map(({ name }, map) => (
-              <button
-                key={name}
-                type="button"
-                role="radio"
-                aria-checked={map === room.map}
-                aria-label={name}
-                title={name}
-                disabled={!host}
-                className={`border-4 disabled:cursor-default ${map === room.map ? 'border-yellow-400' : 'border-gray-800 enabled:hover:border-gray-500'}`}
-                onClick={() => {
-                  app.click();
-                  app.changeRoom({ map });
-                }}
-              >
-                <MapPicture map={map} tile={3} />
-              </button>
-            ))}
+          {random ? (
+            <div
+              className="mx-auto grid w-full max-w-[350px] place-content-center justify-items-center gap-2.5 border-4 border-dashed border-gray-700 p-2 text-center"
+              style={{ aspectRatio: `${GRID_W} / ${GRID_H}` }}
+            >
+              <Glyph name="dice" className="size-9 text-yellow-400" />
+              <p className={`text-[10px] leading-4 ${choices.length > 0 ? 'text-gray-300' : 'text-orange-300'}`} role="status">
+                {choices.length === 0
+                  ? 'Select at least one map.'
+                  : choices.length === 1
+                    ? 'Only one is selected, so every round is played there.'
+                    : 'Every round takes another one of the selected maps.'}
+              </p>
+              {host && (
+                <span className="flex gap-2">
+                  <Button className="!px-3 !py-1.5" onClick={() => app.changeMaps({ pool: MAPS.map((_, map) => map) })}>
+                    All
+                  </Button>
+                  <Button className="!px-3 !py-1.5" onClick={() => app.changeMaps({ pool: [] })}>
+                    None
+                  </Button>
+                </span>
+              )}
+            </div>
+          ) : (
+            <MapPicture map={room.map} tile={16} room={room} className="mx-auto max-w-[350px]" />
+          )}
+          <div role={random ? 'group' : 'radiogroup'} aria-label={random ? 'Maps' : 'Map'} className="grid grid-cols-5 content-between gap-1.5 @md:grid-cols-4">
+            {MAPS.map(({ name }, map) => {
+              const isAllowed = allowed.includes(map);
+              const isChosen = isAllowed && (random ? pool.includes(map) : map === room.map);
+              return (
+                <button
+                  key={name}
+                  type="button"
+                  role={random ? 'checkbox' : 'radio'}
+                  aria-checked={isChosen}
+                  aria-label={name}
+                  title={isAllowed ? name : `${name}: not for this mode`}
+                  disabled={!host || !isAllowed}
+                  className={`border-4 disabled:cursor-default ${isChosen ? 'border-yellow-400' : 'border-gray-800 enabled:hover:border-gray-500'} ${
+                    !isAllowed ? 'opacity-20' : random && !isChosen ? 'opacity-50 enabled:hover:opacity-100' : ''
+                  }`}
+                  onClick={() => pick(map)}
+                >
+                  <MapPicture map={map} tile={3} />
+                </button>
+              );
+            })}
           </div>
         </div>
       </div>
+      {others.length > 0 && (
+        <p className="mt-3 text-[10px] leading-4 text-gray-400">{`Not for this mode, because there is nothing to find: ${others.join(', ')}.`}</p>
+      )}
     </Panel>
   );
 }
@@ -435,7 +497,11 @@ function KeyHints({ room }: { room: Room }) {
             )}
           </li>
         ))}
-        {pads.length === 0 && <li className="text-gray-400">Controller: press any button on it to play with it.</li>}
+        {hands.length < MAX_LOCAL && (
+          <li className="text-gray-400">
+            {pads.length === 0 ? 'Controller: press any button on it to play with it.' : 'Another controller: press any button on it to join.'}
+          </li>
+        )}
       </ul>
     </Panel>
   );

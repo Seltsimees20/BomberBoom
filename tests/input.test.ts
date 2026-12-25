@@ -4,6 +4,7 @@ import { DEFAULT_ORDER, WEAPONS } from '../src/game/constants';
 import { BTN_FIRE, BTN_FREE, BTN_NEXT, BTN_PREV, BTN_SECOND, BTN_STEP, BTN_TAKE, btnElse, btnLook, btnTile, btnWeapon, DX, DY } from '../src/game/types';
 import { Keyboard, keyName } from '../src/input/keyboard';
 import { addressOf, isValidName } from '../src/net/mailbox';
+import { MAPS } from '../src/game/maps';
 import { MODES } from '../src/game/modes';
 import { DOWN, LEFT, RIGHT, UP } from './helpers';
 
@@ -414,6 +415,11 @@ describe('settings', () => {
     expect([own.limited, own.slots]).toEqual([false, 9]);
     expect(readSettings(JSON.parse(JSON.stringify(own)))).toEqual(own);
     for (const slots of [0, 13, 2.5, '6', null]) expect(readSettings({ slots } as never).slots).toBe(6);
+    // Random maps came with version 11: at first off, and with all of them.
+    expect([fresh.random, fresh.pool]).toEqual([false, MAPS.map((_, map) => map)]);
+    expect(readSettings({ random: true, pool: [4, 0, 13] } as never)).toMatchObject({ random: true, pool: [4, 0, 13] });
+    expect(readSettings({ pool: [] } as never).pool).toEqual([]);
+    for (const pool of [null, 'x', [1, 1], [14], [-1], [0.5], ['0']]) expect(readSettings({ random: 'yes', pool } as never)).toMatchObject({ random: false, pool: fresh.pool });
     // The aiming speed came with version 10.
     expect([fresh.keyAim, fresh.padAim]).toEqual([1, 1]);
     expect(readSettings({ keyAim: 2.5, padAim: 0.25 } as never)).toMatchObject({ keyAim: 2.5, padAim: 0.25 });
