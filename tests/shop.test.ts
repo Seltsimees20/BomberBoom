@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BUY_TICKS, DEFAULT_ORDER, INFINITE, ITEM_FLAME, LOADOUT_SIZE, MAX_SLOTS, WEAPON, WEAPONS } from '../src/game/constants';
+import { BUY_TICKS, DEFAULT_ORDER, INFINITE, ITEM_FLAME, LOADOUT_SIZE, MAX_SLOTS, WEAPON, WEAPONS, blocksBefore } from '../src/game/constants';
 import { buyTime, changeLoadout, createWorld, loadoutFor, type GameOptions } from '../src/game/engine';
 import { collect, offerFor } from '../src/game/player';
 import { MODES } from '../src/game/modes';
@@ -33,12 +33,12 @@ describe('the buy menu', () => {
     const loadout = (slots: number, ownScreens = true, order = DEFAULT_ORDER) => loadoutFor(order, { slots, ownScreens });
     for (let slots = 1; slots <= MAX_SLOTS; slots++) expect(loadout(slots)).toEqual(DEFAULT_ORDER.slice(0, slots));
     expect([slotsOf({ limited: true, slots: 4 }), slotsOf({ limited: false, slots: 4 })]).toEqual([4, WEAPONS.length]);
-    expect(loadout(WEAPONS.length)).toEqual(DEFAULT_ORDER.slice(0, -1)); // only the airstrike has to be found
+    expect(loadout(WEAPONS.length)).toEqual(DEFAULT_ORDER);
     // A flashbang does nothing on a screen that everybody shares, so there the next weapon moves up.
     const order = trade(DEFAULT_ORDER, GUN, FLASH);
     expect(loadout(6, true, order)).toEqual([BOMB, FLASH, ROCKET, C4, TELEPORT, CARPET]);
     expect(loadout(6, false, order)).toEqual([BOMB, ROCKET, C4, TELEPORT, CARPET, FORTIFY]);
-    expect(loadout(WEAPONS.length, false)).toHaveLength(WEAPONS.length - 2);
+    expect(loadout(WEAPONS.length, false)).toHaveLength(WEAPONS.length - 1);
   });
 
   it('always has the bomb in slot 1, and nothing else', () => {
@@ -47,7 +47,7 @@ describe('the buy menu', () => {
       for (let slots = 1; slots <= WEAPONS.length; slots++) {
         const loadout = loadoutFor(order, { slots, ownScreens: true });
         expect([loadout[0], loadout.lastIndexOf(BOMB)]).toEqual([BOMB, 0]);
-        expect(loadout.slice(1)).toEqual(order.filter((weapon) => weapon !== BOMB && weapon !== STRIKE).slice(0, slots - 1));
+        expect(loadout.slice(1)).toEqual(order.filter((weapon) => weapon !== BOMB).slice(0, slots - 1));
       }
       const w = createWorld(0, rules('Hard'), [{ name: 'A', order }], 1);
       expect([w.players[0].loadout[0], w.players[0].weapon, w.players[0].ammo[BOMB]]).toEqual([BOMB, BOMB, 1]);
@@ -58,7 +58,7 @@ describe('the buy menu', () => {
 describe('the slots at the start', () => {
   const slotsIn = (start: Record<number, number>, options: GameOptions = {}, order?: number[]) => {
     const all = WEAPONS.map((_, weapon) => start[weapon] ?? 0);
-    return createWorld(mapIndex('Empty Box'), { start: [...all, 1], drops: 80 }, [{ name: 'A', order }, { name: 'B' }], 1, options).players[0];
+    return createWorld(mapIndex('Empty Box'), { ...rules('Normal'), start: [...all, 1] }, [{ name: 'A', order }, { name: 'B' }], 1, options).players[0];
   };
 
   it('are empty where the mode has nothing for you, and everything else is in its place', () => {
@@ -79,7 +79,7 @@ describe('the slots at the start', () => {
   it('may all be empty, if the mode is like that: then the first thing you find is in your hand', () => {
     const p = slotsIn({});
     expect(p.loadout).toEqual(Array(6).fill(null));
-    const w = createWorld(mapIndex('Empty Box'), { start: Array(WEAPONS.length + 1).fill(0), drops: 80 }, [{ name: 'A' }, { name: 'B' }], 1);
+    const w = createWorld(mapIndex('Empty Box'), { ...rules('Normal'), start: Array(WEAPONS.length + 1).fill(0) }, [{ name: 'A' }, { name: 'B' }], 1);
     const q = place(w, 0, 5, 5);
     expect(of(run(w, 1, () => [BTN_FIRE | BTN_NEXT]), 'sfx')).toEqual([['sfx', 'weaponEmpty', 0]]);
     w.items.push({ id: 900, i: at(5, 5), kind: FORTIFY, n: 1 });
@@ -92,7 +92,8 @@ describe('the slots at the start', () => {
   });
 
   it('are skipped when you change the weapon, and their keys do nothing', () => {
-    const w = createWorld(mapIndex('Empty Box'), { start: WEAPONS.map((_, i) => ([BOMB, ROCKET, CARPET].includes(i) ? 1 : 0)).concat(1), drops: 80 }, [{ name: 'A' }, { name: 'B' }], 1);
+    const start = WEAPONS.map((_, i) => ([BOMB, ROCKET, CARPET].includes(i) ? 1 : 0)).concat(1);
+    const w = createWorld(mapIndex('Empty Box'), { ...rules('Normal'), start }, [{ name: 'A' }, { name: 'B' }], 1);
     const [p] = w.players;
     const press = (btn: number) => {
       const events = run(w, 1, () => [btn]);
@@ -106,21 +107,18 @@ describe('the slots at the start', () => {
 });
 
 describe('the airstrike', () => {
-  it('is in nobody\'s loadout, whatever the mode and however much they want it', () => {
+  it('can be in a loadout like everything else, with as much of it as the mode has', () => {
     const order = [STRIKE, ...DEFAULT_ORDER.filter((weapon) => weapon !== STRIKE)];
-    for (const mode of MODES) {
-      expect(mode.rules.start[STRIKE]).toBe(0);
+    expect(MODES.map(({ rules }) => rules.start[STRIKE])).toEqual([1, INFINITE, 0, 1, 1]);
+    for (const { rules, name } of MODES) {
       for (const slots of [2, LOADOUT_SIZE, MAX_SLOTS, WEAPONS.length]) {
-        // Also not with rules from before.
-        const old = { ...mode.rules, start: mode.rules.start.with(STRIKE, 5) };
-        const [p] = createWorld(0, old, [{ name: 'A', order }], 1, { slots, online: true }).players;
-        expect([p.loadout.includes(STRIKE), p.chosen.includes(STRIKE), p.ammo[STRIKE]]).toEqual([false, false, 0]);
+        const [p] = createWorld(0, rules, [{ name: 'A', order }], 1, { slots, online: true }).players;
+        expect([p.chosen[1], p.loadout[1], p.ammo[STRIKE]]).toEqual([STRIKE, name === 'Hard' ? null : STRIKE, rules.start[STRIKE]]);
       }
     }
-    // In practice you can have everything else at any time.
-    const alone = start(1, 'Normal', { slots: WEAPONS.length, online: true });
-    changeLoadout(alone, 0, trade(order, BOMB, STRIKE));
-    expect(alone.players[0].loadout).toEqual([BOMB, ...DEFAULT_ORDER.slice(1, -1), null]);
+    // But nobody has it who has not chosen it.
+    expect(USUAL).not.toContain(STRIKE);
+    expect(start(2).players.map((p) => p.ammo[STRIKE])).toEqual([0, 0]);
   });
 
   it('goes into an empty slot when you find it, or waits for the key', () => {
@@ -130,12 +128,6 @@ describe('the airstrike', () => {
     drop(hard);
     run(hard, 1);
     expect([hard.players[0].loadout, hard.players[0].ammo[STRIKE]]).toEqual([[BOMB, null, null, null, null, STRIKE], 1]);
-    // Without a limit there is a slot for it, right after everything else.
-    const all = start(2, 'Normal', { slots: WEAPONS.length });
-    place(all, 0, 5, 5);
-    drop(all);
-    run(all, 1);
-    expect([all.players[0].loadout.at(-1), all.players[0].loadout.includes(null)]).toEqual([STRIKE, false]);
 
     const full = start(2);
     const p = Object.assign(place(full, 0, 5, 5), { weapon: C4 });
@@ -248,13 +240,10 @@ describe('changing the loadout in a round', () => {
     changeLoadout(w, 0, trade(DEFAULT_ORDER, GUN, C4));
     expect([p.loadout, p.weapon]).toEqual([[BOMB, C4, ROCKET], BOMB]);
     const all = start(1, 'Normal', { slots: WEAPONS.length, online: true });
-    for (const [n, weapon] of [...DEFAULT_ORDER.entries()].slice(1, -1)) {
+    for (const [n, weapon] of [...DEFAULT_ORDER.entries()].slice(1)) {
       run(all, 1, () => [btnWeapon(n)]);
       expect(all.players[0].weapon).toBe(weapon);
     }
-    // The last slot is for an airstrike.
-    run(all, 1, () => [btnWeapon(WEAPONS.length - 1)]);
-    expect([all.players[0].weapon, all.players[0].loadout.at(-1)]).toEqual([FLASH, null]);
   });
 
   it('leaves what you have found where it is', () => {
@@ -318,8 +307,9 @@ describe('taking things from the floor', () => {
         drop(w, kind);
         run(w, 3);
         const isCarried = kind === ITEM_FLAME || USUAL.includes(kind);
-        expect(w.items, `${mode} ${kind}`).toHaveLength(isCarried ? 0 : 1);
-        expect([...p.ammo, p.flame]).toEqual(before.map((n, i) => (isCarried && i === kind ? n + 1 : n)));
+        const isUseless = before[kind] >= INFINITE; // more than enough of it
+        expect(w.items, `${mode} ${kind}`).toHaveLength(isCarried && !isUseless ? 0 : 1);
+        expect([...p.ammo, p.flame]).toEqual(before.map((n, i) => (isCarried && !isUseless && i === kind ? n + 1 : n)));
         expect(offerFor(p, w.items)?.kind).toBe(isCarried ? undefined : kind);
       }
     }
@@ -491,6 +481,7 @@ describe('taking things from the floor', () => {
       place(w, 1, 28, 16);
       const [p] = w.players;
       p.weapon = p.loadout[1]!;
+      p.broken = blocksBefore(kind);
       drop(w, kind);
       take(w);
       expect([p.weapon, p.loadout]).toEqual([kind, [BOMB, kind]]);

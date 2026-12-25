@@ -5,6 +5,7 @@ import { useStore } from '../app/store';
 import { audio } from '../audio/audio';
 import { GRID_H, GRID_W, INFINITE, WEAPON, WEAPONS, isAimed } from '../game/constants';
 import { kamikazeTiles, mapName } from '../game/engine';
+import { blocksLeft, isReady } from '../game/player';
 import { hasSwaps } from '../game/shop';
 import { TEAMS } from '../game/teams';
 import type { Dir, Point } from '../game/types';
@@ -142,8 +143,15 @@ export function Game({ session }: { session: Session }) {
   );
 }
 
-/** The weapon in a player's hand. In some modes they start with nothing at all. */
-const inHand = (p: HudPlayer) => (p.loadout.includes(p.weapon) ? WEAPONS[p.weapon].name : '');
+/** How many more blocks a player has to break before they can use a weapon that they have. */
+const blocksToGo = (p: HudPlayer, weapon: number) => (p.ammo[weapon] > 0 ? blocksLeft(p, weapon) : 0);
+
+/** The weapon in a player's hand, or what it takes to use it. In some modes they start with nothing at all. */
+function inHand(p: HudPlayer) {
+  const blocks = blocksToGo(p, p.weapon);
+  if (blocks > 0) return blocks === 1 ? '1 block to go' : `${blocks} blocks to go`;
+  return p.loadout.includes(p.weapon) ? WEAPONS[p.weapon].name : '';
+}
 
 /** Whether this player has any use for secondary fire. */
 const hasC4 = (p?: HudPlayer) => p !== undefined && (p.loadout.includes(WEAPON.c4) || p.hasCharges);
@@ -167,9 +175,11 @@ function useHud(session: Session) {
 
 /** Somebody who aims with the keys may bump into the mouse. That moves it less than this, in pixels. */
 const NUDGE = 10;
+/** A hand that only rests on the mouse does not get it any further than this. */
+const TREMBLE = 4;
 
 /** Whether this player holds a weapon with a crosshair that can go anywhere on the board. */
-const hasCrosshair = (p: HudPlayer) => isAimed(p.weapon) && p.ammo[p.weapon] > 0;
+const hasCrosshair = (p: HudPlayer) => isAimed(p.weapon) && isReady(p, p.weapon);
 
 /**
  * Aiming with the mouse, for whoever is alone at the keyboard: the player looks towards it, and a click
@@ -182,6 +192,8 @@ function usePointer(session: Session, canvas: { current: HTMLCanvasElement | nul
   const lastDir = useRef<Dir>(0);
   /** The mouse on its way: where and when it was last seen, and how far it has come in one go. */
   const trip = useRef({ x: NaN, y: NaN, time: 0, length: 0 });
+  /** Where it was when it last went anywhere. */
+  const mark = useRef({ x: NaN, y: NaN });
   const me = () => {
     const p = session.hud().players.filter((p) => p.mine)[app.mouseOwner ?? -1];
     return p?.alive ? p : undefined;
@@ -222,7 +234,9 @@ function usePointer(session: Session, canvas: { current: HTMLCanvasElement | nul
       const step = Math.hypot(e.clientX - x, e.clientY - y) || 0;
       const now = performance.now();
       trip.current = { x: e.clientX, y: e.clientY, time: now, length: (now - time < 1000 ? length : 0) + step };
-      if (me() && (app.followsMouse || trip.current.length >= NUDGE)) app.point(direction(), tile());
+      const isTremble = Math.hypot(e.clientX - mark.current.x, e.clientY - mark.current.y) < TREMBLE;
+      if (!isTremble) mark.current = { x: e.clientX, y: e.clientY };
+      if (me() && (app.followsMouse || trip.current.length >= NUDGE)) app.point(direction(), tile(), isTremble);
     };
     const press = (e: globalThis.PointerEvent) => {
       if (e.pointerType !== 'mouse' || (e.button !== 0 && e.button !== 2)) return;
@@ -286,7 +300,7 @@ function withCrosshairs(frame: Frame, players: HudPlayer[], place: Point | null)
         return;
       }
       if (mouse && app.followsMouse) seen.pointers = [...seen.pointers, { slot, x: mouse.x - 0.5, y: mouse.y - 0.5 }];
-      if (me.ammo[me.weapon] <= 0) return;
+      if (!isReady(me, me.weapon)) return;
       const target = sight(frame, { ...p, weapon: me.weapon });
       if (target) seen.sights = [...seen.sights, { slot, ...target }];
       if (me.weapon === WEAPON.kamikaze) seen.reach = [...seen.reach, ...kamikazeTiles(frame.tiles, Math.round(p.x), Math.round(p.y)).all.slice(1)];
@@ -434,7 +448,7 @@ function KeyHint({ hud, tile }: { hud: Hud; tile: number }) {
   const { controls } = useStore(settings);
   const { players } = controls;
   const devices = useDevices();
-  const pad = devices.find((device) => device.pad)?.pad;
+  const { pad, player = 0 } = devices.find((device) => device.pad) ?? {};
   const isAlone = devices.some((device) => device.isAlone) && !isTouch;
   const [shown, setShown] = useState(() => hud.countdown > 0 && reminders > 0 && hud.players.some((p) => p.mine) && (isAlone || pad !== undefined));
   useEffect(() => {
@@ -452,24 +466,26 @@ function KeyHint({ hud, tile }: { hud: Hud; tile: number }) {
   );
   return (
     <p
-      className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-center gap-x-[2em] overflow-hidden bg-gray-950/85 leading-none whitespace-nowrap"
+      className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-center gap-x-[1.7em] overflow-hidden bg-gray-950/85 leading-none whitespace-nowrap"
       style={{ height: tile, fontSize: Math.max(6, tile * 0.28) }}
     >
       {pad ? (
         <>
-          {hint('walk', padStick(pad, 'walk'))}
-          {hint('aim', padStick(pad, 'aim'))}
-          {hint('fire', padButton(pad, 'fire'))}
-          {hud.players.some((p) => p.mine && hasC4(p)) && hint('set off C4', padButton(pad, 'second'))}
-          {hint('weapons', `${padButton(pad, 'prevWeapon')} ${padButton(pad, 'nextWeapon')}`)}
-          {hint('buy menu', padButton(pad, 'buy'))}
+          {hint('move', padStick(player, pad, 'walk'))}
+          {hint('aim', padStick(player, pad, 'aim'))}
+          {hint('fire', padButton(player, pad, 'fire'))}
+          {hud.players.some((p) => p.mine && hasC4(p)) && hint('C4', padButton(player, pad, 'second'))}
+          {hint('weapons', `${padButton(player, pad, 'prevWeapon')} ${padButton(player, pad, 'nextWeapon')}`)}
+          {hint('walk', padButton(player, pad, 'pace'))}
+          {hint('buy menu', padButton(player, pad, 'buy'))}
         </>
       ) : (
         <>
-          {hint('walk', moveKeys(players[0]).join(' '))}
+          {hint('move', moveKeys(players[0]).join(' '))}
           {hint('aim', `${moveKeys(players[1]).join(' ')} or mouse`)}
           {hint('fire', `${keyName(players[0].action)} or click`)}
-          {hasC4(hud.players.find((p) => p.mine)) && hint('set off C4', `${keyName(players[0].second)} or right click`)}
+          {hasC4(hud.players.find((p) => p.mine)) && hint('C4', `${keyName(players[0].second)} or right click`)}
+          {hint('walk', keyName(players[0].pace))}
           {hint('buy menu', keyName(controls.buy))}
         </>
       )}
@@ -574,13 +590,13 @@ function Weapons({ player: p, look, rows, first, onBuy }: WeaponsProps) {
   const inside = big ? '@max-[6.6em]:flex-col @max-[6.6em]:gap-[.1em]' : look === 'bar' || look === 'strip' ? '@max-[4.6em]:flex-col @max-[4.6em]:gap-[.1em]' : '';
   // The number keys, and clicks, belong to the first player at the keyboard.
   const keyOf = (place?: number) => (first && !isTouch && place !== undefined ? weapons[place] : '');
-  const cell = (id: string, icon: ReactNode, value: number, name: string, place?: number) => {
+  const cell = (id: string, icon: ReactNode, value: number, name: string, place?: number, blocks = 0) => {
     const active = place !== undefined && p.loadout[place] === p.weapon;
     const key = keyOf(place);
     return (
       <li
         key={id}
-        title={key ? `${name} (${keyName(key)})` : name}
+        title={blocks > 0 ? `${name}: break ${blocks} more blocks first` : key ? `${name} (${keyName(key)})` : name}
         aria-current={active || undefined}
         onPointerDown={first && place !== undefined ? () => app.pickWeapon(place) : undefined}
         className={`@container relative min-w-0 flex-1 px-[.3em] ${big ? 'h-[4.4em]' : shape.cell} ${
@@ -588,7 +604,7 @@ function Weapons({ player: p, look, rows, first, onBuy }: WeaponsProps) {
         } ${look === 'column' ? 'pl-[1.6em]' : key ? 'pl-[1em]' : ''} ${
           active
             ? 'bg-yellow-400/20 shadow-[inset_0_-.35em_0_#facc15,0_0_1.4em_rgba(250,204,21,.6)]'
-            : value > 0
+            : value > 0 && blocks === 0
               ? 'bg-gray-800'
               : 'bg-gray-800 opacity-40'
         }`}
@@ -597,7 +613,14 @@ function Weapons({ player: p, look, rows, first, onBuy }: WeaponsProps) {
         <span className={`flex h-full items-center justify-center gap-[.6em] ${inside}`}>
           {icon}
           <span className={`${look === 'column' ? 'min-w-[2.4em] text-right' : ''} ${big || look === 'column' ? 'text-[1.2em]' : 'text-[1em]'} leading-none text-yellow-100`}>
-            {amount(value)}
+            {blocks > 0 ? (
+              <span className="inline-flex items-center gap-[.3em]">
+                <Glyph name="lock" className="h-[1em]" />
+                {blocks}
+              </span>
+            ) : (
+              amount(value)
+            )}
           </span>
         </span>
       </li>
@@ -622,7 +645,7 @@ function Weapons({ player: p, look, rows, first, onBuy }: WeaponsProps) {
       {p.loadout.map((weapon, place) =>
         weapon === null
           ? emptyCell(place)
-          : cell(WEAPONS[weapon].id, <Icon name={ICONS[weapon]} className={`${icon} shrink-0`} />, p.ammo[weapon], WEAPONS[weapon].name, place),
+          : cell(WEAPONS[weapon].id, <Icon name={ICONS[weapon]} className={`${icon} shrink-0`} />, p.ammo[weapon], WEAPONS[weapon].name, place, blocksToGo(p, weapon)),
       )}
       {cell('flame', <Icon name="flame" className={`${icon} shrink-0`} />, p.flame, 'Blast size')}
     </ul>
@@ -635,7 +658,10 @@ function Weapons({ player: p, look, rows, first, onBuy }: WeaponsProps) {
         <span className="truncate" style={{ color: p.color }}>
           {p.name}
         </span>
-        <span className={`truncate ${tall ? 'min-h-[1.4em]' : ''} ${p.alive ? 'text-yellow-200' : 'text-red-400'}`}>{p.alive ? inHand(p) : 'Eliminated'}</span>
+        <span className={`truncate ${tall ? 'min-h-[1.4em]' : ''} ${p.alive ? 'text-yellow-200' : 'text-red-400'}`}>
+          {/* A few words more than the name of a weapon, but the column stays as narrow as it is. */}
+          <span className={look === 'column' && blocksToGo(p, p.weapon) > 0 ? 'text-[.72em]' : ''}>{p.alive ? inHand(p) : 'Eliminated'}</span>
+        </span>
         {onBuy && (
           <button
             type="button"
@@ -761,18 +787,21 @@ function Overlay({ session, hud, tile }: { session: Session; hud: Hud; tile: num
       <Cover>
         <h2 className="text-2xl text-yellow-400 md:text-[32px]">Paused</h2>
         {host ? (
-          <div className="grid w-64 gap-3">
-            <Button look="go" big data-main data-back onClick={() => app.pause(false)}>
+          <div className="grid w-64 gap-3 short:w-[420px] short:grid-cols-2">
+            <Button look="go" big className="short:col-span-2" data-main data-back onClick={() => app.pause(false)}>
               Continue
             </Button>
             <Button look="brick" onClick={() => app.play()}>
               New round
             </Button>
+            <Button onClick={() => app.go('settings')}>Settings</Button>
+            <Button onClick={() => app.go('modes')}>Mode and speeds</Button>
             <Button onClick={() => app.backToLobby()}>Lobby</Button>
           </div>
         ) : (
-          <div className="grid w-64 gap-5">
-            <p className="text-xs text-gray-300">{room?.host} paused the game</p>
+          <div className="grid w-64 gap-3">
+            <p className="mb-2 text-xs text-gray-300">{room?.host} paused the game</p>
+            <Button onClick={() => app.go('settings')}>Settings</Button>
             <Button look="leave" onClick={() => app.leaveRoom()}>
               Leave game
             </Button>
@@ -789,6 +818,7 @@ function Overlay({ session, hud, tile }: { session: Session; hud: Hud; tile: num
           <Button look="go" big data-main data-back onClick={() => app.pause(false)}>
             Keep playing
           </Button>
+          <Button onClick={() => app.go('settings')}>Settings</Button>
           <Button look="leave" onClick={() => app.leaveRoom()}>
             Leave game
           </Button>

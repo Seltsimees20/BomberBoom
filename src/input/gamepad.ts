@@ -8,6 +8,7 @@ import {
   BTN_FIRE,
   BTN_FREE,
   BTN_NEXT,
+  BTN_PACE,
   BTN_PREV,
   BTN_SECOND,
   BTN_STEP,
@@ -19,7 +20,7 @@ import {
   type Point,
 } from '../game/types';
 
-export const PAD_ACTIONS = ['fire', 'second', 'take', 'prevWeapon', 'nextWeapon', 'buy', 'pause'] as const;
+export const PAD_ACTIONS = ['fire', 'second', 'take', 'prevWeapon', 'nextWeapon', 'pace', 'buy', 'pause'] as const;
 export type PadAction = (typeof PAD_ACTIONS)[number];
 
 /** The axes for left and right, and for up and down. One that is the wrong way round is ~axis. */
@@ -36,7 +37,7 @@ export interface PadMap {
 export const DEFAULT_PAD: PadMap = {
   walk: [0, 1],
   aim: [2, 3],
-  buttons: { fire: [7, 0], second: [6, 1], take: [2], prevWeapon: [4], nextWeapon: [5], buy: [3], pause: [9] },
+  buttons: { fire: [7, 0], second: [6, 1], take: [2], prevWeapon: [4], nextWeapon: [5], pace: [10], buy: [3], pause: [9] },
 };
 
 /** How far a stick has to lean before it counts, and from where on it does not count any more. */
@@ -205,6 +206,10 @@ export class Pad {
     if (this.use(buttons.take)) btn |= BTN_TAKE;
     if (this.use(buttons.nextWeapon)) btn |= BTN_NEXT;
     else if (this.use(buttons.prevWeapon)) btn |= BTN_PREV;
+    if (buttons.pace.some((button) => this.held[button])) btn |= BTN_PACE;
+    // What is left does nothing, or it is for a menu.
+    const others = [...buttons.buy, ...buttons.pause, ...buttons.nextWeapon, ...buttons.prevWeapon];
+    for (const button of this.pressed) if (!others.includes(button)) this.pressed.delete(button);
     return btn;
   }
 
@@ -246,7 +251,7 @@ export class Pads {
   }
 
   get all() {
-    return [...this.pads.values()];
+    return [...this.pads.values()].sort((a, b) => a.index - b.index);
   }
 
   at(index: number | null | undefined) {
@@ -295,4 +300,11 @@ export function stickName(pad: Kind | undefined, [sideways, upright]: StickAxes)
 }
 
 /** "Xbox 360 Controller (XInput STANDARD GAMEPAD)" and "054c-09cc-Wireless Controller" say more than anybody wants to know. */
-export const padName = ({ id }: Kind) => id.replace(/^[0-9a-f]{1,4}-[0-9a-f]{1,4}-/i, '').replace(/\s*(\(|extended gamepad).*$/i, '').trim() || 'Controller';
+export const padName = ({ id }: Pick<Pad, 'id'>) => id.replace(/^[0-9a-f]{1,4}-[0-9a-f]{1,4}-/i, '').replace(/\s*(\(|extended gamepad).*$/i, '').trim() || 'Controller';
+
+/** With a number, if there are several with the same name. */
+export function padLabel(pad: Pad, all: Pad[]) {
+  const name = padName(pad);
+  const twins = all.filter((other) => padName(other) === name);
+  return twins.length > 1 ? `${name} ${twins.indexOf(pad) + 1}` : name;
+}

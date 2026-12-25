@@ -3,7 +3,7 @@
 // Num Lock on or off. (In the first version Player 4's number pad never worked at all.)
 
 import { MAX_LOCAL, TPS } from '../game/constants';
-import { BTN_FIRE, BTN_FREE, BTN_NEXT, BTN_PREV, BTN_SECOND, BTN_STEP, BTN_TAKE, btnElse, btnLook, btnStepToo, btnTile, btnWeapon, type Dir } from '../game/types';
+import { BTN_FIRE, BTN_FREE, BTN_LOOK_AHEAD, BTN_NEXT, BTN_PACE, BTN_PREV, BTN_SECOND, BTN_STEP, BTN_TAKE, btnElse, btnLook, btnStepToo, btnTile, btnWeapon, type Dir } from '../game/types';
 
 export interface PlayerKeys {
   up: string;
@@ -17,6 +17,8 @@ export interface PlayerKeys {
   take: string;
   prevWeapon: string;
   nextWeapon: string;
+  /** The walk button: they move at another speed for as long as it is held. */
+  pace: string;
 }
 
 const DIRECTIONS = ['up', 'down', 'left', 'right'] as const;
@@ -43,6 +45,9 @@ class Steps {
   }
 }
 
+/** Keyboard friendly: the mouse counts as lying still when it has not been used for this long, in ticks. */
+const STILL = TPS * 0.3;
+
 export class Keyboard {
   /** Keys held down, oldest first. */
   private held: string[] = [];
@@ -55,6 +60,8 @@ export class Keyboard {
   /** Where the mouse is from the player, and the tile it is on. Null when the look keys were used
    *  after it: whatever was used last counts. */
   private mouse: { dir: Dir; tile: number | null } | null = null;
+  /** Ticks since it was moved or clicked. */
+  private rest = STILL;
   /** A click or tap since the last tick, and the tile it was on. */
   private shot: { tile: number | null } | null = null;
   /** A right click since the last tick. */
@@ -71,9 +78,11 @@ export class Keyboard {
     this.pressed.set(code, (this.pressed.get(code) ?? 0) + 1);
   }
 
-  /** The mouse was moved. `dir` is 0 when it is right on the player. */
-  point(dir: Dir, tile: number | null) {
+  /** The mouse was moved. `dir` is 0 when it is right on the player. `isTremble`: so little that it might as
+   *  well be a hand that only rests on it. */
+  point(dir: Dir, tile: number | null, isTremble = false) {
     this.mouse = { dir: dir || this.mouse?.dir || 0, tile };
+    if (!isTremble) this.rest = 0;
   }
 
   /** A click, or the tap of a finger: fires at once. */
@@ -110,6 +119,7 @@ export class Keyboard {
     this.held = [];
     this.pressed.clear();
     this.mouse = this.shot = null;
+    this.rest = STILL;
     this.rightClick = false;
   }
 
@@ -160,8 +170,9 @@ export class Keyboard {
   /**
    * The same for a player who walks with one set of keys, and looks and aims with the other or
    * with the mouse. The game remembers where they looked last, so silence means: no change.
+   * `isFriendly`: they look where they walk, for as long as neither of the two is in use.
    */
-  sampleFreeLook(walkKeys: PlayerKeys, lookKeys: PlayerKeys, speed = 1, weapons: string[][] = []): number {
+  sampleFreeLook(walkKeys: PlayerKeys, lookKeys: PlayerKeys, speed = 1, weapons: string[][] = [], isFriendly = false): number {
     // Holding a second key means: take that way until the first one opens up.
     const walk = this.directions(walkKeys);
 
@@ -169,19 +180,22 @@ export class Keyboard {
     const { dir, across, found } = this.directions(lookKeys);
     const isStep = this.look.read(found, speed);
     const steps = (isStep(dir) ? BTN_STEP : 0) | (isStep(across) ? btnStepToo(across) : 0);
-    if (dir) this.leaveMouse(); // whatever was used last counts: these keys or the mouse
+    this.rest = this.shot ? 0 : this.rest + 1;
+    const isAhead = isFriendly && walk.dir > 0 && !dir && this.rest > STILL;
+    if (dir || isAhead) this.leaveMouse(); // whatever was used last counts: these keys or the mouse
 
     const { mouse, shot, rightClick } = this;
     this.shot = null;
     this.rightClick = false;
     const tile = (shot ?? mouse)?.tile ?? null;
     const pointed = (tile === null ? 0 : btnTile(tile)) | (shot ? BTN_FIRE : 0) | (rightClick ? BTN_SECOND : 0);
-    return BTN_FREE | walk.dir | btnElse(walk.across) | btnLook(dir || mouse?.dir || 0) | steps | pointed | this.actions([walkKeys, lookKeys], weapons);
+    const look = isAhead ? BTN_LOOK_AHEAD : btnLook(dir || mouse?.dir || 0);
+    return BTN_FREE | walk.dir | btnElse(walk.across) | look | steps | pointed | this.actions([walkKeys, lookKeys], weapons);
   }
 
-  /** Fire, secondary fire, taking things and changing weapon. */
+  /** Everything besides the directions. */
   private actions(sets: PlayerKeys[], weapons: string[][]) {
-    let btn = 0;
+    let btn = sets.some((k) => this.held.includes(k.pace)) ? BTN_PACE : 0;
     if (this.use(sets.map((k) => k.action))) btn |= BTN_FIRE;
     if (this.use(sets.map((k) => k.second))) btn |= BTN_SECOND;
     if (this.use(sets.map((k) => k.take))) btn |= BTN_TAKE;

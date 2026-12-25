@@ -9,6 +9,7 @@
 
 import { BOMB_FUSE, DT, GRID_W, TPS } from '../game/constants';
 import { buyTime, shotSpeed, strikeSpeed } from '../game/engine';
+import type { LiveRules } from '../game/modes';
 import { bombOn, collect, offerFor, offered, stepPlayer, strikePosition, takeItem, tileAt, type Actions, type Arena } from '../game/player';
 import { canHurt, teamsLeft } from '../game/teams';
 import {
@@ -31,6 +32,7 @@ import {
   BlastList,
   Mover,
   between,
+  farthest,
   type EventSink,
   type Frame,
   type FramePlayer,
@@ -107,6 +109,7 @@ export class GuestSession implements Session {
   private players: Player[];
   private alive: boolean[];
   private winner: number | null;
+  private rules: LiveRules;
 
   private own: OwnState[];
   private ghosts: GhostBomb[] = [];
@@ -149,6 +152,7 @@ export class GuestSession implements Session {
     this.players = w.players;
     this.alive = w.players.map((p) => p.alive);
     this.winner = w.winner;
+    this.rules = w.rules;
     this.bombs = w.bombs.map((b) => ({ id: b.id, x: b.x, y: b.y, owner: b.owner, end: w.tick + b.fuse, hot: b.hot }));
     this.charges = w.charges;
     for (const s of w.shots) this.shots.set(s.id, { ...s, t0: w.tick });
@@ -178,6 +182,10 @@ export class GuestSession implements Session {
       this.received++;
       this.updateComplete();
     }
+  }
+
+  setRules(rules: LiveRules) {
+    this.rules = rules;
   }
 
   private updateComplete() {
@@ -247,6 +255,7 @@ export class GuestSession implements Session {
       strikes: this.strikes,
       vortexes: this.vortexes,
       opened: this.opened,
+      rules: this.rules,
     };
   }
 
@@ -382,9 +391,10 @@ export class GuestSession implements Session {
     this.unconfirmed.push(keys);
     if (this.unconfirmed.length > 300) this.unconfirmed.shift();
     const arena = this.arena();
+    const reach = farthest(this.rules);
     this.own.forEach((me, i) => {
       this.predict(arena, me, i, keys, true);
-      me.mover.step(me.player.x, me.player.y);
+      me.mover.step(me.player.x, me.player.y, reach);
     });
     this.options.sendFast(encodeKeys(this.round, this.unconfirmed, this.cursors));
   }
@@ -601,7 +611,8 @@ export class GuestSession implements Session {
     const a = found && seen(found[0]);
     const b = found && seen(found[1]);
     if (!found || !a || !b) return { ...p, ...base, mine: false, alive: this.alive[p.slot] };
-    const jumped = Math.abs(a.x - b.x) + Math.abs(a.y - b.y) > 1.6;
+    const far = 1 + 1.2 * farthest(this.rules) * (found[1].tick - found[0].tick);
+    const jumped = Math.abs(a.x - b.x) + Math.abs(a.y - b.y) > far;
     const k = jumped ? Math.floor(Math.min(1, found[2])) : found[2];
     const now = found[2] < 0.5 ? a : b;
     return {
@@ -642,6 +653,7 @@ export class GuestSession implements Session {
           ammo: q.ammo,
           flame: q.flame,
           freeLook: p.freeLook,
+          broken: q.broken,
           loadout: q.loadout,
           chosen: q.chosen,
           offer: me && q.alive ? offerFor(q, this.floor) : null,

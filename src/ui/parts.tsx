@@ -1,9 +1,11 @@
-import type { ButtonHTMLAttributes, ReactNode } from 'react';
+import { useState, type ButtonHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react';
 import { app } from '../app/app';
 import { settings } from '../app/settings';
 import { useStore } from '../app/store';
+import { MAX_LOCAL } from '../game/constants';
 import { playerSvg, dataUrl, spriteUrl, type SpriteName } from '../render/sprites';
 import type { Dir } from '../game/types';
+import { Glyph } from './Glyph';
 
 const LOOKS = {
   go: 'bg-green-600 border-green-800 enabled:hover:bg-green-500',
@@ -88,6 +90,120 @@ interface SliderProps {
   onDone?: () => void;
   children?: ReactNode;
 }
+
+interface SpeedProps {
+  label: string;
+  value: number;
+  /** What the reset button goes back to. */
+  usual: number;
+  min: number;
+  max: number;
+  disabled?: boolean;
+  onChange: (value: number) => void;
+  children?: ReactNode;
+}
+
+interface NumberProps {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  disabled?: boolean;
+  className?: string;
+  onChange: (value: number) => void;
+}
+
+/** A field for any number, with up to two decimals. It counts while it is being typed, and what is too much
+ *  or too little becomes as much or as little as there can be. */
+export function NumberField({ label, value, min, max, disabled, className = '', onChange }: NumberProps) {
+  const [typed, setTyped] = useState<string | null>(null);
+  const read = (text: string) => (/\d/.test(text) ? Math.round(Number(text.replace(',', '.')) * 100) / 100 : NaN);
+  return (
+    <input
+      type="text"
+      inputMode="decimal"
+      aria-label={label}
+      title={`Any number from ${min} to ${max}`}
+      value={typed ?? value}
+      disabled={disabled}
+      className={`h-8 shrink-0 border-2 border-gray-600 bg-gray-950 text-center text-xs text-white disabled:opacity-60 ${className}`}
+      onFocus={(e) => e.target.select()}
+      onChange={(e) => {
+        const text = e.target.value.replace(/[^\d.,]/g, '').slice(0, 6);
+        setTyped(text);
+        const number = read(text);
+        if (number >= min && number <= max) onChange(number);
+      }}
+      onBlur={() => {
+        const number = read(typed ?? '');
+        if (!Number.isNaN(number)) onChange(Math.max(min, Math.min(max, number)));
+        setTyped(null);
+      }}
+      onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+    />
+  );
+}
+
+/** A slider for something that is so many times as fast, with a field for the exact number, and a button
+ *  back to how it comes. */
+export function Speed({ label, value, usual, min, max, disabled, onChange, children }: SpeedProps) {
+  return (
+    <div role="group" aria-label={label} className="grid content-start gap-2 text-[10px] text-gray-300">
+      <h3 className="text-xs text-yellow-300">{label}</h3>
+      <div className="flex items-center gap-2.5">
+        <input
+          type="range"
+          min={min}
+          max={max}
+          step={0.05}
+          value={value}
+          disabled={disabled}
+          aria-label={label}
+          className="min-w-0 flex-1"
+          onChange={(e) => onChange(Number(e.target.value))}
+          onPointerUp={() => app.click()}
+        />
+        <NumberField label={`${label}, exact number`} value={value} min={min} max={max} disabled={disabled} className="w-14" onChange={onChange} />
+        <Button className="shrink-0 !px-2.5 !py-1.5 !text-[10px]" aria-label={`Reset ${label}`} disabled={disabled || value === usual} onClick={() => onChange(usual)}>
+          Reset
+        </Button>
+      </div>
+      {children && <p className="leading-4 text-gray-400">{children}</p>}
+    </div>
+  );
+}
+
+/** P1 to P4: whose settings these are, of the players at this computer. */
+export function PlayerTabs({ label, player, onChange }: { label: string; player: number; onChange: (player: number) => void }) {
+  return (
+    <div role="radiogroup" aria-label={label} className="grid grid-cols-4 gap-1.5">
+      {Array.from({ length: MAX_LOCAL }, (_, i) => (
+        <button
+          key={i}
+          type="button"
+          role="radio"
+          aria-checked={i === player}
+          aria-label={`Player ${i + 1}`}
+          className={`tile-edge py-1.5 text-[10px] ${i === player ? 'border-yellow-600 bg-yellow-500 text-gray-950' : 'border-gray-800 bg-gray-700 text-white hover:bg-gray-600'}`}
+          onClick={() => {
+            app.click();
+            onChange(i);
+          }}
+        >
+          {`P${i + 1}`}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** A drop-down list. */
+export const Select = ({ className = '', ...rest }: SelectHTMLAttributes<HTMLSelectElement>) => (
+  <span className={`relative ${className}`}>
+    <select className="w-full appearance-none truncate border-4 border-gray-600 bg-gray-950 py-1.5 pr-9 pl-3 text-[10px] text-white" {...rest} />
+    <Glyph name="down" className="pointer-events-none absolute top-1/2 right-3 size-3 -translate-y-1/2 text-gray-300" />
+  </span>
+);
 
 interface SwitchProps {
   label: string;

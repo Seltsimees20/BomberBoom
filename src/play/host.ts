@@ -1,8 +1,8 @@
 // Runs the real game. Used for local games (no guests) and by the player who hosts online.
 
 import { DT, TPS } from '../game/constants';
-import { buyTime, changeLoadout, createWorld, removePlayer, shotSpeed, stepWorld, strikeSpeed, type GameOptions, type Seat } from '../game/engine';
-import type { Rules } from '../game/modes';
+import { buyTime, changeLoadout, changeRules, createWorld, removePlayer, shotSpeed, stepWorld, strikeSpeed, type GameOptions, type Seat } from '../game/engine';
+import type { LiveRules, Rules } from '../game/modes';
 import { offerFor, strikePosition } from '../game/player';
 import { DX, DY, type GameEvent, type Point, type TickInput, type World } from '../game/types';
 import { decodeKeys, encodeSnapshot, type KeyTick } from '../net/packets';
@@ -11,6 +11,7 @@ import {
   COUNTDOWN_TICKS,
   Follower,
   Mover,
+  farthest,
   type EventSink,
   type Frame,
   type Hud,
@@ -134,6 +135,11 @@ export class HostSession implements Session {
     slots.forEach((slot, i) => orders[i] && changeLoadout(this.world, slot, orders[i]));
   }
 
+  /** The guests hear of it with the room. */
+  setRules(rules: LiveRules) {
+    changeRules(this.world, rules);
+  }
+
   private copyWorld(): WorldCopy {
     const w = this.world;
     return {
@@ -142,6 +148,7 @@ export class HostSession implements Session {
       teams: w.teams,
       friendlyFire: w.friendlyFire,
       party: this.party,
+      rules: w.rules,
       tiles: [...w.tiles],
       players: w.players,
       bombs: w.bombs,
@@ -199,7 +206,8 @@ export class HostSession implements Session {
     }
 
     const events = stepWorld(w, inputs);
-    w.players.forEach((p, i) => this.movers[i].step(p.x, p.y));
+    const reach = farthest(w.rules);
+    w.players.forEach((p, i) => this.movers[i].step(p.x, p.y, reach));
     this.moveCursors();
     this.publish(events);
 
@@ -292,6 +300,7 @@ export class HostSession implements Session {
         ammo: p.ammo,
         flame: p.flame,
         freeLook: p.freeLook,
+        broken: p.broken,
         loadout: p.loadout,
         chosen: p.chosen,
         offer: p.alive ? offerFor(p, w.items) : null,

@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type CSSProperties, type DragEvent } from 
 import { app } from '../app/app';
 import { settings } from '../app/settings';
 import { useStore } from '../app/store';
-import { DEFAULT_ORDER, INFINITE, MAX_LOCAL, PLAYER_COLORS, WEAPON, WEAPONS, isFoundOnly, needsOwnScreen } from '../game/constants';
+import { DEFAULT_ORDER, INFINITE, MAX_LOCAL, PLAYER_COLORS, WEAPON, WEAPONS, needsOwnScreen } from '../game/constants';
 import { loadoutFor } from '../game/engine';
 import { MODES } from '../game/modes';
 import { ABOUT, SHOP, slotsOf, trade } from '../game/shop';
@@ -93,8 +93,8 @@ function Shop({ player }: { player: number }) {
   const { start } = room?.rules ?? MODES[0].rules;
   const isIn = (weapon: number) => loadout.includes(weapon);
   const isOnlyBombs = loadout.length === 1;
-  /** Cannot be moved: the bomb, whatever can only be found, and whatever does not work here. */
-  const isFixed = (weapon: number) => isOnlyBombs || weapon === WEAPON.bomb || isFoundOnly(weapon) || (!ownScreens && needsOwnScreen(weapon));
+  /** Cannot be moved: the bomb, and whatever does not work here. */
+  const isFixed = (weapon: number) => isOnlyBombs || weapon === WEAPON.bomb || (!ownScreens && needsOwnScreen(weapon));
 
   const seats = room?.seats.filter((seat) => seat.computer === me) ?? [];
   const people = seats.length > 0 ? seats.map((seat) => ({ name: seat.name, color: startsOf(room!)[room!.seats.indexOf(seat)].color })) : null;
@@ -222,7 +222,7 @@ function Shop({ player }: { player: number }) {
                     {column === c && <span className="absolute top-1.5 left-2 text-yellow-400">{i + 1}</span>}
                     {place >= 0 && column !== c && <span className="absolute top-1.5 left-2 text-yellow-400">{place + 1}</span>}
                     <span className="absolute top-1.5 right-2 text-gray-400">
-                      {isFoundOnly(weapon) ? <Glyph name="lock" className="size-3" /> : amount >= INFINITE ? <Unlimited /> : amount}
+                      {amount >= INFINITE ? <Unlimited /> : amount}
                     </span>
                     <Icon name={ICONS[weapon]} className="size-11 @max-2xl:size-9 short:size-7" />
                     <span className="self-end text-center">{WEAPONS[weapon].name.replace('fication', 'fi\u00adcation')}</span>
@@ -249,7 +249,7 @@ function Shop({ player }: { player: number }) {
             <span>
               <span className="text-yellow-200">{`${WEAPONS[seen].name}: `}</span>
               {ABOUT[WEAPONS[seen].id]}
-              {start[seen] === 0 && !isFoundOnly(seen) && ' In this mode you have to find it first.'}
+              {start[seen] === 0 && ' In this mode you have to find it first.'}
             </span>
           ) : isOnlyBombs ? (
             'There is only one slot in this game, so everybody just has bombs.'

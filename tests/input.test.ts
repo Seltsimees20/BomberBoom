@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CONTROLS, allSlots, isOrder, keyAt, readControls, readSettings, rebind, settings } from '../src/app/settings';
-import { DEFAULT_ORDER, WEAPONS } from '../src/game/constants';
-import { BTN_FIRE, BTN_FREE, BTN_NEXT, BTN_PREV, BTN_SECOND, BTN_STEP, BTN_TAKE, btnElse, btnLook, btnTile, btnWeapon, DX, DY } from '../src/game/types';
+import { DEFAULT_ORDER, INFINITE, WEAPON, WEAPONS } from '../src/game/constants';
+import { BTN_FIRE, BTN_FREE, BTN_LOOK_AHEAD, BTN_NEXT, BTN_PACE, BTN_PREV, BTN_SECOND, BTN_STEP, BTN_TAKE, btnElse, btnLook, btnTile, btnWeapon, DX, DY } from '../src/game/types';
+import { DEFAULT_PAD, PAD_ACTIONS } from '../src/input/gamepad';
 import { Keyboard, keyName } from '../src/input/keyboard';
 import { addressOf, isValidName } from '../src/net/mailbox';
 import { MAPS } from '../src/game/maps';
@@ -106,16 +107,108 @@ describe('keyboard', () => {
   });
 
   describe('for someone alone at it', () => {
-    const start = (speed = 1) => {
+    const start = (speed = 1, isFriendly = false) => {
       const k = new Keyboard();
       const next = () => {
-        const btn = k.sampleFreeLook(p1, p2, speed, DEFAULT_CONTROLS.weapons.map((key) => [key]));
+        const btn = k.sampleFreeLook(p1, p2, speed, DEFAULT_CONTROLS.weapons.map((key) => [key]), isFriendly);
         expect(btn & BTN_FREE).toBe(BTN_FREE); // every single time
         return btn & ~BTN_FREE;
       };
       return { k, next };
     };
     const looksAt = (btn: number) => (btn >> 8) & 7;
+
+    it('holds the walk button with either of the two keys for it, on its own or with everything else', () => {
+      const { k, next } = start();
+      for (const key of [p1.pace, p2.pace]) {
+        expect(key).toMatch(/^Shift/);
+        k.down(key);
+        expect([next(), next()]).toEqual([BTN_PACE, BTN_PACE]);
+        k.down('KeyD');
+        k.down('Space');
+        expect([next(), next()]).toEqual([BTN_PACE | RIGHT | BTN_FIRE, BTN_PACE | RIGHT]);
+        k.up(key);
+        k.up('Space');
+        expect(next()).toBe(RIGHT);
+        k.up('KeyD');
+        expect(next()).toBe(0);
+      }
+      // With several at the keyboard everybody has a key of their own for it.
+      const shared = new Keyboard();
+      shared.down(p2.pace);
+      expect([shared.sample(0, p1), shared.sample(1, p2)]).toEqual([0, BTN_PACE]);
+    });
+
+    describe('keyboard friendly', () => {
+      const LOOK = 7 << 8;
+      const looks = (btn: number) => btn & LOOK;
+
+      it('looks where you walk as long as the mouse lies still, and only then', () => {
+        const { k, next } = start(1, true);
+        k.down('KeyD');
+        expect([next(), next()]).toEqual([RIGHT | BTN_LOOK_AHEAD, RIGHT | BTN_LOOK_AHEAD]); // from the first moment
+        k.down('KeyW');
+        expect(next()).toBe(UP | btnElse(RIGHT) | BTN_LOOK_AHEAD);
+        k.point(LEFT, 77);
+        const after = Array.from({ length: 30 }, next);
+        expect(after[0]).toBe(UP | btnElse(RIGHT) | btnLook(LEFT) | btnTile(77));
+        // About a third of a second after it has stopped.
+        const until = after.findIndex((btn) => looks(btn) === BTN_LOOK_AHEAD);
+        expect(until).toBe(18);
+        expect(after.slice(0, until).every((btn) => looks(btn) === btnLook(LEFT))).toBe(true);
+        expect(after.slice(until).every((btn) => btn === (UP | btnElse(RIGHT) | BTN_LOOK_AHEAD))).toBe(true);
+        expect(k.followsMouse).toBe(false);
+        // Whoever stands still goes on looking there.
+        k.up('KeyD');
+        k.up('KeyW');
+        expect([next(), next()]).toEqual([0, 0]);
+      });
+
+      it('looks at the mouse while it moves or clicks, but not when the hand on it only trembles', () => {
+        const { k, next } = start(1, true);
+        k.down('KeyD');
+        k.point(UP, 5);
+        for (let n = 0; n < 100; n++) {
+          if (n % 10 === 0) k.point(UP, 5);
+          expect(looks(next())).toBe(btnLook(UP));
+        }
+        for (let n = 0; n < 40; n++) {
+          k.point(UP, 5, true);
+          expect(looks(next())).toBe(n < 18 - 10 ? btnLook(UP) : BTN_LOOK_AHEAD);
+        }
+        // Every click goes where the mouse is, and for a moment they look there.
+        k.point(DOWN, 9);
+        k.shoot(9);
+        expect(next()).toBe(RIGHT | btnLook(DOWN) | btnTile(9) | BTN_FIRE);
+        expect(looks(next())).toBe(btnLook(DOWN));
+        for (let n = 0; n < 20; n++) next();
+        expect(next()).toBe(RIGHT | BTN_LOOK_AHEAD);
+      });
+
+      it('leaves the look keys alone, and the mouse of somebody who stands still', () => {
+        const { k, next } = start(1, true);
+        k.down('KeyD');
+        k.down('ArrowUp');
+        expect([looks(next()), looks(next())]).toEqual([btnLook(UP), btnLook(UP)]);
+        k.up('ArrowUp');
+        expect(looks(next())).toBe(BTN_LOOK_AHEAD);
+        k.up('KeyD');
+        k.point(LEFT, 3);
+        for (let n = 0; n < 60; n++) expect(next()).toBe(btnLook(LEFT) | btnTile(3));
+        k.turn(DOWN); // they were dragged past it, for example
+        expect(next()).toBe(btnLook(DOWN) | btnTile(3));
+        k.down('KeyA');
+        expect(next()).toBe(LEFT | BTN_LOOK_AHEAD);
+      });
+
+      it('is only for those who want it', () => {
+        const { k, next } = start();
+        k.down('KeyD');
+        for (let n = 0; n < 40; n++) expect(next()).toBe(RIGHT);
+        k.point(UP, 5);
+        for (let n = 0; n < 40; n++) expect(next()).toBe(RIGHT | btnLook(UP) | btnTile(5));
+      });
+    });
 
     it('walks with WASD, looks with the arrows, and both sets of the other keys work', () => {
       const { k, next } = start();
@@ -404,8 +497,8 @@ describe('settings', () => {
     const old = { start: [3, 60, 2, 5, 1, 1, 1, 0, 999, 2, 4], drops: 35 };
     const second = readSettings({ mode: 3, modes: [null, null, null, old, { start: [1], drops: 5 }] } as never);
     expect(second.mode).toBe(3);
-    // Nobody starts with an airstrike any more.
-    expect(second.modes).toEqual([null, null, null, { start: [3, 60, 2, 5, 1, 1, 0, 0, 999, 2, 1, 2, 2, 4], drops: 35 }, null]);
+    const { weights, speed, pace } = MODES[3].rules;
+    expect(second.modes).toEqual([null, null, null, { start: [3, 60, 2, 5, 1, 1, 1, 0, 999, 2, 1, 2, 2, 4], drops: 35, weights, speed, pace }, null]);
 
     // And from now on: everything comes back as it was.
     const own = readSettings({ loadouts: [[5, 4, 3, 2, 1, 0], [10, 1], 'x', [1, 1]], modes: second.modes, limited: false, slots: 9 } as never);
@@ -420,10 +513,63 @@ describe('settings', () => {
     expect(readSettings({ random: true, pool: [4, 0, 13] } as never)).toMatchObject({ random: true, pool: [4, 0, 13] });
     expect(readSettings({ pool: [] } as never).pool).toEqual([]);
     for (const pool of [null, 'x', [1, 1], [14], [-1], [0.5], ['0']]) expect(readSettings({ random: 'yes', pool } as never)).toMatchObject({ random: false, pool: fresh.pool });
-    // The aiming speed came with version 10.
-    expect([fresh.keyAim, fresh.padAim]).toEqual([1, 1]);
-    expect(readSettings({ keyAim: 2.5, padAim: 0.25 } as never)).toMatchObject({ keyAim: 2.5, padAim: 0.25 });
-    for (const speed of [0, 0.2, 3.1, NaN, '2', null]) expect(readSettings({ keyAim: speed, padAim: speed } as never)).toMatchObject({ keyAim: 1, padAim: 1 });
+    // The aiming speed came with version 10, and in version 12 every player got a controller of their own.
+    expect([fresh.keyAim, fresh.friendly]).toEqual([1, false]);
+    expect(fresh.pads).toEqual(Array(4).fill({ device: null, maps: {}, aim: 1 }));
+    expect(readSettings({ keyAim: 2.5, friendly: true } as never)).toMatchObject({ keyAim: 2.5, friendly: true });
+    for (const wrong of [0, 0.2, 3.1, NaN, '2', null]) {
+      const read = readSettings({ keyAim: wrong, padAim: wrong, friendly: wrong } as never);
+      expect([read.keyAim, read.friendly, read.pads.map((pad) => pad.aim)]).toEqual([1, false, [1, 1, 1, 1]]);
+    }
+  });
+
+  it('gives everybody the controller buttons that they shared in versions 10 and 11', () => {
+    const { pace: _, ...before } = DEFAULT_PAD.buttons;
+    const own = { walk: [2, 3], aim: [0, 1], buttons: { ...before, fire: [5], nextWeapon: [7] } };
+    const taken = { ...own, buttons: { ...own.buttons, buy: [10] } };
+    const read = readSettings({ padAim: 1.5, pads: { standard: own, 'USB Joystick': taken, broken: { walk: [1] } } } as never);
+    expect(read.pads).toHaveLength(4);
+    for (const { device, maps, aim } of read.pads) {
+      expect([device, aim]).toEqual([null, 1.5]);
+      expect(Object.keys(maps)).toEqual(['standard', 'USB Joystick']);
+      // There was no walk button. It gets its usual one, unless that does something else.
+      expect(maps.standard).toEqual({ ...own, buttons: { ...own.buttons, pace: [10] } });
+      expect(maps['USB Joystick'].buttons.pace).toEqual([]);
+      expect(Object.keys(maps.standard.buttons).sort()).toEqual([...PAD_ACTIONS].sort());
+    }
+    // From now on everybody has their own, and what is damaged goes back to how it comes.
+    const device = { id: 'Xbox', isStandard: true, nth: 1 };
+    const pads = [{ device, maps: { standard: DEFAULT_PAD }, aim: 2 }, { device: 'keyboard', maps: {}, aim: 0.5 }, { device: { id: 5 }, aim: 9 }];
+    const next = readSettings({ pads } as never);
+    expect(next.pads).toEqual([pads[0], pads[1], { device: null, maps: {}, aim: 1 }, { device: null, maps: {}, aim: 1 }]);
+    expect(readSettings(JSON.parse(JSON.stringify(next)))).toEqual(next);
+  });
+
+  it('gives back the airstrike that nobody could choose in versions 10 and 11', () => {
+    const { start, drops } = MODES[0].rules;
+    const without = (n: number) => ({ start: start.with(WEAPON.airstrike, 0).with(WEAPON.gun, n), drops });
+    const orders = [[0, 6, 1, 2, 11, 8, 5, 7, 9, 3, 4, 10, 12], DEFAULT_ORDER, DEFAULT_ORDER, DEFAULT_ORDER];
+    const old = { orders, modes: [without(50), without(1), without(2), without(3), null] };
+    const read = readSettings({ ...old, pads: {}, padAim: 1 } as never);
+    expect(read.modes.map((rules) => rules?.start[WEAPON.airstrike])).toEqual([1, INFINITE, 0, 1, undefined]);
+    expect(read.modes.map((rules) => rules?.start[WEAPON.gun])).toEqual([50, 1, 2, 3, undefined]);
+    // The loadout stays as it was, and the airstrike is there to be chosen.
+    expect(read.orders[0]).toEqual([0, 1, 2, 11, 8, 5, 7, 9, 3, 4, 10, 12, 6]);
+    // Before that, and since then, it is what they have chosen.
+    const chosen = { ...old, modes: [without(50), null, null, null, null] };
+    for (const saved of [chosen, { ...chosen, pads: read.pads }]) {
+      const same = readSettings(saved as never);
+      expect([same.modes[0]!.start[WEAPON.airstrike], same.orders[0]]).toEqual([0, orders[0]]);
+    }
+  });
+
+  it('gets a walk button for everybody at the keyboard, unless that key is taken', () => {
+    const before = DEFAULT_CONTROLS.players.map(({ pace: _, ...keys }) => keys);
+    expect(readControls({ ...DEFAULT_CONTROLS, players: before } as never)).toEqual(DEFAULT_CONTROLS);
+    const [first, ...others] = before;
+    const read = readControls({ ...DEFAULT_CONTROLS, players: [{ ...first, action: 'ShiftLeft' }, ...others] } as never);
+    expect([read.players[0].action, read.players[0].pace, read.players[1].pace]).toEqual(['ShiftLeft', '', 'ShiftRight']);
+    expect(DEFAULT_CONTROLS.players.map((keys) => keyName(keys.pace))).toEqual(['L Shift', 'R Shift', ';', 'Num Enter']);
   });
 });
 

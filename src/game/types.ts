@@ -57,7 +57,7 @@ export interface Player {
   loadout: (number | null)[];
   /** What they want there, from the buy menu. */
   chosen: number[];
-  /** How many blocks they have broken in this round. Only the host counts them. */
+  /** How many blocks they have broken in this round, see blocksBefore. */
   broken: number;
   /** Newest tick of the world this player had on screen (guests see it slightly late). */
   seen: number;
@@ -204,8 +204,8 @@ export interface World {
   hazards: Hazard[];
   /** Players who blow themselves up in the next tick, and where. */
   leaps: { slot: number; x: number; y: number }[];
-  /** The last one who did, and which of the enemies that were alive then have not died of it (yet). */
-  kamikaze: { by: number; left: number[] } | null;
+  /** Who was hit in the last tick in which anybody was, and whose blasts or shots that were. */
+  lastBlow: { tick: number; deaths: { slot: number; by: number[] }[] };
   /** Tiles that became free recently, and when. See isWalkable. */
   opened: Map<number, number>;
   /** The team that has won, -1 for a draw, null while playing. */
@@ -222,7 +222,7 @@ export interface World {
 //   4 - 7    change of weapon
 //   14       move the crosshair one tile in that direction
 // and for players with freeLook:
-//   8 - 10   direction to look
+//   8 - 10   direction to look, or 5 for wherever they walk
 //   11 - 13  another direction to walk, for when the first one is blocked
 //   14       move the crosshair one tile in the direction to look
 //   15       always set, so that the game knows
@@ -231,12 +231,14 @@ export interface World {
 // and for everybody:
 //   29       secondary fire
 //   30       take what lies here, for a weapon that they put down
+//   31       the walk button is held
 export const BTN_FIRE = 8;
 export const BTN_NEXT = 1 << 4;
 export const BTN_PREV = 2 << 4;
 /** Straight to the nth weapon that the player carries, counting from 0. */
 export const btnWeapon = (n: number) => (n + 3) << 4;
 export const btnLook = (dir: Dir) => dir << 8;
+export const BTN_LOOK_AHEAD = 5 << 8;
 export const btnElse = (dir: Dir) => dir << 11;
 export const BTN_STEP = 1 << 14;
 export const BTN_FREE = 1 << 15;
@@ -244,6 +246,7 @@ export const btnTile = (tile: number) => (tile + 1) << 16;
 export const btnStepToo = (dir: Dir) => dir << 26;
 export const BTN_SECOND = 1 << 29;
 export const BTN_TAKE = 1 << 30;
+export const BTN_PACE = 1 << 31;
 
 const WALKING = 7 | (7 << 11);
 export const AIMING = (7 << 8) | BTN_STEP | (1023 << 16) | (7 << 26);

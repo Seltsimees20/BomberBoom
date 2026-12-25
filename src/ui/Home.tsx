@@ -1,5 +1,6 @@
 import { app } from '../app/app';
 import { useStore } from '../app/store';
+import { install, installer, useIsOnline } from '../app/webapp';
 import { Logo } from './Logo';
 import { NameField } from './NameField';
 import { Button, SoundButton } from './parts';
@@ -7,6 +8,8 @@ import { canFullscreen, toggleFullscreen } from './screen';
 
 export function Home() {
   const { waitingFor, nameState } = useStore(app.state);
+  const { offer } = useStore(installer);
+  const isOnline = useIsOnline();
   const ready = nameState === 'mine';
   const go = () => {
     if (!waitingFor) app.openLobby();
@@ -50,9 +53,12 @@ export function Home() {
             </Button>
           )}
         </div>
+        {offer && <Button onClick={install}>Install as an app</Button>}
         <p className="mt-4 text-[10px] leading-5 text-gray-400">
-          Play is for you and your friends: up to 8 online, 4 at one computer, or both together. In Rooms you can join others,
-          or make a room that anybody can join.
+          {isOnline
+            ? 'Play is for you and your friends: up to 8 online, 4 at one computer, or both together. In Rooms you can join others, or make a room that anybody can join.'
+            : 'Without internet you can practice, or play with up to 4 people at this computer. Just click Play.'}
+          {offer && ' Installed, the game has its own icon and window. It starts without internet, too.'}
         </p>
       </div>
     </main>

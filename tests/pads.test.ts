@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { withButton } from '../src/app/settings';
+import { changePadMap, changePads, padMapOf, settings, withButton } from '../src/app/settings';
 import { TPS, WEAPON } from '../src/game/constants';
 import {
-  BTN_FIRE, BTN_FREE, BTN_NEXT, BTN_PREV, BTN_SECOND, BTN_STEP, BTN_TAKE, DX, DY, btnElse, btnLook, btnTile, mergeInput,
+  BTN_FIRE, BTN_FREE, BTN_NEXT, BTN_PACE, BTN_PREV, BTN_SECOND, BTN_STEP, BTN_TAKE, DX, DY, btnElse, btnLook, btnTile, mergeInput,
 } from '../src/game/types';
-import { DEFAULT_PAD, Pad, Pads, buttonName, padName, stickName, type PadMap } from '../src/input/gamepad';
-import { Hands, atKeyboard } from '../src/input/hands';
+import { DEFAULT_PAD, Pad, Pads, buttonName, padLabel, padName, stickName, type PadMap } from '../src/input/gamepad';
+import { Hands, atKeyboard, describePad, findWishes, type ChosenPad } from '../src/input/hands';
 import { DOWN, LEFT, RIGHT, UP, place, run, world } from './helpers';
 
 /** A controller in somebody's hands. */
@@ -149,6 +149,25 @@ describe('a controller', () => {
     expect([hold.next(), hold.next(), hold.next()]).toEqual([BTN_NEXT, BTN_PREV, 0]);
   });
 
+  it('holds the walk button for as long as it is pressed, and forgets presses that do nothing', () => {
+    const hold = new Hold();
+    hold.down.set(10, 1);
+    expect([hold.next(), hold.next(), hold.walk(1, 0), hold.next() & BTN_PACE]).toEqual([BTN_PACE, BTN_PACE, RIGHT, BTN_PACE]);
+    expect(hold.pad.fresh).toBeUndefined();
+    hold.down.delete(10);
+    expect(hold.next()).toBe(RIGHT);
+    // Back has no use, and the ones for the buy menu and the pause are not for the player.
+    hold.down = new Map([[8, 1]]);
+    hold.next();
+    expect(hold.pad.fresh).toBeUndefined();
+    hold.down = new Map([[3, 1], [9, 1]]);
+    hold.next();
+    expect([hold.pad.use([3]), hold.pad.use([9]), hold.pad.fresh]).toEqual([true, true, undefined]);
+    hold.map = { ...DEFAULT_PAD, buttons: { ...DEFAULT_PAD.buttons, pace: [] } };
+    hold.down = new Map([[10, 1]]);
+    expect(hold.next()).toBe(RIGHT);
+  });
+
   it('plays the game: strafes past, turns and shoots, and puts an airstrike where it aims', () => {
     const w = world(2);
     const p = place(w, 0, 5, 8, DOWN);
@@ -237,6 +256,8 @@ describe('a controller', () => {
     expect(names.map((id) => buttonName(name(id), 7))).toEqual(['RT', 'R2', 'R2', 'ZR', 'RT', 'RT', 'R2']);
     expect(names.map((id) => buttonName(name(id), 0))).toEqual(['A', 'Cross', 'Cross', 'B', 'A', 'A', 'Cross']);
     expect(names.map((id) => padName(name(id)))).toEqual(['Xbox Wireless Controller', 'DualSense Wireless Controller', 'Wireless Controller', 'Pro Controller', 'Something', 'Xbox Wireless Controller', 'DualShock 4 Wireless Controller']);
+    const two = [new Pad(0, xbox.id, true), new Pad(1, 'DualSense', true), new Pad(3, 'Xbox 360 Controller', true)];
+    expect(two.map((pad) => padLabel(pad, two))).toEqual(['Xbox 360 Controller 1', 'DualSense', 'Xbox 360 Controller 2']);
     expect([buttonName(name('USB Joystick', false), 3), buttonName(xbox, undefined), buttonName(undefined, 9), padName(name(' ()'))]).toEqual(['Button 4', 'None', 'Start', 'Controller']);
     expect([stickName(xbox, [0, 1]), stickName(xbox, [2, 3]), stickName(xbox, [2, ~3]), stickName(name('x', false), [0, 1])]).toEqual(['Left stick', 'Right stick', 'Axes 3 and 4', 'Axes 1 and 2']);
   });
@@ -310,18 +331,18 @@ describe('who plays with what', () => {
     const hands = new Hands();
     hands.follow([1, 2]);
     // Two of them share the keyboard: one of the two takes the controller.
-    expect([hands.pickUp(0, isThere, true), hands.list]).toEqual([1, [null, 0]]);
+    expect([hands.pickUp(0, isThere, { isPlaying: true }), hands.list]).toEqual([1, [null, 0]]);
     // Another one is for somebody new.
-    expect([hands.pickUp(1, isThere, true), hands.list]).toEqual([null, [null, 0]]);
+    expect([hands.pickUp(1, isThere, { isPlaying: true }), hands.list]).toEqual([null, [null, 0]]);
     expect([hands.follow([1, 2, 3]), hands.list]).toEqual([2, [null, 0, 1]]);
     // Unless somebody has lost theirs.
-    expect([hands.pickUp(2, (pad) => pad !== 0, true), hands.list]).toEqual([1, [null, 2, 1]]);
+    expect([hands.pickUp(2, (pad) => pad !== 0, { isPlaying: true }), hands.list]).toEqual([1, [null, 2, 1]]);
     // Alone it is always for them.
     const alone = new Hands();
     alone.follow([1]);
-    expect([alone.pickUp(0, isThere, true), alone.list]).toEqual([0, [0]]);
+    expect([alone.pickUp(0, isThere, { isPlaying: true }), alone.list]).toEqual([0, [0]]);
     // And a second one for somebody else. Whoever plays with the keys by then goes on with them.
-    expect(alone.pickUp(1, isThere, true)).toBe(null);
+    expect(alone.pickUp(1, isThere, { isPlaying: true })).toBe(null);
     alone.keepKeyboard();
     alone.follow([1, 2]);
     expect([alone.list, atKeyboard(alone.list)]).toEqual([[null, 1], [0]]);
@@ -380,6 +401,169 @@ describe('who plays with what', () => {
     expect(hands.list).toEqual([3, null]);
     hands.change(0, [3, 4]);
     expect(hands.list).toEqual([4, null]);
+  });
+});
+
+describe('a controller that somebody has chosen in the settings', () => {
+  const isThere = () => true;
+  const pad = (index: number, id = 'Xbox', isStandard = true) => ({ index, id, isStandard });
+  const chosen = (nth: number, id = 'Xbox'): ChosenPad => ({ id, isStandard: true, nth });
+
+  it('is found again by its name, and by its number if there are several of them', () => {
+    const all = [pad(0), pad(1, 'DualSense'), pad(2)];
+    expect(all.map((one) => describePad(one, all))).toEqual([chosen(0), chosen(0, 'DualSense'), chosen(1)]);
+    const find = (list: Parameters<typeof findWishes>[0], pads = all, before: Parameters<typeof findWishes>[2] = [], hands: (number | null)[] = []) => findWishes(list, pads, before, hands);
+    expect(find([chosen(1), 'keyboard', null, chosen(0, 'DualSense')])).toEqual([2, null, undefined, 1]);
+    // Never the same one for two of them, and one that is not there is not there.
+    expect(find([chosen(0), chosen(1), chosen(0, 'Pro Controller')])).toEqual([0, 2, undefined]);
+    expect(find([chosen(0)], [pad(0, 'Xbox', false)])).toEqual([undefined]);
+    // With just one of the two, whoever had that number gets it, and otherwise any of them will do.
+    expect(find([chosen(1), chosen(0)], [pad(4)])).toEqual([undefined, 4]);
+    expect(find([chosen(1)], [pad(4)])).toEqual([4]);
+    expect(find([null, chosen(1)], [pad(4)], [], [4, null])).toEqual([undefined, undefined]); // somebody plays with it
+  });
+
+  it('stays with them when another one of the same kind comes or goes', () => {
+    const both = [chosen(0), chosen(1)];
+    let wishes = findWishes(both, [pad(0), pad(1)], [], [null, null]);
+    expect(wishes).toEqual([0, 1]);
+    wishes = findWishes(both, [pad(1)], wishes, [0, 1]);
+    expect(wishes).toEqual([undefined, 1]);
+    wishes = findWishes(both, [pad(0), pad(1)], wishes, [0, 1]);
+    expect(wishes).toEqual([0, 1]);
+    // Something else in the same place is not the same one.
+    expect(findWishes(both, [pad(0, 'DualSense'), pad(1)], wishes, [0, 1])).toEqual([undefined, 1]);
+  });
+
+  it('goes to them by itself as soon as it turns up, but does not take another one out of their hands', () => {
+    const hands = new Hands();
+    hands.follow([1, 2, 3]);
+    expect(hands.wish([undefined, undefined, undefined], isThere)).toEqual([]);
+    expect(hands.wish([undefined, 5, undefined], isThere)).toEqual([1]);
+    expect(hands.list).toEqual([null, 5, null]);
+    expect(hands.wish([undefined, 5, undefined], isThere)).toEqual([]); // that is no news
+    hands.change(1, [5]); // a click on the sign in the lobby counts too
+    expect([hands.wish([undefined, 5, undefined], isThere), hands.list]).toEqual([[], [null, null, null]]);
+    hands.pickUp(7, isThere);
+    expect(hands.list).toEqual([null, null, 7]);
+    expect([hands.wish([undefined, 5, 6], isThere), hands.list]).toEqual([[], [null, null, 7]]);
+    // Whoever has lost theirs gets it, like whoever has none.
+    expect([hands.wish([8, 5, 9], (index) => index !== 7), hands.list]).toEqual([[0, 2], [8, null, 9]]);
+    // Not what somebody else is playing with.
+    expect([hands.wish([8, 9, undefined], isThere), hands.list]).toEqual([[], [8, null, 9]]);
+  });
+
+  it('is there for a new player, whoever had it until then', () => {
+    const hands = new Hands();
+    hands.wish([undefined, 4], isThere);
+    hands.follow([1]);
+    expect(hands.list).toEqual([null]);
+    // It is not for whoever is alone here, but for a second player.
+    expect([hands.pickUp(4, isThere), hands.follow([1, 2]), hands.list]).toEqual([null, 1, [null, 4]]);
+    // In the next room they do not get it either, just because it was used last.
+    hands.follow([]);
+    hands.follow([3]);
+    expect(hands.list).toEqual([null]);
+    // Unless there is no space for anybody else.
+    expect([hands.pickUp(4, isThere, { canJoin: false }), hands.list]).toEqual([0, [4]]);
+    hands.follow([3, 5]); // "Add player"
+    expect(hands.list).toEqual([null, 4]);
+    // Somebody who wants the keyboard gets that, and the other one keeps what they have.
+    const other = new Hands();
+    other.wish([undefined, null], isThere);
+    other.follow([1]);
+    other.pickUp(0, isThere);
+    other.follow([1, 2]);
+    expect(other.list).toEqual([0, null]);
+  });
+
+  it('goes to the right player, in whatever order they press a button', () => {
+    const wishes = [0, 1, 2, 3];
+    const orders = [[1, 2, 3], [3, 2, 1], [2, 3, 1], [3, 1, 2]];
+    for (const order of orders) {
+      const hands = new Hands();
+      hands.wish(wishes, isThere);
+      const seats = [100];
+      hands.follow([...seats]);
+      for (const index of order) {
+        if (hands.pickUp(index, isThere) !== null) continue;
+        seats.push(100 + seats.length);
+        hands.follow([...seats]);
+      }
+      expect(hands.list, order.join()).toEqual([0, 1, 2, 3]);
+    }
+    // Somebody at the keyboard gets the one that they have chosen when it is not needed any more.
+    const freed = new Hands();
+    freed.wish(wishes, isThere);
+    freed.follow([1, 2, 3]);
+    freed.choose(1, 2);
+    freed.choose(2, null);
+    expect([freed.list, freed.pickUp(1, isThere), freed.list]).toEqual([[0, 2, null], 1, [0, 1, 2]]);
+    // Not in the middle of a round: then everybody goes on with what they have.
+    const hands = new Hands();
+    hands.wish(wishes, isThere);
+    hands.follow([1]);
+    hands.pickUp(2, isThere, { isPlaying: true });
+    hands.follow([1, 2]);
+    expect(hands.list).toEqual([0, 2]);
+    expect([hands.pickUp(1, isThere, { isPlaying: true }), hands.follow([1, 2, 3]), hands.list]).toEqual([null, 2, [0, 2, 1]]);
+    // And with four players here nobody can move up.
+    const full = new Hands();
+    full.wish([0, 1, undefined, undefined], isThere);
+    full.follow([1, 2, 3, 4]);
+    for (const [player, index] of [[1, 5], [2, 6], [3, 7]]) full.choose(player, index);
+    expect([full.pickUp(1, isThere, { canJoin: false }), full.list]).toEqual([1, [0, 1, 6, 7]]);
+  });
+
+  it('never goes to somebody who only wants the keyboard', () => {
+    const hands = new Hands();
+    hands.wish([null], isThere);
+    hands.follow([1]);
+    expect([hands.pickUp(0, isThere), hands.list]).toEqual([null, [null]]);
+    expect([hands.follow([1, 2]), hands.list]).toEqual([1, [null, 0]]);
+    // The next one goes to somebody else at the keyboard, if there is anybody.
+    hands.follow([1, 2, 3]);
+    expect([hands.pickUp(1, isThere), hands.list]).toEqual([2, [null, 0, 1]]);
+    // Two at the keyboard, and one of them takes a controller in the middle of a round.
+    const pair = new Hands();
+    pair.wish([null], isThere);
+    pair.follow([1, 2]);
+    expect([pair.pickUp(0, isThere, { isPlaying: true }), pair.list]).toEqual([1, [null, 0]]);
+  });
+
+  it('counts at once, and whoever had it gets what the other one had', () => {
+    const hands = new Hands();
+    hands.follow([1, 2]);
+    hands.pickUp(0, isThere);
+    hands.pickUp(1, isThere);
+    expect(hands.list).toEqual([1, 0]);
+    hands.choose(0, 0);
+    expect(hands.list).toEqual([0, 1]);
+    hands.choose(1, null);
+    expect(hands.list).toEqual([0, null]);
+    // For somebody who is not here yet it is put aside.
+    hands.choose(2, 0);
+    expect(hands.list).toEqual([null, null]);
+    // Alone with a controller that they have chosen, nobody takes it away for a second player.
+    const alone = new Hands();
+    alone.wish([4], isThere);
+    alone.follow([1]);
+    alone.keepKeyboard();
+    alone.follow([1, 2]);
+    expect(alone.list).toEqual([4, null]);
+  });
+
+  it('has buttons of its own for every player, by its kind', () => {
+    const before = settings.get();
+    const xbox = pad(0);
+    const odd = pad(1, 'USB Joystick', false);
+    changePadMap(1, xbox, withButton(DEFAULT_PAD, 'fire', 0, 5));
+    changePadMap(1, odd, withButton(DEFAULT_PAD, 'fire', 0, 1));
+    changePads(1, { aim: 2 });
+    expect([0, 1, 2, 3].map((player) => padMapOf(player, xbox).buttons.fire[0])).toEqual([7, 5, 7, 7]);
+    expect([padMapOf(1, odd).buttons.fire[0], padMapOf(0, odd), padMapOf(1).buttons.fire[0]]).toEqual([1, DEFAULT_PAD, 5]);
+    expect(settings.get().pads.map(({ aim }) => aim)).toEqual([1, 2, 1, 1]);
+    settings.update(before);
   });
 });
 

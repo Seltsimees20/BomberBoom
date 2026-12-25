@@ -1,5 +1,6 @@
 import { app } from '../app/app';
 import { useStore } from '../app/store';
+import { useIsOnline } from '../app/webapp';
 import { NAME_MAX, NAME_MIN, type NameState } from '../net/mailbox';
 
 const STATUS: Record<NameState, { text: string; tone: string; edge: string }> = {
@@ -19,10 +20,17 @@ const STATUS: Record<NameState, { text: string; tone: string; edge: string }> = 
   },
 };
 
+const NO_INTERNET: (typeof STATUS)[NameState] = {
+  text: 'No internet right now, and only online games need a name. You can still play on this computer.',
+  tone: 'text-orange-300',
+  edge: 'border-orange-400',
+};
+
 /** Shows while you type whether the name is free. Enter does the same as the button below it. */
 export function NameField({ onEnter }: { onEnter: () => void }) {
   const { name, nameState } = useStore(app.state);
-  const { text, tone, edge } = STATUS[nameState];
+  const isOnline = useIsOnline();
+  const { text, tone, edge } = isOnline || nameState === 'mine' ? STATUS[nameState] : NO_INTERNET;
   return (
     <div className="w-full">
       <label htmlFor="username" className="mb-2 block text-xs text-gray-200">

@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { app } from '../app/app';
-import { ACTIONS, DEFAULT_CONTROLS, keyAt, readControls, rebind, settings, type KeySlot } from '../app/settings';
+import { ACTIONS, AIM_SPEEDS, DEFAULT_CONTROLS, changePads, keyAt, readControls, rebind, settings, type KeySlot } from '../app/settings';
 import { useStore } from '../app/store';
 import { DEFAULT_ORDER, WEAPONS } from '../game/constants';
 import { keyName, type PlayerKeys } from '../input/keyboard';
@@ -10,9 +10,9 @@ import { checkRelay } from '../net/relay';
 import { ICONS } from '../render/sprites';
 import { useLoadouts } from './BuyMenu';
 import { Glyph, type GlyphName } from './Glyph';
-import { AimSpeed, PadControls } from './PadControls';
+import { PadControls } from './PadControls';
 import { isTouch } from './TouchPad';
-import { Button, Icon, Panel, Slider, SoundButton } from './parts';
+import { Button, Icon, Panel, PlayerTabs, Slider, SoundButton, Speed, Switch } from './parts';
 
 const ACTION_NAMES: Record<keyof PlayerKeys, string> = {
   up: 'Up',
@@ -24,12 +24,13 @@ const ACTION_NAMES: Record<keyof PlayerKeys, string> = {
   take: 'Take from floor',
   prevWeapon: 'Weapon back',
   nextWeapon: 'Weapon next',
+  pace: 'Walk (hold)',
 };
 
 type Capture = { waiting: KeySlot | null; listen(slot: KeySlot): void };
 
 export function Settings() {
-  const { room, usesPad } = useStore(app.state);
+  const { usesPad } = useStore(app.state);
   const [waiting, setWaiting] = useState<KeySlot | null>(null);
   useEffect(() => () => void (app.captureKey = null), []);
   const capture: Capture = {
@@ -46,24 +47,26 @@ export function Settings() {
     <main className="@container w-full">
       <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
         <h1 className="text-2xl text-yellow-300">Settings</h1>
-        <Button look="main" data-main data-back onClick={() => app.go(room ? 'lobby' : 'home')}>
+        <Button look="main" data-main data-back onClick={() => app.goBack()}>
           Done
         </Button>
       </div>
-      <div className="grid items-start gap-5 @3xl:grid-cols-[minmax(0,1fr)_370px]">
+      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-5 @3xl:grid-cols-[minmax(0,1fr)_370px] @7xl:grid-cols-[minmax(0,1fr)_370px_300px]">
         <div className="grid gap-5">
           {(!isTouch || usesPad) && <Controls capture={capture} />}
           {isTouch && (
             <Panel title="Right thumb">
-              <AimSpeed by="keyAim">How fast a crosshair moves while you hold the right pad. For the weapons that you can aim anywhere.</AimSpeed>
+              <KeyAim label="Aiming speed">How fast a crosshair moves while you hold the right pad. For the weapons that you can aim anywhere.</KeyAim>
             </Panel>
           )}
-          <div className="grid items-start gap-5 @xl:grid-cols-2">
-            <Volume />
-            <Connection />
-          </div>
         </div>
-        <Weapons capture={capture} />
+        <div className="grid items-start gap-5 @xl:grid-cols-2 @3xl:col-start-1 @7xl:col-start-3 @7xl:row-start-1 @7xl:grid-cols-1">
+          <Volume />
+          <Connection />
+        </div>
+        <div className="@3xl:col-start-2 @3xl:row-span-2 @3xl:row-start-1 @7xl:row-span-1">
+          <Weapons capture={capture} />
+        </div>
       </div>
     </main>
   );
@@ -91,9 +94,21 @@ function KeyButton({ slot, label, capture, className = '' }: { slot: KeySlot; la
   );
 }
 
+/** How fast the keys move a crosshair, or the right pad of a phone. */
+function KeyAim({ label, children }: { label: string; children: ReactNode }) {
+  const { keyAim } = useStore(settings);
+  return (
+    <Speed label={label} value={keyAim} usual={1} {...AIM_SPEEDS} onChange={(value) => settings.update({ keyAim: value })}>
+      {children}
+    </Speed>
+  );
+}
+
 function Controls({ capture }: { capture: Capture }) {
   const { usesPad } = useStore(app.state);
   const [isPad, setPad] = useState(isTouch || usesPad);
+  /** Whose controller it is about. To begin with that of whoever has come here with one. */
+  const [player, setPlayer] = useState(() => (app.lastPad ? app.playerOf(app.lastPad) : 0));
   const tab = (glyph: GlyphName, name: string, pad: boolean) => (
     <button
       type="button"
@@ -110,36 +125,52 @@ function Controls({ capture }: { capture: Capture }) {
     </button>
   );
   return (
-    <Panel title="Controls" side={<Button onClick={() => settings.update(isPad ? { pads: {}, padAim: 1 } : { controls: DEFAULT_CONTROLS, keyAim: 1 })}>Reset</Button>}>
+    <Panel
+      title="Controls"
+      side={
+        <Button onClick={() => (isPad ? changePads(player, { maps: {}, aim: 1 }) : settings.update({ controls: DEFAULT_CONTROLS, keyAim: 1 }))}>
+          {isPad ? `Reset P${player + 1}` : 'Reset'}
+        </Button>
+      }
+    >
       {!isTouch && (
         <div role="tablist" aria-label="Controls for" className="mb-3 flex flex-wrap gap-1.5">
           {tab('keyboard', 'Keyboard and mouse', false)}
           {tab('gamepad', 'Controller', true)}
         </div>
       )}
-      {isPad ? <PadControls /> : <KeyControls capture={capture} />}
+      {isPad ? <PadControls player={player} onChange={setPlayer} /> : <KeyControls capture={capture} />}
     </Panel>
   );
 }
 
 function KeyControls({ capture }: { capture: Capture }) {
-  const { controls } = useStore(settings);
+  const { controls, friendly } = useStore(settings);
   return (
     <>
-      <p className="mb-3 min-h-5 text-[10px] leading-5 text-gray-400" role="status">
+      <p className="mb-4 border-l-4 border-yellow-600 pl-3 text-[10px] leading-5 text-gray-300">
+        Alone at the keyboard, you move with Player 1's keys, and look and aim with Player 2's or with the mouse. How fast the
+        walk key makes you is up to the host.
+      </p>
+      <div className="mb-4 grid gap-x-8 gap-y-4 border-b-4 border-gray-800 pb-4 @xl:grid-cols-2">
+        <Switch label="Keyboard friendly" on={friendly} onChange={(on) => settings.update({ friendly: on })}>
+          {friendly
+            ? 'While the mouse lies still, you look where you move. Move it or click to look there instead.'
+            : 'Off: moving does not turn you. On: you look where you move while the mouse lies still.'}
+        </Switch>
+        <div className="pt-1.5">
+          <KeyAim label="Aiming with the arrow keys">How fast they move a crosshair. 2 is twice as fast.</KeyAim>
+        </div>
+      </div>
+      <p className="mb-2 min-h-5 text-[10px] leading-5 text-gray-400" role="status">
         {capture.waiting ? (
           <span className="text-yellow-200">Press the new key, or Esc to keep the old one.</span>
         ) : (
           'Click a key to change it. If it is already in use, the two swap.'
         )}
       </p>
-      <p className="mb-4 border-l-4 border-yellow-600 pl-3 text-[10px] leading-5 text-gray-300">
-        Alone at the keyboard, you walk with Player 1's keys, and look and aim with Player 2's or with the mouse. Walking
-        does not turn you. Both fire keys work, and so does a click. Secondary fire sets off your C4: both keys or a right click.
-        When all your slots are full, another weapon waits on the floor until you take it for one of yours.
-      </p>
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[540px] border-separate border-spacing-x-2 border-spacing-y-1.5 text-left text-[10px]">
+        <table className="w-full min-w-[540px] border-separate border-spacing-x-2 border-spacing-y-1 text-left text-[10px]">
           <thead>
             <tr>
               <td />
@@ -178,12 +209,6 @@ function KeyControls({ capture }: { capture: Capture }) {
             <KeyButton slot={{ global }} label={label} capture={capture} className="w-24" />
           </span>
         ))}
-      </div>
-      <div className="mt-4 border-t-4 border-gray-800 pt-4">
-        <AimSpeed by="keyAim" label="Aiming speed with the arrow keys">
-          How fast a crosshair moves while you hold the key, for the weapons that you can aim anywhere. When several of you share
-          the keyboard, it counts for all of your keys.
-        </AimSpeed>
       </div>
     </>
   );
@@ -324,23 +349,8 @@ function Weapons({ capture }: { capture: Capture }) {
   return (
     <Panel title="Loadout" side={<Button onClick={reset}>Reset</Button>}>
       {!isTouch && (
-        <div role="radiogroup" aria-label="Whose loadout" className="mb-4 grid grid-cols-4 gap-1.5">
-          {loadouts.map((_, i) => (
-            <button
-              key={i}
-              type="button"
-              role="radio"
-              aria-checked={i === player}
-              aria-label={`Player ${i + 1}`}
-              className={`tile-edge py-1.5 text-[10px] ${i === player ? 'border-yellow-600 bg-yellow-500 text-gray-950' : 'border-gray-800 bg-gray-700 text-white hover:bg-gray-600'}`}
-              onClick={() => {
-                app.click();
-                setPlayer(i);
-              }}
-            >
-              {`P${i + 1}`}
-            </button>
-          ))}
+        <div className="mb-4">
+          <PlayerTabs label="Whose loadout" player={player} onChange={setPlayer} />
         </div>
       )}
       {!isTouch && (
@@ -348,7 +358,7 @@ function Weapons({ capture }: { capture: Capture }) {
           Drag to change the order. The bomb stays first.{player === 0 && ' Click a key to change it.'}
         </p>
       )}
-      <ol className="grid gap-1.5">
+      <ol className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
         {loadout.map((weapon, place) => (
           <li
             key={weapon}

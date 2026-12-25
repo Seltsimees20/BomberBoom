@@ -4,8 +4,9 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_ORDER, ITEM_FLAME, WEAPON, WEAPONS } from '../src/game/constants';
 import { MAPS, isBorder } from '../src/game/maps';
+import type { LiveRules } from '../src/game/modes';
 import { trade } from '../src/game/shop';
-import { BTN_FIRE, BTN_FREE, BTN_NEXT, BTN_SECOND, BTN_STEP, BTN_TAKE, FLOOR, ShotKind, WALL, brick, btnElse, btnLook, btnTile, btnWeapon, type Dir, type GameEvent } from '../src/game/types';
+import { BTN_FIRE, BTN_FREE, BTN_LOOK_AHEAD, BTN_NEXT, BTN_PACE, BTN_SECOND, BTN_STEP, BTN_TAKE, FLOOR, ShotKind, WALL, brick, btnElse, btnLook, btnTile, btnWeapon, type Dir, type GameEvent } from '../src/game/types';
 import { decodeKeys, decodeSnapshot, encodeKeys, encodeSnapshot } from '../src/net/packets';
 import { GuestSession } from '../src/play/guest';
 import { HostSession } from '../src/play/host';
@@ -24,15 +25,16 @@ function random(seed: number) {
   return () => (r = (r * 48271) % 2147483647) / 2147483647;
 }
 
-/** Someone mashing keys: mostly walking and looking around, sometimes shooting or changing weapon. */
-function player(seed: number, fire = 0.03) {
+/** Someone mashing keys: mostly walking and looking around, sometimes shooting or changing weapon. `pace` is
+ *  how often they hold the walk button, and they look where they walk just as often. */
+function player(seed: number, fire = 0.03, pace = 0) {
   const rnd = random(seed);
   const any = () => Math.floor(rnd() * 5) as Dir;
   let dir = 0;
   let left = 0;
   return () => {
     if (--left <= 0) {
-      dir = any() | btnElse(any()) | btnLook(any());
+      dir = any() | btnElse(any()) | (pace && rnd() < pace ? BTN_LOOK_AHEAD : btnLook(any())) | (pace && rnd() < pace ? BTN_PACE : 0);
       left = 5 + Math.floor(rnd() * 40);
     }
     return dir | (rnd() < 0.1 ? BTN_STEP : 0) | (rnd() < 0.1 ? btnTile(Math.floor(rnd() * 540)) : 0) | (rnd() < fire ? BTN_FIRE : 0) | (rnd() < fire / 2 ? (rnd() < 0.5 ? BTN_NEXT : btnWeapon(Math.floor(rnd() * 12))) : 0) | (rnd() < fire / 9 ? BTN_SECOND : 0) | (rnd() < fire ? BTN_TAKE : 0);
@@ -131,6 +133,12 @@ class Table {
     );
   }
 
+  /** The host changes the rules in the middle of the round, and the guests hear of it with the room. */
+  setRules(rules: LiveRules) {
+    this.host.setRules(rules);
+    for (const guest of this.guests) this.mail.push({ at: this.now + this.net.delay, run: () => guest.setRules(rules) });
+  }
+
   private fast(run: () => void) {
     if (this.rnd() < this.net.loss) return;
     this.mail.push({ at: this.now + this.net.delay + this.rnd() * this.net.jitter, run });
@@ -169,6 +177,7 @@ describe('packets', () => {
       { seq: 70001, view: 123456, btns: [btnTile(539) | 65535, btnTile(0) | 9 | BTN_SECOND] },
       { seq: 70002, view: 1, btns: [BTN_SECOND | BTN_TAKE | 1, BTN_TAKE] },
       { seq: 70003, view: 1, btns: [BTN_FREE, btnTile(300) | BTN_FREE] },
+      { seq: 70004, view: 1, btns: [BTN_PACE | BTN_LOOK_AHEAD | BTN_FREE | 3, BTN_PACE | BTN_TAKE | btnTile(539)] },
     ];
     expect(decodeKeys(encodeKeys(3, ticks))).toEqual({ round: 3, ticks, cursors: [null, null] });
     // At a party the crosshairs come along, anywhere on the board and up to its edges.
@@ -186,11 +195,13 @@ describe('packets', () => {
     w.players[2].alive = false;
     w.bombs.push({ id: 99999, x: 4.25, y: 6.5, range: 1, owner: 0, fuse: 9, hot: false, adrift: true });
     w.players[2].freeLook = true;
+    [w.players[5].broken, w.players[2].broken] = [3, 400];
     const cursors = new Map([[0, { x: 3.5, y: 17.5 }], [7, { x: -0.5, y: 2 }]]);
     const s = decodeSnapshot(encodeSnapshot(3, w, 5, 77, [5, 2], cursors));
     expect(s.players.map((p) => p.cursor)).toEqual([{ x: 3.5, y: 17.5 }, null, null, null, null, null, null, { x: -0.5, y: 2 }]);
     expect(decodeSnapshot(encodeSnapshot(3, w, 5, 77, [5, 2])).players.every((p) => p.cursor === null)).toBe(true);
     expect(s.own.map((p) => p.freeLook)).toEqual([false, true]);
+    expect(s.own.map((p) => p.broken)).toEqual([3, 255]); // nobody needs to know it better
     expect([s.round, s.tick, s.ack, s.sent]).toEqual([3, -17, 5, 77]);
     expect(s.players).toHaveLength(8);
     expect(s.players[5].x).toBeCloseTo(12.34567, 2);
@@ -300,6 +311,111 @@ describe('online games', () => {
       }
     }
     console.log('corrections larger than 2 pixels:', report);
+  });
+
+  it('at any speed, with the walk button, and when the host changes it in the middle of the round', () => {
+    for (const [name, net] of Object.entries(NETWORKS)) {
+      for (const [speed, pace] of [[0.4, 0.5], [1, 0.7], [1.5, 2], [3, 3]]) {
+        const usual = rules('Normal');
+        const table = new Table(4, net, (slot) => {
+          const keys = player(slot * 17 + 3, 0.01, 0.4);
+          return () => (table.now < 13_000 ? keys() : 0);
+        }, { map: 'Open Arena', seed: 11 });
+        const w = table.host.world;
+        const immortal = () => w.players.forEach((p) => (p.seen = Math.max(p.seen, w.tick + 1)));
+        table.play(4, immortal);
+        table.setRules({ ...usual, speed, pace });
+        const before = table.corrections.length;
+        table.play(1, immortal); // the change itself is a small jolt
+        const from = table.corrections.length;
+        expect(from).toBeGreaterThan(before);
+        table.play(7, immortal);
+        const step = (8 * speed * Math.max(1, pace)) / 60;
+        const big = table.corrections.slice(from).filter((c) => c > Math.max(0.05, step / 2)).length;
+        expect(big / (table.corrections.length - from), `${name} ${speed} ${pace}`).toBeLessThan(0.03);
+        table.play(4, immortal);
+        for (const g of table.guests) {
+          const { player: me } = (g as any).own[0];
+          const { x, y, dir } = w.players[me.slot];
+          expect([me.x, me.y, me.dir], `${name} ${speed} ${pace}`).toEqual([x, y, dir]);
+          // Everybody else is drawn where they are, too.
+          for (const p of g.frame(table.now).players) expect(Math.hypot(p.x - w.players[p.slot].x, p.y - w.players[p.slot].y)).toBeLessThan(0.01);
+        }
+      }
+    }
+  });
+
+  it('others move smoothly on your screen, however fast everybody is', () => {
+    for (const [speed, pace] of [[0.5, 0.7], [1, 1], [2, 1.5], [3, 3]]) {
+      let now = 1000;
+      const rnd = random(7);
+      const keys = () => (Math.floor(now / 800) % 2 === 0 ? RIGHT : LEFT) | btnLook(RIGHT) | BTN_PACE | BTN_FREE;
+      let mail: { at: number; run: () => void }[] = [];
+      const post = (run: () => void) => mail.push({ at: now + 8 + rnd() * 4, run });
+      let guest: GuestSession | undefined;
+      const seats = [{ name: 'A', freeLook: true }, { name: 'B', freeLook: true }];
+      const host: HostSession = new HostSession({
+        round: 1, map: mapIndex('Empty Box'), rules: { ...rules('Normal'), speed, pace }, seats, mine: [0], seed: 1, online: true, keys, onEvent: () => {}, onEnd: () => {},
+      });
+      const join = ({ mine, world: copy }: FromHost & { t: 'start' }) =>
+        new GuestSession({ round: 1, mine, world: copy, keys, sendFast: (data) => post(() => host.onKeys(1, data)), onEvent: () => {} });
+      host.addGuest(1, {
+        send: (message) => {
+          const copy = JSON.parse(JSON.stringify(message)) as FromHost;
+          post(() => (copy.t === 'start' ? (guest = join(copy)) : guest!.onMessage(copy)));
+        },
+        sendFast: (data) => post(() => guest?.onSnapshot(data, now)),
+      }, [1]);
+      const step = (8 * speed * pace) / 60;
+      const steps: number[][] = [[], []];
+      let last = [NaN, NaN];
+      for (let n = 0; n < 600; n++) {
+        now += 1000 / 60;
+        const due = mail.filter((m) => m.at <= now).sort((x, y) => x.at - y.at);
+        mail = mail.filter((m) => m.at > now);
+        for (const m of due) m.run();
+        host.advance(now);
+        guest?.advance(now);
+        if (!guest) continue;
+        // The host's player on the screen of the guest, and the other way round.
+        const seen = [guest.frame(now).players[0].x, host.frame(now).players[1].x];
+        if (n > 200) seen.forEach((x, i) => Math.abs(x - last[i]) > 0.01 && steps[i].push(Math.abs(x - last[i]) / step));
+        last = seen;
+      }
+      // From one picture to the next they get as far as they walk in that time.
+      for (const list of steps) {
+        expect(list.length).toBeGreaterThan(80);
+        expect(Math.max(...list), `${speed} x ${pace}`).toBeLessThan(2.2);
+        expect(list.filter((moved) => moved > 1.3).length / list.length, `${speed} x ${pace}`).toBeLessThan(0.15);
+      }
+    }
+  });
+
+  it('an airstrike unlocks for a guest with the fifth block, and not a moment before', () => {
+    let press = false;
+    const table = new Table(2, NETWORKS['across Europe on wifi'], (slot) => () => {
+      if (slot === 0 || !press) return 0;
+      press = false;
+      return BTN_FIRE | btnTile(at(20, 12));
+    }, { map: 'Empty Box', order: [0, WEAPON.airstrike, 1], slots: 3 });
+    table.play(3);
+    const w = table.host.world;
+    const [g] = table.guests;
+    const [me] = (g as any).own.map((own: any) => own.player);
+    w.players[1].weapon = WEAPON.airstrike;
+    table.play(0.5);
+    expect([me.weapon, me.ammo[WEAPON.airstrike], me.broken, me.aiming]).toEqual([WEAPON.airstrike, 1, 0, false]);
+    for (const broken of [4, 5]) {
+      w.players[1].broken = broken;
+      table.play(0.5);
+      expect(g.hud().players[1].broken).toBe(broken);
+      press = true;
+      table.play(0.03);
+      expect(me.ammo[WEAPON.airstrike]).toBe(5 - broken); // known at once, before the host has said anything
+      table.play(0.5);
+      expect(w.players[1].ammo[WEAPON.airstrike]).toBe(5 - broken);
+    }
+    expect(table.guestEvents[0].filter((e) => e[0] === 'strike')).toHaveLength(1);
   });
 
   it('a bomb appears the moment you drop it, once, and never flickers', () => {

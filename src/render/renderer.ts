@@ -599,7 +599,8 @@ export class Renderer {
     }
     for (const s of frame.strikes) {
       const isThrown = s.kind === StrikeKind.Flash;
-      const angle = isThrown ? this.seconds * 13 : Math.atan2(s.ey - s.sy, s.ex - s.sx);
+      const isLying = isThrown && s.x === s.ex && s.y === s.ey;
+      const angle = isLying ? 0.4 : isThrown ? this.seconds * 13 : Math.atan2(s.ey - s.sy, s.ex - s.sx);
       const [name, scale] = ([['airstrike', 1.7], ['implosion', 1.2], ['fortify', 1.2], ['flashbang', 0.8]] as const)[s.kind];
       const picture = this.sprite(name, SPRITES[name], scale);
       if (!picture) continue;
@@ -607,11 +608,23 @@ export class Renderer {
       ctx.globalAlpha = 0.25;
       ctx.fillStyle = '#0b0f17';
       ctx.beginPath();
-      ctx.ellipse((s.x + 0.5) * t, (s.y + 1.3) * t, t * 0.42 * scale, t * 0.13 * scale, 0, 0, Math.PI * 2);
+      ctx.ellipse((s.x + 0.5) * t, (s.y + (isLying ? 0.9 : 1.3)) * t, t * 0.42 * scale, t * 0.13 * scale, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
       this.put(picture, s.x, s.y, { angle });
+      // On the floor it waits for its fuse, and everybody should see that.
+      if (isLying && Math.floor(this.seconds * 8) % 2) this.rim(s.x, s.y, '#fff');
     }
+  }
+
+  /** A ring around something that is about to go off. */
+  private rim(x: number, y: number, color: string) {
+    const { ctx, t } = this;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = Math.max(1.5, t * 0.07);
+    ctx.beginPath();
+    ctx.arc((x + 0.5) * t, (y + 0.5) * t, t * 0.46, 0, Math.PI * 2);
+    ctx.stroke();
   }
 
   /** Dashed outline of the tiles around a target. */

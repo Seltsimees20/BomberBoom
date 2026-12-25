@@ -64,14 +64,17 @@ export function Lobby() {
   );
 }
 
+/** Between two panels. */
+const GAP = 20;
+
 /** Which panel goes to the left, below the players and the invites, so that the lobby is as low as possible
  *  and everything in it as big as possible. All heights are in pixels, and roughly right. */
 function pickLeft({ seats, teams, host: name, party }: Room, mine: number, host: boolean, hasKeys: boolean) {
   const rows = seats.length * (seats.length + teams > 5 ? 34 : 40);
-  const left = 222 + rows + 37 * teams + (name ? 298 + (party && host ? 46 : 0) : 262);
-  const right = 520; // the map and the mode
-  const keys = !hasKeys ? 0 : mine === 1 ? 256 : 120 + 40 * mine;
-  const loadouts = 172 + 43 * mine;
+  const left = 222 + rows + 37 * teams + GAP + (name ? 250 + (party && host ? 46 : 0) : 262);
+  const right = 256 + GAP + 281; // the map and the mode
+  const keys = !hasKeys ? 0 : GAP + (mine === 1 ? 256 : 168 + 40 * mine);
+  const loadouts = GAP + 172 + 43 * mine;
   const heights = [
     ['loadouts', Math.max(left + loadouts, right + keys)],
     ['keys', Math.max(left + keys, right + loadouts)],
@@ -87,7 +90,7 @@ function ModePanel({ room, host }: { room: Room; host: boolean }) {
       <div className="mt-3 mb-3 border-b-4 border-gray-800 pb-3">
         <StartLine rules={room.rules} />
       </div>
-      <DropChance rules={room.rules} host={host} />
+      <DropChance room={room} host={host} />
     </Panel>
   );
 }
@@ -402,8 +405,8 @@ function KeyHints({ room }: { room: Room }) {
   hands.forEach((hand, player) => {
     const pad = app.padAt(hand);
     if (!pad) return;
-    const buttons = Object.fromEntries(PAD_ACTIONS.map((action) => [action, padButton(pad, action)])) as Record<PadAction, string>;
-    const names = { ...buttons, walk: padStick(pad, 'walk'), aim: padStick(pad, 'aim') };
+    const buttons = Object.fromEntries(PAD_ACTIONS.map((action) => [action, padButton(player, pad, action)])) as Record<PadAction, string>;
+    const names = { ...buttons, walk: padStick(player, pad, 'walk'), aim: padStick(player, pad, 'aim') };
     const same = pads.find((other) => JSON.stringify(other.names) === JSON.stringify(names));
     if (same) same.players.push(player);
     else pads.push({ players: [player], names });
@@ -416,17 +419,22 @@ function KeyHints({ room }: { room: Room }) {
             {hands.length > 1 && <li className="text-yellow-200">{`P${keyboard[0] + 1}`}</li>}
             <li className="flex flex-wrap gap-x-4 gap-y-1">
               <span>
-                Walk <Keys names={moveKeys(walk)} />
+                Move <Keys names={moveKeys(walk)} />
               </span>
               <span>
                 Look and aim <Keys names={moveKeys(look)} />
                 or the mouse
               </span>
             </li>
-            <li>
-              Fire <Keys names={[keyName(walk.action)]} />
-              or <Keys names={[keyName(look.action)]} />
-              or click
+            <li className="flex flex-wrap gap-x-4 gap-y-1">
+              <span>
+                Fire <Keys names={[keyName(walk.action)]} />
+                or <Keys names={[keyName(look.action)]} />
+                or click
+              </span>
+              <span>
+                Walk <Keys names={[keyName(walk.pace)]} />
+              </span>
             </li>
             <li>
               Set off C4 <Keys names={[keyName(walk.second)]} />
@@ -460,6 +468,9 @@ function KeyHints({ room }: { room: Room }) {
                     Take <Keys names={[keyName(keys.take)]} />
                   </span>
                 )}
+                <span>
+                  Walk <Keys names={[keyName(keys.pace)]} />
+                </span>
               </li>
             );
           })}
@@ -474,7 +485,7 @@ function KeyHints({ room }: { room: Room }) {
           <li key={`pad ${players[0]}`} className="flex flex-wrap gap-x-4 gap-y-1">
             <span className="text-yellow-200">{hands.length > 1 ? players.map((player) => `P${player + 1}`).join(' ') : 'Controller'}</span>
             <span>
-              Walk <Keys names={[names.walk]} />
+              Move <Keys names={[names.walk]} />
             </span>
             <span>
               Aim <Keys names={[names.aim]} />
@@ -495,6 +506,9 @@ function KeyHints({ room }: { room: Room }) {
                 Weapons <Keys names={[names.prevWeapon, names.nextWeapon]} />
               </span>
             )}
+            <span>
+              Walk <Keys names={[names.pace]} />
+            </span>
           </li>
         ))}
         {hands.length < MAX_LOCAL && (

@@ -1,5 +1,6 @@
 // Menus with a controller: a ring around one of the buttons. The stick or the D-pad takes it to the next
-// button in that direction, and the fire button presses it.
+// button in that direction, and the fire button presses it. Sliders and drop-down lists change with left
+// and right.
 //
 // The screens mark a few things for this. data-layer: covers everything below it. data-main: what the start
 // button does. data-back: what the secondary fire button does. data-first: where the ring begins, if that
@@ -19,7 +20,7 @@ let menu: Element | null = null;
 const topmost = () => [...document.querySelectorAll('[data-layer]')].at(-1) ?? document.querySelector('main:not([data-play])');
 
 const targets = () =>
-  [...(topmost()?.querySelectorAll<HTMLElement>('button, input') ?? [])].filter((el) => !el.matches(':disabled') && el.getClientRects().length > 0);
+  [...(topmost()?.querySelectorAll<HTMLElement>('button, input, select') ?? [])].filter((el) => !el.matches(':disabled') && el.getClientRects().length > 0);
 
 const middle = (el: Element) => {
   const { left, top, width, height } = el.getBoundingClientRect();
@@ -71,11 +72,18 @@ function slide(input: HTMLInputElement, by: number) {
   input.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
+/** The next option of a drop-down list, or the one before. After the last one comes the first. */
+function choose(list: HTMLSelectElement, by: number) {
+  list.selectedIndex = (list.selectedIndex + by + list.options.length) % list.options.length;
+  list.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
 /** One step. The first one only shows where the ring is. */
 export function moveRing(dir: Dir) {
   const all = targets();
   if (!isShown || !ringed || !all.includes(ringed)) return put(first(all));
   if (ringed instanceof HTMLInputElement && ringed.type === 'range' && dir > 2) return slide(ringed, dir === 4 ? 1 : -1);
+  if (ringed instanceof HTMLSelectElement && dir > 2) return choose(ringed, dir === 4 ? 1 : -1);
   const to = next(ringed, dir, all);
   if (to) put(to);
 }
@@ -98,6 +106,10 @@ export function hideRing() {
   if (isShown) put(null);
 }
 
-export const pressRing = () => isShown && ringed?.click();
+export function pressRing() {
+  if (!isShown) return;
+  if (ringed instanceof HTMLSelectElement) choose(ringed, 1);
+  else ringed?.click();
+}
 export const pressMain = () => topmost()?.querySelector<HTMLElement>('[data-main]:not(:disabled)')?.click();
 export const pressBack = () => topmost()?.querySelector<HTMLElement>('[data-back]:not(:disabled)')?.click();

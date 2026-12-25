@@ -1,8 +1,9 @@
-// Buttons for phones and tablets: a pad to walk with, one to look and aim with, and in between
+// Buttons for phones and tablets: a pad to move with, one to look and aim with, and in between
 // fire, switching weapons, setting off C4 and taking things.
 
 import { useRef, type PointerEvent, type ReactNode } from 'react';
 import { app } from '../app/app';
+import { useStore } from '../app/store';
 import { WEAPONS } from '../game/constants';
 import type { PlayerKeys } from '../input/keyboard';
 import { ICONS } from '../render/sprites';
@@ -64,9 +65,31 @@ export function FireButtons({ flat, c4, offer }: FireButtonsProps) {
   );
 }
 
-export const WalkPad = () => <Pad label="Walk" set={0} />;
+/** In its corner is the walk button. It stays on until the next tap, because that thumb is busy. */
+export function WalkPad() {
+  const { pacing } = useStore(app.state);
+  return (
+    <Pad label="Move" set={0}>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={pacing}
+        aria-label="Walk"
+        className={`absolute top-0 left-0 grid size-[29%] place-items-center border-4 ${
+          pacing ? 'border-yellow-600 bg-yellow-500 text-gray-950' : 'border-gray-600 bg-gray-800/90 text-gray-200'
+        }`}
+        onPointerDown={(e) => {
+          e.stopPropagation(); // or the pad would take it for a direction
+          app.togglePace();
+        }}
+      >
+        <Glyph name="walk" className="size-[80%]" />
+      </button>
+    </Pad>
+  );
+}
 
-/** Turns you on the spot, looks aside while you walk, and steers the crosshair. */
+/** Turns you on the spot, looks aside while you move, and steers the crosshair. */
 export const LookPad = () => (
   <Pad label="Look and aim" set={1}>
     <Glyph name="aim" className="absolute inset-[39%] text-yellow-400" />

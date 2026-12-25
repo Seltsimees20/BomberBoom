@@ -1,12 +1,17 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { app } from '../app/app';
 import { settings } from '../app/settings';
 import { useStore } from '../app/store';
-import { INFINITE, ITEM_FLAME, WEAPONS, isFoundOnly, needsOwnScreen } from '../game/constants';
-import { MAX_START, MODES, minStart, type Rules } from '../game/modes';
+import { INFINITE, ITEM_FLAME, SPEEDS, WEAPONS, blocksBefore, needsOwnScreen } from '../game/constants';
+import { isDropped } from '../game/engine';
+import { MAX_START, MAX_WEIGHT, MODES, minStart, type Rules } from '../game/modes';
+import { slotsOf } from '../game/shop';
 import type { Room } from '../play/messages';
 import { ICONS } from '../render/sprites';
-import { Button, Icon, Panel, Unlimited } from './parts';
+import { Button, Icon, NumberField, Panel, Speed, Unlimited } from './parts';
+import { isTouch } from './TouchPad';
+import { useWindowScale } from './screen';
 
 const nameOf = (item: number) => WEAPONS[item]?.name ?? 'Blast size';
 const iconOf = (item: number) => (item === ITEM_FLAME ? 'flame' : ICONS[item]);
@@ -52,36 +57,129 @@ export const StartLine = ({ rules }: { rules: Rules }) => (
   </ul>
 );
 
-export function DropChance({ rules, host }: { rules: Rules; host: boolean }) {
+export function DropChance({ room, host }: { room: Room; host: boolean }) {
+  const { rules } = room;
+  const [isOpen, setOpen] = useState(false);
   return (
-    <label className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-      <span className="min-w-[210px] flex-1">
-        <span className="block text-xs text-yellow-300">Drop chance</span>
-        <span className="block text-[10px] leading-4 text-gray-400">How often a broken block drops something.</span>
-      </span>
-      <span className="flex min-w-[210px] flex-1 items-center gap-3">
-        <input
-          type="range"
-          min="0"
-          max="100"
-          step="5"
-          value={rules.drops}
-          disabled={!host}
-          aria-label="Drop chance"
-          aria-valuetext={`${rules.drops} percent`}
-          className="min-w-0 flex-1"
-          onChange={(e) => app.changeRules({ ...rules, drops: Number(e.target.value) })}
-          onPointerUp={() => app.click()}
-        />
-        <span className="w-10 shrink-0 text-right text-xs text-white">{`${rules.drops}%`}</span>
-      </span>
-    </label>
+    <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+      <div className="min-w-[210px] flex-1">
+        <h3 className="text-xs text-yellow-300">Drop chance</h3>
+        <p className="text-[10px] leading-4 text-gray-400">How often a broken block drops something.</p>
+      </div>
+      <div className="grid min-w-[210px] flex-1 gap-2">
+        <label className="flex items-center gap-3">
+          <input
+            type="range"
+            min="0"
+            max="100"
+            step="5"
+            value={rules.drops}
+            disabled={!host}
+            aria-label="Drop chance"
+            aria-valuetext={`${rules.drops} percent`}
+            className="min-w-0 flex-1"
+            onChange={(e) => app.changeRules({ ...rules, drops: Number(e.target.value) })}
+            onPointerUp={() => app.click()}
+          />
+          <span className="w-10 shrink-0 text-right text-xs text-white">{`${rules.drops}%`}</span>
+        </label>
+        <Button className="!px-2 !py-1 !text-[10px]" onClick={() => setOpen(true)}>
+          Advanced drop chances
+        </Button>
+      </div>
+      {isOpen && createPortal(<DropTable room={room} host={host} onClose={() => setOpen(false)} />, document.body)}
+    </div>
+  );
+}
+
+/** What it is that a block drops: a number for every item, and what that means in percent. */
+function DropTable({ room, host, onClose }: { room: Room; host: boolean; onClose: () => void }) {
+  const scale = useWindowScale();
+  const { rules, mode, party, seats } = room;
+  const { weights, start, drops } = rules;
+  const usual = MODES[mode].rules.weights;
+  const isOnline = seats.some((seat) => seat.computer !== 0);
+  const shares = weights.map((weight, item) => (isDropped({ rules, slots: slotsOf(room), ownScreens: isOnline && !party }, item) ? weight : 0));
+  const sum = shares.reduce((a, b) => a + b, 0);
+  const isEndless = WEAPONS.some((_, weapon) => weights[weapon] > 0 && start[weapon] >= INFINITE);
+  const noteOf = (item: number) =>
+    needsOwnScreen(item) ? 'online' : blocksBefore(item) > 0 ? `after ${blocksBefore(item)} blocks` : item === ITEM_FLAME && start[item] >= INFINITE ? 'no end anyway' : '';
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Advanced drop chances"
+      data-layer
+      className="fixed inset-0 z-40 overflow-y-auto bg-black/80"
+      onPointerDown={(e) => e.target === e.currentTarget && onClose()}
+    >
+      <div className="pointer-events-none grid min-h-full place-items-center p-3">
+        <div className="pointer-events-auto w-full max-w-[820px] border-4 border-gray-700 bg-gray-900 p-3 sm:p-4" style={{ transform: isTouch ? undefined : `scale(${scale})` }}>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-base text-yellow-300">Drop chances</h2>
+            <span className="flex gap-2">
+              {host && (
+                <Button disabled={weights.join() === usual.join()} onClick={() => app.changeRules({ ...rules, weights: usual })}>
+                  Reset to default
+                </Button>
+              )}
+              <Button look="go" data-main data-back onClick={onClose}>
+                Done
+              </Button>
+            </span>
+          </div>
+          <p className="mb-3 text-[10px] leading-5 text-gray-300">
+            {`${drops} % of the blocks drop something. This is what it is then: the higher the number, the more often. With 1 for the bomb and 2 for the gun, the gun comes twice as often. You can also just type percent.`}
+            {isEndless && ' A weapon that never runs out only drops for somebody who does not have it.'}
+          </p>
+          <ul className="grid grid-cols-[minmax(0,1fr)] gap-x-6 gap-y-1.5 sm:grid-flow-col sm:grid-cols-2 sm:grid-rows-7">
+            {weights.map((weight, item) => (
+              <li key={item} className="flex items-center gap-3 bg-gray-800 px-2.5 py-1 text-[10px] text-white">
+                <Icon name={iconOf(item)} className="size-6 shrink-0" />
+                <span className="min-w-0 flex-1 truncate">
+                  {nameOf(item)}
+                  {noteOf(item) && <span className="block text-[8px] leading-3 text-gray-400">{noteOf(item)}</span>}
+                </span>
+                <NumberField
+                  label={`Number for ${nameOf(item)}`}
+                  value={weight}
+                  min={0}
+                  max={MAX_WEIGHT}
+                  disabled={!host}
+                  className="w-16"
+                  onChange={(value) => app.changeRules({ ...rules, weights: weights.with(item, value) })}
+                />
+                <span className={`w-14 shrink-0 text-right ${shares[item] > 0 ? 'text-yellow-200' : 'text-gray-500'}`} aria-label={`Chance of ${nameOf(item)}`}>
+                  {`${(sum > 0 ? (shares[item] / sum) * 100 : 0).toFixed(1)}%`}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** How fast everybody is, and with the walk button. */
+function Speeds({ rules }: { rules: Rules }) {
+  const { mode } = useStore(app.state).room!;
+  const usual = MODES[mode].rules;
+  return (
+    <div className="grid gap-x-10 gap-y-4 sm:grid-cols-2">
+      <Speed label="Player speed" value={rules.speed} usual={usual.speed} {...SPEEDS} onChange={(speed) => app.changeRules({ ...rules, speed })}>
+        1 is the usual speed, and 2 is twice as fast.
+      </Speed>
+      <Speed label="Speed with the walk button" value={rules.pace} usual={usual.pace} {...SPEEDS} onChange={(pace) => app.changeRules({ ...rules, pace })}>
+        While you hold it: 0.6 is 60 % of the player speed, and 2 is 200 %.
+      </Speed>
+    </div>
   );
 }
 
 /** Changes the mode that is picked in the lobby. */
 export function Modes() {
-  const { room } = useStore(app.state);
+  const { room, session } = useStore(app.state);
   const { modes } = useStore(settings);
   if (!room) return null;
   const { rules, mode } = room;
@@ -90,10 +188,15 @@ export function Modes() {
     <main className="grid w-full grid-cols-[minmax(0,1fr)] content-start gap-5">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <h1 className="text-2xl text-yellow-300">Modes</h1>
-        <Button look="main" data-main data-back onClick={() => app.go('lobby')}>
+        <Button look="main" data-main data-back onClick={() => app.goBack()}>
           Done
         </Button>
       </div>
+      {session && (
+        <p className="text-[10px] leading-5 text-yellow-200">
+          The speeds and what blocks drop count at once. Everything else counts from the next round.
+        </p>
+      )}
       <ModePicker room={room} host />
       <Panel
         title={MODES[mode].name}
@@ -105,22 +208,22 @@ export function Modes() {
       >
         <h2 className="mb-3 text-[10px] text-gray-300">Everybody starts with</h2>
         <ul className="grid grid-cols-[minmax(0,1fr)] gap-x-10 gap-y-2 sm:grid-flow-col sm:grid-cols-2 sm:grid-rows-7">
-          {rules.start.map(
-            (amount, item) =>
-              !isFoundOnly(item) && (
-                <li key={`${mode} ${item}`} className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1.5 bg-gray-800 px-3 py-1.5">
-                  <span className="flex min-w-[170px] flex-1 items-center gap-3 text-[10px] leading-4 text-white">
-                    <Icon name={iconOf(item)} className="size-7 shrink-0" />
-                    {nameOf(item)}
-                    {needsOwnScreen(item) && <span className="text-gray-400">(online)</span>}
-                  </span>
-                  <Amount name={nameOf(item)} item={item} value={amount} onChange={(n) => set(item, n)} />
-                </li>
-              ),
-          )}
+          {rules.start.map((amount, item) => (
+            <li key={`${mode} ${item}`} className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1.5 bg-gray-800 px-3 py-1.5">
+              <span className="flex min-w-[170px] flex-1 items-center gap-3 text-[10px] leading-4 text-white">
+                <Icon name={iconOf(item)} className="size-7 shrink-0" />
+                {nameOf(item)}
+                {needsOwnScreen(item) && <span className="text-gray-400">(online)</span>}
+              </span>
+              <Amount name={nameOf(item)} item={item} value={amount} onChange={(n) => set(item, n)} />
+            </li>
+          ))}
         </ul>
         <div className="mt-4 border-t-4 border-gray-800 pt-4">
-          <DropChance rules={rules} host />
+          <Speeds rules={rules} />
+        </div>
+        <div className="mt-4 border-t-4 border-gray-800 pt-4">
+          <DropChance room={room} host />
         </div>
       </Panel>
     </main>

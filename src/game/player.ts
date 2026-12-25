@@ -20,12 +20,16 @@ import {
   VORTEX_RADIUS,
   WALK_SPEED,
   WEAPON,
+  blocksBefore,
   isAimed,
 } from './constants';
 import { isBorder } from './maps';
+import type { LiveRules } from './modes';
 import {
   BTN_FIRE,
   BTN_FREE,
+  BTN_LOOK_AHEAD,
+  BTN_PACE,
   BTN_SECOND,
   BTN_STEP,
   BTN_TAKE,
@@ -55,6 +59,7 @@ export interface Arena {
   vortexes: Vortex[];
   /** Host only: when each recently cleared tile became free. */
   opened?: Map<number, number>;
+  rules: Pick<LiveRules, 'speed' | 'pace'>;
 }
 
 /** Where a player's actions go: into the world on the host, into a prediction on a guest. */
@@ -105,8 +110,10 @@ export function strikePosition(s: Strike, tick: number, speed: number) {
   return { x: s.sx + dx * k, y: s.sy + dy * k };
 }
 
-/** Combined drag of every vortex at a point, or null when nothing pulls there. */
-export function vortexPull(arena: Pick<Arena, 'strikes' | 'vortexes'>, x: number, y: number, tick: number) {
+/** Combined drag of every vortex at a point, or null when nothing pulls there. It gets weaker where everybody
+ *  is slow, so that they can always get out. */
+export function vortexPull(arena: Pick<Arena, 'strikes' | 'vortexes' | 'rules'>, x: number, y: number, tick: number) {
+  const strength = VORTEX_PULL * Math.min(1, arena.rules.speed) * DT;
   let px = 0;
   let py = 0;
   let pulled = false;
@@ -115,7 +122,7 @@ export function vortexPull(arena: Pick<Arena, 'strikes' | 'vortexes'>, x: number
     const dy = cy - y;
     const distance = Math.sqrt(dx * dx + dy * dy);
     if (distance <= 0.01 || distance > VORTEX_RADIUS) return;
-    const k = Math.min(1, (VORTEX_PULL * DT) / distance);
+    const k = Math.min(1, strength / distance);
     px += dx * k;
     py += dy * k;
     pulled = true;
@@ -154,7 +161,8 @@ export function dragBomb(arena: Arena, b: { x: number; y: number }, pull: { x: n
   if (!isSolidAt(arena, b.x, b.y + pull.y)) b.y += pull.y;
 }
 
-function walk(arena: Arena, p: Player, dir: Dir, dragged: boolean, view: number) {
+/** `budget` is how far they get in this tick, in tiles. */
+function walk(arena: Arena, p: Player, dir: Dir, dragged: boolean, view: number, budget: number) {
   if (p.turnWait > 0) p.turnWait--;
 
   if (dir && dir !== p.dir) {
@@ -167,7 +175,6 @@ function walk(arena: Arena, p: Player, dir: Dir, dragged: boolean, view: number)
     return;
   }
 
-  let budget = WALK_SPEED * DT;
   while (budget > 1e-9) {
     if (!p.moving) {
       const gx = Math.round(p.x);
@@ -222,10 +229,11 @@ function towards(arena: Arena, p: Player, way: Dir, view: number): Tile | null {
 
 /**
  * Walking for a player who looks around with other keys: no waiting before the first step, and
- * smoothly round corners. `ways` are the directions held, the most wanted one first.
+ * smoothly round corners. `ways` are the directions held, the most wanted one first. Returns the one
+ * that they really take, or the first one if there is a wall everywhere.
  */
-function stroll(arena: Arena, p: Player, ways: Dir[], dragged: boolean, view: number) {
-  let budget = WALK_SPEED * DT;
+function stroll(arena: Arena, p: Player, ways: Dir[], dragged: boolean, view: number, budget: number): Dir {
+  let taken: Dir = ways.find((way) => way > 0) ?? 0;
   while (budget > 1e-9) {
     const near = { x: Math.round(p.x), y: Math.round(p.y) };
     let to: Tile | null = null;
@@ -233,7 +241,9 @@ function stroll(arena: Arena, p: Player, ways: Dir[], dragged: boolean, view: nu
       if (!way) continue;
       if (!dragged) to = towards(arena, p, way, view);
       else if (isWalkable(arena, near.x + DX[way], near.y + DY[way], view)) to = { x: near.x + DX[way], y: near.y + DY[way] };
-      if (to) break;
+      if (!to) continue;
+      taken = way;
+      break;
     }
     // No key, or nothing open that way: finish the step, or drift back onto the grid.
     if (!to && !dragged && (p.x !== near.x || p.y !== near.y)) to = p.moving ? { x: p.tx, y: p.ty } : near;
@@ -254,7 +264,11 @@ function stroll(arena: Arena, p: Player, ways: Dir[], dragged: boolean, view: nu
     p.moving = false;
     budget -= distance;
   }
+  return taken;
 }
+
+/** How far somebody walks in one tick, in tiles. */
+export const stepLength = ({ speed, pace }: Arena['rules'], isPacing: boolean) => WALK_SPEED * speed * (isPacing ? pace : 1) * DT;
 
 function moveCrosshair(p: Player, dir: Dir) {
   p.ax = Math.max(0, Math.min(GRID_W - 1, p.ax + DX[dir]));
@@ -280,11 +294,17 @@ export const SHOTS: Record<number, ShotKind | undefined> = {
   [WEAPON.carpet]: ShotKind.Carpet,
 };
 
+/** How many more blocks this player has to break before they can use a weapon. */
+export const blocksLeft = ({ broken }: Pick<Player, 'broken'>, weapon: number) => Math.max(0, blocksBefore(weapon) - broken);
+
+/** Whether they can fire it: there is some of it, and they have broken enough blocks for it. */
+export const isReady = (p: Pick<Player, 'ammo' | 'broken'>, weapon: number) => p.ammo[weapon] > 0 && blocksLeft(p, weapon) === 0;
+
 function fire(arena: Arena, p: Player, view: number, act: Actions) {
   const gx = Math.round(p.x);
   const gy = Math.round(p.y);
 
-  if (p.ammo[p.weapon] <= 0) {
+  if (!isReady(p, p.weapon)) {
     act.sfx('weaponEmpty');
     return;
   }
@@ -359,10 +379,13 @@ function switchWeapon(p: Player, change: number, act: Actions) {
 
 const distance = (p: Player, { i }: Item) => Math.max(Math.abs((i % GRID_W) - p.x), Math.abs(Math.floor(i / GRID_W) - p.y));
 
-/** Everything a player touches, the closest first. On the same tile that is the oldest: whatever is put
- *  down for something comes last, so that the take key goes round them all. */
+/** Whether they have this without an end, so that more of it is no use to them. */
+const hasPlenty = (p: Player, kind: number) => (kind === ITEM_FLAME ? p.flame : p.ammo[kind]) >= INFINITE;
+
+/** Everything a player touches and can use, the closest first. On the same tile that is the oldest: whatever
+ *  is put down for something comes last, so that the take key goes round them all. */
 const inReach = (p: Player, items: Item[]) =>
-  items.filter((item) => distance(p, item) < PICKUP_DISTANCE).sort((a, b) => distance(p, a) - distance(p, b));
+  items.filter((item) => distance(p, item) < PICKUP_DISTANCE && !hasPlenty(p, item.kind)).sort((a, b) => distance(p, a) - distance(p, b));
 
 /** The empty slot for something that has no place of its own: the last one, so that everything else stays
  *  where it is wanted. Not above 0 if there is none, because the very first one is only for the bomb. */
@@ -388,7 +411,8 @@ export function collect(p: Player, items: Item[]) {
       p.loadout = p.loadout.with(own >= 0 && p.loadout[own] === null ? own : emptySlot(p), item.kind);
       if (!p.loadout.includes(p.weapon)) p.weapon = item.kind; // they had nothing at all
     }
-    p.ammo[item.kind] += item.n;
+    // Only what lies there without an end makes it endless, and nothing can add up to that.
+    p.ammo[item.kind] = item.n >= INFINITE ? INFINITE : Math.min(INFINITE - 1, p.ammo[item.kind] + item.n);
   }
   return found;
 }
@@ -456,20 +480,22 @@ export function stepPlayer(arena: Arena, p: Player, btn: number, view: number, a
   if (pull) dragPlayer(arena, p, pull);
 
   const dir = (btn & 7) as Dir;
+  const reach = stepLength(arena.rules, (btn & BTN_PACE) !== 0);
   if (!p.freeLook) {
     if (p.aiming && btn & BTN_STEP) moveCrosshair(p, dir);
-    walk(arena, p, p.aiming ? 0 : dir, pull !== null, view); // while aiming: only finish the current step
+    walk(arena, p, p.aiming ? 0 : dir, pull !== null, view, reach); // while aiming: only finish the current step
     return;
   }
 
-  stroll(arena, p, [dir, ((btn >> 11) & 7) as Dir], pull !== null, view);
+  const way = stroll(arena, p, [dir, ((btn >> 11) & 7) as Dir], pull !== null, view, reach);
 
   // Weapons with a crosshair show it for as long as they are in hand. The mouse puts it where it
   // points, and the look keys move it on from there.
-  const look = ((btn >> 8) & 7) as Dir;
+  const isAhead = (btn & (7 << 8)) === BTN_LOOK_AHEAD;
+  const look = isAhead ? 0 : (((btn >> 8) & 7) as Dir);
   const tile = ((btn >>> 16) & 1023) - 1;
   const isMouse = tile >= 0 && tile < CELLS;
-  if (isAimed(p.weapon) && p.ammo[p.weapon] > 0) {
+  if (isAimed(p.weapon) && isReady(p, p.weapon)) {
     if (isMouse) {
       p.ax = tile % GRID_W;
       p.ay = Math.floor(tile / GRID_W);
@@ -481,5 +507,6 @@ export function stepPlayer(arena: Arena, p: Player, btn: number, view: number, a
 
   // Only looking turns this player, walking does not. Nor does moving a crosshair with the keys.
   if (look && (isMouse || !p.aiming)) p.dir = look;
+  if (isAhead && way) p.dir = way; // unless they want it that way
   if (btn & BTN_FIRE) fire(arena, p, view, act); // last, so that turning and firing at once works
 }

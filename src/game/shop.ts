@@ -22,10 +22,10 @@ export const ABOUT: Record<WeaponId, string> = {
   carpet: 'Leaves a row of live bombs behind it, until it touches a player.',
   blocklayer: 'Leaves a row of bricks behind it.',
   fortify: 'Builds a thick ring of strong bricks where you aim.',
-  airstrike: 'Clears 5 x 5 tiles where you aim, even solid walls, and very fast. You can only find it, in the blocks after your first 5.',
+  airstrike: 'Clears 5 x 5 tiles where you aim, even solid walls, and very fast. You can use it as soon as you have broken 5 blocks.',
   implosion: 'Pulls players and bombs in for 5 seconds where you aim.',
   teleport: 'You jump to the free tile you aim at.',
-  flashbang: 'Blinds everybody who can see it, whichever way they look. Only when you all have your own screen.',
+  flashbang: 'Goes off 3 seconds after you throw it and blinds everybody who can see it, whichever way they look. Only when you all have your own screen.',
 };
 
 interface Limit {

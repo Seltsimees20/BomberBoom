@@ -31,15 +31,18 @@ export const useWindowScale = () =>
 
 /** Menus are drawn for a window with this much room, and then scaled to fill yours. */
 const WIDTH = 1120;
+/** Some have another column for windows that are much wider than they are high. */
+const WIDE = 1400;
 const WALL = 28;
 const MARGIN = 14;
 /** Phones and narrow windows get the same menus in one column, to scroll through. */
 const NARROW = 760;
 
 /** `height` is what the menu normally needs. Only a longer one makes everything smaller. */
-export function Arena({ height, children }: { height: number; children: ReactNode }) {
+export function Arena({ height, isWide = false, children }: { height: number; isWide?: boolean; children: ReactNode }) {
   const [width, room] = useWindow(() => `${innerWidth} ${innerHeight}`).split(' ').map(Number);
   const flat = isTouch || width < NARROW;
+  const full = isWide && width >= 1100 && width > room * 1.3 ? WIDE : WIDTH;
   const content = useRef<HTMLDivElement>(null);
   const [needed, setNeeded] = useState(height);
   useLayoutEffect(() => {
@@ -51,11 +54,11 @@ export function Arena({ height, children }: { height: number; children: ReactNod
 
   if (flat) return <div className="arena grid place-items-center px-3 py-6">{children}</div>;
   const around = 2 * (WALL + MARGIN);
-  const k = limit(Math.min(width / (WIDTH + around), room / (needed + around)), 0.62, 3);
+  const k = limit(Math.min(width / (full + around), room / (needed + around)), 0.62, 3);
   return (
     <div className="arena grid place-items-center" style={{ borderWidth: WALL * k, borderImageWidth: `${WALL * k}px`, backgroundSize: `${WALL * k}px ${WALL * k}px` }}>
-      <div style={{ width: WIDTH * k, height: needed * k }}>
-        <div ref={content} className="fit grid" style={{ width: WIDTH, minHeight: height, transform: `scale(${k})`, transformOrigin: '0 0' }}>
+      <div style={{ width: full * k, height: needed * k }}>
+        <div ref={content} className="fit grid" style={{ width: full, minHeight: height, transform: `scale(${k})`, transformOrigin: '0 0' }}>
           {children}
         </div>
       </div>

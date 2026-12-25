@@ -1,8 +1,8 @@
-import { GRID_W, WEAPON, WEAPONS } from '../src/game/constants';
+import { GRID_W, WEAPONS } from '../src/game/constants';
 import { createWorld, stepWorld } from '../src/game/engine';
 import { MAPS } from '../src/game/maps';
 import { MODES } from '../src/game/modes';
-import { BTN_FREE, type GameEvent, type Player, type World } from '../src/game/types';
+import { BTN_FREE, type GameEvent, type World } from '../src/game/types';
 
 export const mapIndex = (name: string) => MAPS.findIndex((m) => m.name === name);
 
@@ -11,18 +11,13 @@ export const rules = (mode: string) => MODES.find((m) => m.name === mode)!.rules
 /** Every weapon there is, in the order of its number. */
 export const EVERYTHING: number[] = WEAPONS.map((_, i) => i);
 
-/** Everybody carries everything, in the order of its number, and has already found an airstrike. With
- *  teams, the players are dealt out one after the other. */
+/** Everybody carries everything, in the order of its number, and has broken enough blocks for all of it.
+ *  With teams, the players are dealt out one after the other. */
 export function world(players = 2, { map = 'Empty Box', mode = 'Normal', seed = 1, teams = 0, friendlyFire = false, online = false } = {}) {
   const seats = Array.from({ length: players }, (_, i) => ({ name: `P${i + 1}`, team: i % teams, order: EVERYTHING }));
   const w = createWorld(mapIndex(map), rules(mode), seats, seed, { teams, friendlyFire, online, slots: EVERYTHING.length });
-  if (mode !== 'Hard') for (const p of w.players) findAirstrike(p);
+  for (const p of w.players) p.broken = 5;
   return w;
-}
-
-export function findAirstrike(p: Player) {
-  p.ammo[WEAPON.airstrike] = 1;
-  p.loadout = EVERYTHING.slice(0, p.loadout.length);
 }
 
 /** Runs ticks. `buttons(tick)` gives each player's input for that tick (tick counts from 0). Players with

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { app } from '../app/app';
 import type { ListedRoom } from '../app/search';
 import { useStore } from '../app/store';
+import { useIsOnline } from '../app/webapp';
 import { MAX_PLAYERS } from '../game/constants';
 import { MAPS } from '../game/maps';
 import { MODES } from '../game/modes';
@@ -13,15 +14,18 @@ import { Button, Panel } from './parts';
 /** The room browser: open rooms that anybody can join. */
 export function RoomBrowser() {
   const { nameState, rooms } = useStore(app.state);
+  const isOnline = useIsOnline();
   const ready = nameState === 'mine';
   const [named] = useState(ready); // ask for a name only if there was none
-  const news = !ready
-    ? 'Pick a username first. Then you see the open rooms here.'
-    : rooms.status === 'stuck'
-      ? 'The list of rooms does not get through on this network. Trying again.'
-      : rooms.status === 'looking'
-        ? 'Looking for rooms...'
-        : 'No open rooms right now. Make one, and others can join you.';
+  const news = !isOnline
+    ? 'There is no internet right now, so there are no rooms to see.'
+    : !ready
+      ? 'Pick a username first. Then you see the open rooms here.'
+      : rooms.status === 'stuck'
+        ? 'The list of rooms does not get through on this network. Trying again.'
+        : rooms.status === 'looking'
+          ? 'Looking for rooms...'
+          : 'No open rooms right now. Make one, and others can join you.';
   return (
     <main className="mx-auto grid w-full max-w-[820px] grid-cols-[minmax(0,1fr)] content-start gap-5">
       <div className="flex items-center justify-between gap-4">

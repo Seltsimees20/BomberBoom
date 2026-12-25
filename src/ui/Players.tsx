@@ -6,7 +6,6 @@ import { app } from '../app/app';
 import { useStore } from '../app/store';
 import { MAX_LOCAL, MAX_PLAYERS } from '../game/constants';
 import { TEAMS, TEAM_COUNTS, lineUp, teamSize } from '../game/teams';
-import { padName } from '../input/gamepad';
 import type { Hand } from '../input/hands';
 import type { Room, Seat } from '../play/messages';
 import { Glyph } from './Glyph';
@@ -348,7 +347,7 @@ function SeatRow({ seat, color, room, me, low, hand, onChangeHand, onGrab, isGon
 /** The keyboard or the controller. With several players here, a click gives them something else. */
 function HandSign({ hand, onChange, className }: { hand: Hand; onChange?: () => void; className: string }) {
   const pad = app.padAt(hand);
-  const name = pad ? padName(pad) : 'Keyboard';
+  const name = pad ? app.nameOf(pad) : 'Keyboard';
   const glyph = <Glyph name={hand === null ? 'keyboard' : 'gamepad'} className="size-[18px]" />;
   if (!onChange) {
     return (

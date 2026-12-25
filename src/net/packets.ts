@@ -105,7 +105,7 @@ export interface SeenPlayer {
 export type OwnPlayer = Pick<
   Player,
   | 'slot' | 'alive' | 'moving' | 'aiming' | 'freeLook' | 'dir' | 'weapon' | 'x' | 'y' | 'tx' | 'ty'
-  | 'turnWait' | 'ax' | 'ay' | 'flame' | 'ammo' | 'loadout' | 'chosen'
+  | 'turnWait' | 'ax' | 'ay' | 'broken' | 'flame' | 'ammo' | 'loadout' | 'chosen'
 >;
 
 export interface Snapshot {
@@ -151,7 +151,7 @@ export function encodeSnapshot(round: number, world: World, ack: number, sent: n
     w.u8(p.slot | (flags(p) << 4));
     w.u8(p.dir | (p.weapon << 4));
     for (const v of [p.x, p.y, p.tx, p.ty]) w.f64(v);
-    for (const v of [p.turnWait, p.ax, p.ay]) w.u8(v);
+    for (const v of [p.turnWait, p.ax, p.ay, Math.min(255, p.broken)]) w.u8(v);
     w.u16(p.flame);
     for (const amount of p.ammo) w.u16(amount);
     for (const weapons of [p.loadout, p.chosen]) {
@@ -210,6 +210,7 @@ export function decodeSnapshot(data: ArrayBuffer): Snapshot {
       turnWait: r.u8(),
       ax: r.u8(),
       ay: r.u8(),
+      broken: r.u8(),
       flame: r.u16(),
       ammo: WEAPONS.map(() => r.u16()),
       loadout: list().map((weapon) => (weapon === NOTHING ? null : weapon)),

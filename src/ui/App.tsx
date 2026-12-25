@@ -18,7 +18,7 @@ export function App() {
       {playing ? (
         <Game key={session.round} session={session} />
       ) : screen === 'settings' ? (
-        <Arena height={760}>
+        <Arena height={760} isWide>
           <Settings />
         </Arena>
       ) : room && screen === 'lobby' ? (

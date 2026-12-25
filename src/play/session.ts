@@ -1,7 +1,8 @@
 // What the screens need from a running game, whether this computer hosts it or not.
 
-import { BLAST_TICKS } from '../game/constants';
-import type { Offer } from '../game/player';
+import { BLAST_TICKS, DT, VORTEX_PULL } from '../game/constants';
+import type { LiveRules } from '../game/modes';
+import { stepLength, type Arena, type Offer } from '../game/player';
 import type { BlastKind, Dir, GameEvent, Item, Point, ShotKind, StrikeKind } from '../game/types';
 
 /** The crosshair of one of the players. */
@@ -77,6 +78,7 @@ export interface HudPlayer {
   flame: number;
   freeLook: boolean;
   /** The rest is only right for our own players. */
+  broken: number;
   loadout: (number | null)[];
   /** What the buy menu has changed in this round. */
   chosen: number[];
@@ -98,6 +100,8 @@ export interface Session {
   hud(): Hud;
   /** In a party: where the crosshairs of our own players are, for everybody else to see. */
   share(cursors: Spot[]): void;
+  /** The host has changed them in the middle of the round. */
+  setRules(rules: LiveRules): void;
 }
 
 /** Reads and uses up the key presses of one of the players on this keyboard. */
@@ -129,6 +133,9 @@ class Glide {
   }
 }
 
+/** How far anybody can get in one tick, walking and being dragged together. More than that is a jump. */
+export const farthest = (rules: Arena['rules']) => Math.max(stepLength(rules, false), stepLength(rules, true)) + 1.42 * VORTEX_PULL * DT + 0.01;
+
 /** Position of one player on screen, moving smoothly between ticks. */
 export class Mover {
   private glide = new Glide();
@@ -147,10 +154,10 @@ export class Mover {
     this.y = this.py = y;
   }
 
-  /** The simulation moved one tick. */
-  step(x: number, y: number) {
+  /** The simulation moved one tick, and nobody walks further than `reach` in that time. */
+  step(x: number, y: number, reach: number) {
     this.glide.decay();
-    if (this.soft && Math.abs(x - this.x) + Math.abs(y - this.y) < 2) {
+    if (this.soft && Math.abs(x - this.x) + Math.abs(y - this.y) < Math.max(2, 7 * reach)) {
       x = this.x + (x - this.x) * 0.4;
       y = this.y + (y - this.y) * 0.4;
     }
@@ -160,8 +167,7 @@ export class Mover {
     this.py = this.y;
     this.x = x;
     this.y = y;
-    // Walking and being dragged together move at most 0.29 in a tick. More than that is a jump.
-    if (Math.abs(dx) + Math.abs(dy) > 0.3) this.shift(dx, dy);
+    if (Math.abs(dx) + Math.abs(dy) > reach) this.shift(dx, dy);
   }
 
   /** The position was corrected: everything shifts, the picture stays put and glides over. */
