@@ -9,7 +9,7 @@
 
 import { BOMB_FUSE, DT, GRID_W, TPS } from '../game/constants';
 import { buyTime, shotSpeed, strikeSpeed } from '../game/engine';
-import { bombOn, stepPlayer, strikePosition, tileAt, type Actions, type Arena } from '../game/player';
+import { bombOn, offerFor, offered, stepPlayer, strikePosition, takeItem, tileAt, type Actions, type Arena } from '../game/player';
 import { canHurt, teamsLeft } from '../game/teams';
 import {
   DX,
@@ -257,6 +257,10 @@ export class GuestSession implements Session {
         if (first) this.freshShots.push({ id: -keys.seq, kind, x, y, dir, owner: p.slot, t0: this.now(keys.seq) });
       },
       warp: (x0, y0, x1, y1) => first && this.options.onEvent(['warp', p.slot, x0, y0, x1, y1]),
+      take: () => {
+        const item = offered(p, this.items);
+        if (item) takeItem(p, item, this.options.world.slots);
+      },
       // The rest happens when the host says so.
       strike: () => {},
       kamikaze: () => {},
@@ -393,7 +397,7 @@ export class GuestSession implements Session {
         this.vortexes.push(e[1]);
         break;
       case 'item':
-        this.items.push({ id: e[1], i: e[2], kind: e[3] });
+        this.items.push({ id: e[1], i: e[2], kind: e[3], n: e[4] });
         break;
       case 'item-':
         this.items = this.items.filter((it) => it.id !== e[1]);
@@ -409,9 +413,6 @@ export class GuestSession implements Session {
         break;
       case 'spawn':
         this.alive[e[1]] = true;
-        break;
-      case 'loadout':
-        for (const p of [this.players[e[1]], ...this.own.map((me) => me.player)]) if (p.slot === e[1]) p.loadout = e[2];
         break;
       // Your own sounds and jumps already played the moment you pressed the key.
       case 'sfx':
@@ -584,8 +585,11 @@ export class GuestSession implements Session {
           weapon: me ? q.weapon : (newest?.players[p.slot]?.weapon ?? p.weapon),
           ammo: q.ammo,
           flame: q.flame,
-          loadout: p.loadout,
           freeLook: p.freeLook,
+          loadout: q.loadout,
+          swapped: q.swapped,
+          offer: me && q.alive ? offerFor(q, this.items, this.options.world.slots) : null,
+          hasCharges: this.charges.some((c) => c.owner === p.slot),
         };
       }),
     };

@@ -8,13 +8,13 @@ export const mapIndex = (name: string) => MAPS.findIndex((m) => m.name === name)
 
 export const rules = (mode: string) => MODES.find((m) => m.name === mode)!.rules;
 
-/** Every weapon there is, in the order of its number. More than a real player can carry. */
+/** Every weapon there is, in the order of its number. */
 export const EVERYTHING: number[] = WEAPONS.map((_, i) => i);
 
 /** Everybody carries everything. With teams, the players are dealt out one after the other. */
 export function world(players = 2, { map = 'Empty Box', mode = 'Normal', seed = 1, teams = 0, friendlyFire = false, online = false } = {}) {
-  const seats = Array.from({ length: players }, (_, i) => ({ name: `P${i + 1}`, team: i % teams, loadout: EVERYTHING }));
-  return createWorld(mapIndex(map), rules(mode), seats, seed, { teams, friendlyFire, online });
+  const seats = Array.from({ length: players }, (_, i) => ({ name: `P${i + 1}`, team: i % teams, order: EVERYTHING }));
+  return createWorld(mapIndex(map), rules(mode), seats, seed, { teams, friendlyFire, online, slots: EVERYTHING.length });
 }
 
 /** Runs ticks. `buttons(tick)` gives each player's input byte for that tick (tick counts from 0). */

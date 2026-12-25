@@ -19,6 +19,8 @@ export interface Layout {
   tile: number;
   /** Size of everything around the board. 1 is normal. */
   scale: number;
+  /** How many rows the weapons below the board need. */
+  rows: number;
 }
 
 export interface Situation {
@@ -27,6 +29,8 @@ export interface Situation {
   /** Players at this keyboard, and everybody else. */
   locals: number;
   rivals: number;
+  /** What each player has: their weapons and the size of their blasts. */
+  cells: number;
   touch: boolean;
   /** Screen pixels per CSS pixel. */
   density: number;
@@ -40,9 +44,12 @@ export const COLUMN = 116;
 export const THUMB = 152;
 const TOOLS = 32;
 const RIVAL = 27;
-const WEAPON_COLUMN = 244; // name and 7 cells
-const WEAPON_GRID = 164; // name and 4 rows of 2
 const TOP = 34;
+const NAME = 34;
+const weaponColumn = (cells: number) => NAME + cells * (cells > 10 ? 25 : 30);
+const weaponGrid = (cells: number) => NAME + Math.ceil(cells / 2) * 32.5;
+/** The weapons of a single player below the board, in cells that are wide enough for a thumb. */
+const rowsFor = (cells: number, tile: number, scale: number) => Math.ceil((cells * 36 * scale) / (tile * GRID_W + FRAME));
 
 /** Whether a board with this size of tile fits, together with everything around it. */
 function fits(kind: Arrangement, tile: number, scale: number, s: Situation) {
@@ -53,20 +60,20 @@ function fits(kind: Arrangement, tile: number, scale: number, s: Situation) {
   if (kind === 'side') {
     if (s.touch || s.locals > 1) return false;
     width += (COLUMN + GAP) * scale;
-    column = (s.locals > 0 ? WEAPON_COLUMN : 30) + GAP + s.rivals * RIVAL + GAP + TOOLS;
+    column = (s.locals > 0 ? weaponColumn(s.cells) : 30) + GAP + s.rivals * RIVAL + GAP + TOOLS;
   } else if (kind === 'sides') {
     if (s.touch) return false;
     width += 2 * (COLUMN + GAP) * scale;
     column =
       s.locals > 1
-        ? Math.ceil(s.locals / 2) * (WEAPON_GRID + GAP) + Math.ceil(s.rivals / 2) * RIVAL + GAP + TOOLS
-        : Math.max(WEAPON_COLUMN, s.rivals * RIVAL + GAP + TOOLS);
+        ? Math.ceil(s.locals / 2) * (weaponGrid(s.cells) + GAP) + Math.ceil(s.rivals / 2) * RIVAL + GAP + TOOLS
+        : Math.max(weaponColumn(s.cells), s.rivals * RIVAL + GAP + TOOLS);
   } else if (kind === 'thumbs') {
     if (!s.touch || s.locals === 0) return false;
     width += 2 * (THUMB + GAP);
     height += TOP + GAP;
   } else {
-    const bar = s.locals <= 1 ? 66 : 54 * (s.width < 1000 ? s.locals : Math.ceil(s.locals / 2));
+    const bar = s.locals <= 1 ? 18 + 48 * rowsFor(s.cells, tile, scale) : 54 * (s.width < 1000 ? s.locals : Math.ceil(s.locals / 2));
     height += TOP * scale + gap + bar * scale + gap;
     if (s.touch && s.locals > 0) height += THUMB + GAP;
   }
@@ -82,17 +89,17 @@ export function arrange(s: Situation): Layout {
       if (best && tile <= best.tile * 1.02) break;
       const scale = s.touch ? 1 : Math.max(0.8, Math.min(2.6, tile / 42));
       if (!fits(kind, tile, scale, s)) continue;
-      best = { kind, tile, scale };
+      best = { kind, tile, scale, rows: rowsFor(s.cells, tile, scale) };
       break;
     }
   }
-  return best ?? { kind: 'stack', tile: 8, scale: s.touch ? 1 : 0.8 };
+  return best ?? { kind: 'stack', tile: 8, scale: s.touch ? 1 : 0.8, rows: 2 };
 }
 
 /** Follows the size of the window. */
-export function useLayout(locals: number, rivals: number, touch: boolean): Layout {
-  const measure = () =>
-    arrange({ width: innerWidth, height: innerHeight, density: devicePixelRatio || 1, locals, rivals, touch });
+export function useLayout(who: Pick<Situation, 'locals' | 'rivals' | 'cells' | 'touch'>): Layout {
+  const { locals, rivals, cells, touch } = who;
+  const measure = () => arrange({ width: innerWidth, height: innerHeight, density: devicePixelRatio || 1, ...who });
   const [layout, setLayout] = useState(measure);
   useEffect(() => {
     const update = () => setLayout((old) => {
@@ -102,6 +109,6 @@ export function useLayout(locals: number, rivals: number, touch: boolean): Layou
     update();
     addEventListener('resize', update);
     return () => removeEventListener('resize', update);
-  }, [locals, rivals, touch]);
+  }, [locals, rivals, cells, touch]);
   return layout;
 }

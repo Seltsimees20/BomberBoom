@@ -1,7 +1,7 @@
-// Controls, volume, loadouts, game modes and username, remembered in this browser.
+// Controls, volume, weapons, game modes and username, remembered in this browser.
 
 import { audio } from '../audio/audio';
-import { DEFAULT_LOADOUT, LOADOUT_SIZE, MAX_LOCAL, WEAPONS } from '../game/constants';
+import { DEFAULT_ORDER, LOADOUT_SIZE, MAX_LOCAL, MAX_SLOTS, WEAPONS } from '../game/constants';
 import { MODES, isRules, type Rules } from '../game/modes';
 import type { PlayerKeys } from '../input/keyboard';
 import { Store } from './store';
@@ -17,8 +17,12 @@ export interface Controls {
 
 export interface Settings {
   controls: Controls;
-  /** For every player at this keyboard: the weapons they carry, in the order they switch through. */
-  loadouts: number[][];
+  /** For every player at this keyboard all weapons, the ones they want most first. Their loadout is
+   *  as many of them as there are slots, and they switch through it in this order. */
+  orders: number[][];
+  /** The last choice in a lobby of our own: whether loadouts are limited, and to how many weapons. */
+  limited: boolean;
+  slots: number;
   /** The game mode last picked in a lobby. */
   mode: number;
   /** What this player has made of each mode. Null: left as it comes. */
@@ -31,18 +35,25 @@ export interface Settings {
 
 export const DEFAULT_CONTROLS: Controls = {
   players: [
-    { up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD', action: 'Space', second: 'KeyF', prevWeapon: 'KeyQ', nextWeapon: 'KeyE' },
+    {
+      up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD',
+      action: 'Space', second: 'KeyF', take: 'KeyE', prevWeapon: 'KeyQ', nextWeapon: 'KeyR',
+    },
     {
       up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight',
-      action: 'Enter', second: 'Slash', prevWeapon: 'Comma', nextWeapon: 'Period',
+      action: 'Enter', second: 'Slash', take: 'Quote', prevWeapon: 'Comma', nextWeapon: 'Period',
     },
-    { up: 'KeyI', down: 'KeyK', left: 'KeyJ', right: 'KeyL', action: 'KeyU', second: 'KeyH', prevWeapon: 'KeyY', nextWeapon: 'KeyO' },
+    {
+      up: 'KeyI', down: 'KeyK', left: 'KeyJ', right: 'KeyL',
+      action: 'KeyU', second: 'KeyH', take: 'KeyN', prevWeapon: 'KeyY', nextWeapon: 'KeyO',
+    },
     {
       up: 'Numpad8', down: 'Numpad5', left: 'Numpad4', right: 'Numpad6',
-      action: 'Numpad0', second: 'NumpadDecimal', prevWeapon: 'Numpad7', nextWeapon: 'Numpad9',
+      action: 'Numpad0', second: 'NumpadDecimal', take: 'NumpadAdd', prevWeapon: 'Numpad7', nextWeapon: 'Numpad9',
     },
   ],
-  weapons: ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6'],
+  // There are more weapons than number keys.
+  weapons: WEAPONS.map((_, place) => (place < 10 ? `Digit${(place + 1) % 10}` : '')),
   buy: 'KeyB',
   pause: 'KeyP',
   mute: 'KeyM',
@@ -50,7 +61,9 @@ export const DEFAULT_CONTROLS: Controls = {
 
 const DEFAULTS: Settings = {
   controls: DEFAULT_CONTROLS,
-  loadouts: Array.from({ length: MAX_LOCAL }, () => DEFAULT_LOADOUT),
+  orders: Array.from({ length: MAX_LOCAL }, () => DEFAULT_ORDER),
+  limited: true,
+  slots: LOADOUT_SIZE,
   mode: 0,
   modes: MODES.map(() => null),
   muted: true,
@@ -65,11 +78,12 @@ const NEW = '?';
 
 export const ACTIONS = Object.keys(DEFAULT_CONTROLS.players[0]) as (keyof PlayerKeys)[];
 
-/** Earlier versions had no secondary fire. */
-const isKeys = (k: unknown): k is Omit<PlayerKeys, 'second'> & { second?: string } =>
+/** Earlier versions had no secondary fire, and nothing to take. */
+const LATER: string[] = ['second', 'take'];
+const isKeys = (k: unknown): k is Omit<PlayerKeys, 'second' | 'take'> & { second?: string; take?: string } =>
   typeof k === 'object' &&
   k !== null &&
-  ACTIONS.every((action) => action === 'second' || typeof (k as Record<string, unknown>)[action] === 'string');
+  ACTIONS.every((action) => LATER.includes(action) || typeof (k as Record<string, unknown>)[action] === 'string');
 
 const isVolume = (v: unknown): v is number => typeof v === 'number' && v >= 0 && v <= 1;
 
@@ -79,9 +93,12 @@ export function readControls(saved: Partial<Controls> | undefined): Controls {
   let controls: Controls = {
     players: DEFAULT_CONTROLS.players.map((keys, i) => {
       const own = saved?.players?.[i];
-      return isKeys(own) ? { ...own, second: key(own.second, NEW) } : keys;
+      if (!isKeys(own)) return keys;
+      // Before E took things, it was the next weapon.
+      const nextWeapon = i === 0 && own.take === undefined && own.nextWeapon === 'KeyE' ? NEW : own.nextWeapon;
+      return { ...own, nextWeapon, second: key(own.second, NEW), take: key(own.take, NEW) };
     }),
-    weapons: DEFAULT_CONTROLS.weapons.map((code, i) => key(saved?.weapons?.[i], code)),
+    weapons: DEFAULT_CONTROLS.weapons.map((code, i) => key(saved?.weapons?.[i], saved?.weapons ? NEW : code)),
     buy: key(saved?.buy, saved ? NEW : DEFAULT_CONTROLS.buy),
     pause: key(saved?.pause, DEFAULT_CONTROLS.pause),
     mute: key(saved?.mute, DEFAULT_CONTROLS.mute),
@@ -129,7 +146,9 @@ export const rulesOf = (mode: number) => settings.get().modes[mode] ?? MODES[mod
 export function readSettings(saved: Partial<Settings>): Settings {
   return {
     controls: readControls(saved.controls),
-    loadouts: readLoadouts(saved),
+    orders: readOrders(saved),
+    limited: typeof saved.limited === 'boolean' ? saved.limited : DEFAULTS.limited,
+    slots: isSlots(saved.slots) ? saved.slots : DEFAULTS.slots,
     mode: MODES[saved.mode ?? 0] ? (saved.mode ?? 0) : 0,
     modes: MODES.map((_, mode) => readRules(saved, mode)),
     muted: typeof saved.muted === 'boolean' ? saved.muted : DEFAULTS.muted,
@@ -147,19 +166,23 @@ function load(): Settings {
   }
 }
 
-/** At least one weapon, no more than fit, and none of them twice. */
-export const isLoadout = (value: unknown): value is number[] =>
+const isSlots = (value: unknown): value is number => Number.isInteger(value) && Number(value) >= 1 && Number(value) <= MAX_SLOTS;
+
+/** At least one weapon, and none of them twice. */
+export const isOrder = (value: unknown): value is number[] =>
   Array.isArray(value) &&
   value.length >= 1 &&
-  value.length <= LOADOUT_SIZE &&
   new Set(value).size === value.length &&
   value.every((weapon) => Number.isInteger(weapon) && weapon >= 0 && weapon < WEAPONS.length);
 
-/** Before there were loadouts, everybody at a keyboard shared one order of the ten weapons there
- *  were. Whoever had changed it keeps the ones they had put first. */
-function readLoadouts(saved: Partial<Settings> & { order?: unknown }) {
-  const order = Array.isArray(saved.order) && saved.order.some((weapon, i) => weapon !== i) ? saved.order.slice(0, LOADOUT_SIZE) : null;
-  return DEFAULTS.loadouts.map((usual, player) => [saved.loadouts?.[player], order].find(isLoadout) ?? usual);
+/** Earlier versions saved only the six weapons of the loadout, and before that one order of the first
+ *  ten weapons for everybody at a keyboard. What is missing comes after them. */
+function readOrders(saved: Partial<Settings> & { loadouts?: unknown[]; order?: unknown }) {
+  const shared = Array.isArray(saved.order) && saved.order.some((weapon, i) => weapon !== i) ? saved.order : null;
+  return DEFAULTS.orders.map((usual, player) => {
+    const own = [saved.orders?.[player], saved.loadouts?.[player], shared].find(isOrder) ?? [];
+    return [...own, ...usual.filter((weapon) => !own.includes(weapon))];
+  });
 }
 
 export type KeySlot =

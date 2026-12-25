@@ -4,9 +4,10 @@
 // simply a room that nobody else has joined.
 
 import { audio } from '../audio/audio';
-import { DEFAULT_LOADOUT, MAX_LOCAL, MAX_PLAYERS } from '../game/constants';
+import { MAX_LOCAL, MAX_PLAYERS, WEAPONS } from '../game/constants';
 import { MAPS } from '../game/maps';
 import type { Rules } from '../game/modes';
+import { slotsOf } from '../game/shop';
 import { fillTeams, teamSize } from '../game/teams';
 import type { DeathCause, Dir, GameEvent } from '../game/types';
 import { Keyboard, type PlayerKeys } from '../input/keyboard';
@@ -21,7 +22,7 @@ import { PROTOCOL, type FromGuest, type FromHost, type Room, type Seat } from '.
 import type { Session } from '../play/session';
 import { blinded } from '../play/sight';
 import { Crier, RoomList, type ListedRoom, type OpenRoom, type Place } from './search';
-import { allSlots, isLoadout, keyAt, rulesOf, settings } from './settings';
+import { allSlots, isOrder, keyAt, rulesOf, settings } from './settings';
 import { Store } from './store';
 import { loadNewerVersion } from './update';
 
@@ -108,8 +109,8 @@ interface GuestComputer {
   /** Identifies this connection attempt in the mail. */
   id: string;
   link: Link<FromGuest, FromHost>;
-  /** One for each of the players there. */
-  loadouts: number[][];
+  /** All weapons in the order that they want them, for each of the players there. */
+  orders: number[][];
   seated: boolean;
 }
 
@@ -181,7 +182,12 @@ class App {
       document.title = invite ? `${invite.from} invites you!` : arrival ? `${arrival} joined you!` : 'BomberBoom';
       this.mindRooms();
     });
-    settings.subscribe(() => this.sendLoadouts());
+    let { orders } = settings.get();
+    settings.subscribe(() => {
+      if (settings.get().orders === orders) return;
+      ({ orders } = settings.get());
+      this.sendOrders();
+    });
     setInterval(() => this.updatePings(), 2000);
     if (isTouch && 'wakeLock' in navigator) {
       addEventListener('pointerdown', () => (this.touched = performance.now()));
@@ -263,12 +269,12 @@ class App {
     this.state.update({ buying: null });
   }
 
-  /** What our players carry has changed: tell the game, on this computer or at the host. */
-  private sendLoadouts() {
-    const { loadouts } = settings.get();
+  /** What our players want to carry has changed: tell the game, on this computer or at the host. */
+  private sendOrders() {
+    const { orders } = settings.get();
     const { session } = this.s;
-    this.uplink?.link.send({ t: 'loadouts', loadouts });
-    if (session instanceof HostSession) session.setLoadouts(0, loadouts);
+    this.uplink?.link.send({ t: 'orders', orders });
+    if (session instanceof HostSession) session.setOrders(0, orders);
   }
 
   // --- Username ---------------------------------------------------------------
@@ -341,7 +347,7 @@ class App {
 
   private makeRoom(open: boolean) {
     this.removed.clear();
-    const { mode } = settings.get();
+    const { mode, limited, slots } = settings.get();
     const room: Room = {
       host: this.username,
       code: code(),
@@ -351,6 +357,8 @@ class App {
       teams: 0,
       friendlyFire: false,
       teamWins: [],
+      limited,
+      slots,
       playing: false,
       seats: [],
       lineup: [],
@@ -385,9 +393,15 @@ class App {
     for (const g of this.guests.values()) if (g.seated) g.link.send({ t: 'room', room });
   }
 
-  changeRoom(change: Partial<Pick<Room, 'map' | 'mode' | 'rules' | 'open' | 'friendlyFire'>>) {
+  changeRoom(change: Partial<Pick<Room, 'map' | 'mode' | 'rules' | 'open' | 'friendlyFire' | 'limited' | 'slots'>>) {
     if (!this.s.room || !this.isHost) return;
     this.setRoom({ ...this.s.room, ...change });
+  }
+
+  /** How many weapons everybody can carry, also for the next time. */
+  changeSlots(change: Partial<Pick<Room, 'limited' | 'slots'>>) {
+    settings.update(change);
+    this.changeRoom(change);
   }
 
   pickMode(mode: number) {
@@ -622,11 +636,11 @@ class App {
     this.endSession();
     room = { ...room, map: map ?? room.map, playing: true, lineup: room.seats.map((seat) => seat.id) };
 
-    const loadoutOf = (seat: Seat) => {
+    const orderOf = (seat: Seat) => {
       const player = room.seats.filter((other) => other.computer === seat.computer).indexOf(seat);
-      return (this.guests.get(seat.computer)?.loadouts ?? settings.get().loadouts)[player] ?? DEFAULT_LOADOUT;
+      return (this.guests.get(seat.computer)?.orders ?? settings.get().orders)[player];
     };
-    const slotsOf = (computer: number) => room.seats.flatMap((seat, slot) => (seat.computer === computer ? [slot] : []));
+    const playersAt = (computer: number) => room.seats.flatMap((seat, slot) => (seat.computer === computer ? [slot] : []));
     this.round = (this.round + 1) & 255;
     const session = new HostSession({
       round: this.round,
@@ -635,21 +649,22 @@ class App {
       seats: room.seats.map((seat) => ({
         name: seat.name,
         team: seat.team,
-        loadout: loadoutOf(seat),
+        order: orderOf(seat),
         // Whoever has a keyboard to themselves gets the arrow keys to look around with.
-        freeLook: slotsOf(seat.computer).length === 1,
+        freeLook: playersAt(seat.computer).length === 1,
       })),
       teams: room.teams,
       friendlyFire: room.friendlyFire,
       online: room.seats.some((seat) => seat.computer !== 0),
-      mine: slotsOf(0),
+      slots: slotsOf(room),
+      mine: playersAt(0),
       seed: Math.floor(Math.random() * 2 ** 31),
-      keys: (index) => this.readKeys(index, slotsOf(0).length === 1),
+      keys: (index) => this.readKeys(index, playersAt(0).length === 1),
       onEvent: this.show,
       onEnd: (winner) => this.countWin(winner),
     });
     this.setRoom(room);
-    for (const g of this.guests.values()) if (g.seated) session.addGuest(g.number, g.link, slotsOf(g.number));
+    for (const g of this.guests.values()) if (g.seated) session.addGuest(g.number, g.link, playersAt(g.number));
     this.attach(session);
   }
 
@@ -681,7 +696,7 @@ class App {
   /** Someone alone at a keyboard walks with the first set of keys and looks with the second. */
   private readKeys(index: number, alone: boolean) {
     const { players, weapons } = settings.get().controls;
-    const picks = index === 0 ? weapons.map((key, place) => [key, `pick ${place}`]) : [];
+    const picks = index === 0 ? WEAPONS.map((_, place) => [weapons[place], `pick ${place}`].filter(Boolean)) : [];
     if (alone) return this.keyboard.sampleFreeLook(players[0], players[1], picks);
     return this.keyboard.sample([players[index]], picks);
   }
@@ -982,7 +997,7 @@ class App {
       },
       onClose: () => this.dropGuest(number),
     });
-    this.guests.set(number, { number, name, id: mail.id, link, loadouts: [], seated: false });
+    this.guests.set(number, { number, name, id: mail.id, link, orders: [], seated: false });
     for (const s of [mail.s, ...(this.early.get(mail.id) ?? [])]) link.signal(s);
   }
 
@@ -1007,10 +1022,10 @@ class App {
     const guest = this.guests.get(number);
     if (!guest || !room) return;
     if (message.t === 'bye') this.dropGuest(number);
-    else if (message.t === 'loadouts') {
-      if (!Array.isArray(message.loadouts) || !message.loadouts.every(isLoadout)) return;
-      guest.loadouts = message.loadouts;
-      if (this.s.session instanceof HostSession) this.s.session.setLoadouts(number, guest.loadouts);
+    else if (message.t === 'orders') {
+      if (!Array.isArray(message.orders) || !message.orders.every(isOrder)) return;
+      guest.orders = message.orders;
+      if (this.s.session instanceof HostSession) this.s.session.setOrders(number, guest.orders);
     } else if (message.t === 'team') {
       const seat = room.seats.find((other) => other.id === message.seat && other.computer === number);
       if (seat) this.changeTeam(seat, message.team);
@@ -1098,7 +1113,7 @@ class App {
     switch (message.t) {
       case 'welcome':
         this.state.update({ room: message.room, me: message.you, joining: null, screen: 'lobby' });
-        this.sendLoadouts();
+        this.sendOrders();
         break;
       case 'room':
         this.state.update({ room: message.room });

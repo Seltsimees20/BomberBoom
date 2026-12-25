@@ -1,9 +1,11 @@
 // Buttons for phones and tablets: a pad to walk with, one to look and aim with, and in between
-// fire and switching weapons.
+// fire, switching weapons, setting off C4 and taking things.
 
 import { useRef, type PointerEvent, type ReactNode } from 'react';
 import { app } from '../app/app';
+import { WEAPONS } from '../game/constants';
 import type { PlayerKeys } from '../input/keyboard';
+import { ICONS } from '../render/sprites';
 import { Glyph } from './Glyph';
 import { Icon } from './parts';
 
@@ -11,56 +13,53 @@ export { isTouch } from '../input/touch';
 
 type Way = 'up' | 'down' | 'left' | 'right';
 
-/** Fire, and the previous and next weapon. `flat` puts them side by side, to save height. Whoever
- *  carries C4 also gets a button to set it off. */
-export function FireButtons({ flat, c4 }: { flat?: boolean; c4: boolean }) {
-  const change = flat ? (c4 ? 'h-[38px] w-8' : 'h-20 w-8') : 'size-9';
-  const previous = (
-    <Press key="previous" action="prevWeapon" label="Previous weapon" className={change}>
-      {'<'}
-    </Press>
-  );
-  const next = (
-    <Press key="next" action="nextWeapon" label="Next weapon" className={change}>
-      {'>'}
-    </Press>
-  );
-  const fire = (
-    <Press
-      key="fire"
-      action="action"
-      label="Fire"
-      className={`w-20 max-w-[21vw] !border-red-900 !bg-red-700 text-xs ${c4 && !flat ? 'h-14' : 'h-20'}`}
-    >
-      Fire
-    </Press>
-  );
-  const second = c4 && (
-    <Press key="second" action="second" label="Set off C4" className={`grid place-items-center ${flat ? 'h-20 w-8' : 'h-9 w-20 max-w-[21vw]'}`}>
-      <Icon name="c4" className="size-6" />
-    </Press>
-  );
-  return flat ? (
-    <div className="flex shrink-0 gap-1">
-      {c4 ? (
-        <div className="grid gap-1">
-          {previous}
-          {next}
-        </div>
-      ) : (
-        previous
+interface FireButtonsProps {
+  /** Side by side, to save height. */
+  flat?: boolean;
+  /** There is C4 to set off, or to put down first. */
+  c4: boolean;
+  /** What lies here to be taken, if anything. Undefined: there never is, because everybody has everything. */
+  offer?: number | null;
+}
+
+/** Every button stays where it is, whether there is something to do for it or not: thumbs do not look. */
+export function FireButtons({ flat, c4, offer }: FireButtonsProps) {
+  const small = flat ? 'h-[38px] w-8' : 'h-9 min-w-0 flex-1';
+  const pairs = [
+    <>
+      <Press action="prevWeapon" label="Previous weapon" className={small}>
+        {'<'}
+      </Press>
+      <Press action="nextWeapon" label="Next weapon" className={small}>
+        {'>'}
+      </Press>
+    </>,
+    <>
+      <Press action="second" label="Set off C4" className={`grid place-items-center ${small} ${c4 ? '' : 'opacity-40'}`}>
+        <Icon name="c4" className="size-6" />
+      </Press>
+      {offer !== undefined && (
+        <Press
+          action="take"
+          label={offer === null ? 'Take' : `Take ${WEAPONS[offer].name}`}
+          className={`grid place-items-center ${small} ${offer === null ? 'opacity-40' : '!border-yellow-600 !bg-yellow-500'}`}
+        >
+          {offer === null ? <Glyph name="take" className="size-4" /> : <Icon name={ICONS[offer]} className="size-6" />}
+        </Press>
       )}
-      {fire}
-      {second || next}
+    </>,
+  ].map((pair, i) => (
+    <div key={i} className={`flex gap-1 ${flat ? 'flex-col' : 'w-full'}`}>
+      {pair}
     </div>
-  ) : (
-    <div className={`grid shrink-0 justify-items-center ${c4 ? 'gap-1' : 'gap-2'}`}>
-      <div className="flex w-full justify-between">
-        {previous}
-        {next}
-      </div>
-      {fire}
-      {second}
+  ));
+  return (
+    <div className={`flex shrink-0 gap-1 ${flat ? '' : 'w-20 max-w-[21vw] flex-col'}`}>
+      {pairs[0]}
+      <Press action="action" label="Fire" className={`!border-red-900 !bg-red-700 text-xs ${flat ? 'h-20 w-20' : 'h-16'}`}>
+        Fire
+      </Press>
+      {pairs[1]}
     </div>
   );
 }

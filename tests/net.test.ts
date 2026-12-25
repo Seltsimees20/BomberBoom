@@ -2,9 +2,10 @@
 // connection with delay, jitter and packet loss, and checks that everybody sees the same game.
 
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_LOADOUT, WEAPON } from '../src/game/constants';
+import { DEFAULT_ORDER, WEAPON, WEAPONS } from '../src/game/constants';
 import { MAPS, isBorder } from '../src/game/maps';
-import { BTN_FIRE, BTN_NEXT, BTN_SECOND, BTN_STEP, FLOOR, ShotKind, WALL, brick, btnElse, btnLook, btnTile, btnWeapon, type Dir, type GameEvent } from '../src/game/types';
+import { trade } from '../src/game/shop';
+import { BTN_FIRE, BTN_NEXT, BTN_SECOND, BTN_STEP, BTN_TAKE, FLOOR, ShotKind, WALL, brick, btnElse, btnLook, btnTile, btnWeapon, type Dir, type GameEvent } from '../src/game/types';
 import { decodeKeys, decodeSnapshot, encodeKeys, encodeSnapshot } from '../src/net/packets';
 import { GuestSession } from '../src/play/guest';
 import { HostSession } from '../src/play/host';
@@ -34,7 +35,7 @@ function player(seed: number, fire = 0.03) {
       dir = any() | btnElse(any()) | btnLook(any());
       left = 5 + Math.floor(rnd() * 40);
     }
-    return dir | (rnd() < 0.1 ? BTN_STEP : 0) | (rnd() < 0.1 ? btnTile(Math.floor(rnd() * 540)) : 0) | (rnd() < fire ? BTN_FIRE : 0) | (rnd() < fire / 2 ? (rnd() < 0.5 ? BTN_NEXT : btnWeapon(Math.floor(rnd() * 12))) : 0) | (rnd() < fire / 9 ? BTN_SECOND : 0);
+    return dir | (rnd() < 0.1 ? BTN_STEP : 0) | (rnd() < 0.1 ? btnTile(Math.floor(rnd() * 540)) : 0) | (rnd() < fire ? BTN_FIRE : 0) | (rnd() < fire / 2 ? (rnd() < 0.5 ? BTN_NEXT : btnWeapon(Math.floor(rnd() * 12))) : 0) | (rnd() < fire / 9 ? BTN_SECOND : 0) | (rnd() < fire ? BTN_TAKE : 0);
   };
 }
 
@@ -55,7 +56,7 @@ class Table {
     count: number,
     private net: Conditions,
     keys: (slot: number) => () => number,
-    options: { map?: string; mode?: string; seed?: number; freeLook?: (slot: number) => boolean; loadout?: number[]; teams?: number; friendlyFire?: boolean } = {},
+    options: { map?: string; mode?: string; seed?: number; freeLook?: (slot: number) => boolean; order?: number[]; slots?: number; teams?: number; friendlyFire?: boolean } = {},
   ) {
     this.rnd = random(options.seed ?? 5);
     const hostKeys = keys(0);
@@ -67,12 +68,13 @@ class Table {
       seats: Array.from({ length: count }, (_, i) => ({
         name: `P${i}`,
         freeLook: (options.freeLook ?? ((slot) => slot % 3 !== 2))(i),
-        loadout: options.loadout ?? PEACEFUL,
+        order: options.order ?? PEACEFUL,
         team: options.teams && i % options.teams,
       })),
       teams: options.teams,
       friendlyFire: options.friendlyFire,
       online: true,
+      slots: options.slots ?? EVERYTHING.length,
       mine: [0],
       seed: options.seed ?? 5,
       keys: () => hostKeys(),
@@ -154,11 +156,13 @@ const NETWORKS: Record<string, Conditions> = {
 
 describe('packets', () => {
   it('survive the trip', () => {
-    const ticks = [{ seq: 70000, view: -3, btns: [1, 32767] }, { seq: 70001, view: 123456, btns: [btnTile(539) | 32767, btnTile(0) | 9 | BTN_SECOND] }, { seq: 70002, view: 1, btns: [BTN_SECOND | 1, 0] }];
+    const ticks = [{ seq: 70000, view: -3, btns: [1, 32767] }, { seq: 70001, view: 123456, btns: [btnTile(539) | 32767, btnTile(0) | 9 | BTN_SECOND] }, { seq: 70002, view: 1, btns: [BTN_SECOND | BTN_TAKE | 1, BTN_TAKE] }];
     expect(decodeKeys(encodeKeys(3, ticks))).toEqual({ round: 3, ticks });
 
-    const w = world(8, { mode: 'Infinite' });
+    const w = world(8, { mode: 'Infinite', online: true });
     w.tick = -17;
+    w.players[5].loadout = [12, 0, 5];
+    w.players[5].swapped = true;
     Object.assign(w.players[5], { x: 12.34567, y: 3.3333, tx: 13, ty: 3, moving: true, dir: 4, aiming: true, ax: 29, ay: 17, weapon: 9, turnWait: 6 });
     w.players[2].alive = false;
     w.bombs.push({ id: 99999, x: 4.25, y: 6.5, range: 1, owner: 0, fuse: 9, hot: false, adrift: true });
@@ -166,35 +170,47 @@ describe('packets', () => {
     expect([s.round, s.tick, s.ack, s.sent]).toEqual([3, -17, 5, 77]);
     expect(s.players).toHaveLength(8);
     expect(s.players[5].x).toBeCloseTo(12.34567, 2);
-    const { slot, x, y, tx, ty, weapon, ammo, aiming, ax, ay, moving, dir, turnWait } = w.players[5];
-    expect(s.own[0]).toMatchObject({ slot, x, y, tx, ty, weapon, ammo, aiming, ax, ay, moving, dir, turnWait, alive: true });
+    const { slot, x, y, tx, ty, weapon, ammo, loadout, aiming, ax, ay, moving, dir, turnWait } = w.players[5];
+    expect(s.own[0]).toMatchObject({ slot, x, y, tx, ty, weapon, ammo, loadout, aiming, ax, ay, moving, dir, turnWait, alive: true, swapped: true });
+    expect([s.own[1].loadout, s.own[1].swapped]).toEqual([EVERYTHING, false]);
     expect(s.own[1].alive).toBe(false);
     expect(s.bombs.get(99999)).toEqual({ x: 4.25, y: 6.5 });
   });
 });
 
 describe('online games', () => {
-  for (const [name, net] of Object.entries(NETWORKS)) {
+  const games = Object.entries(NETWORKS).flatMap(([name, net]) => [
+    { name, net, options: { map: 'Crossroads', seed: 3 } },
+    // With few slots they take things from the floor and put others down all the time.
+    { name: `${name}, with three slots`, net, options: { map: 'The Quarry', seed: 8, order: DEFAULT_ORDER, slots: 3 } },
+  ]);
+  for (const { name, net, options } of games) {
     it(`everyone ends up with the same game: ${name}`, () => {
       const table = new Table(8, net, (slot) => {
         const keys = player(slot * 31 + 7);
         return () => (table.now < 31_000 ? keys() : 0);
-      }, { map: 'Crossroads', seed: 3 });
+      }, options);
       table.play(38);
       const { world: w } = table.host;
       expect(w.tick).toBeGreaterThan(1500);
+      if ('slots' in options) {
+        const taken = table.hostEvents.filter((e) => e[0] === 'item-' && !DEFAULT_ORDER.slice(0, 3).includes(e[4]) && e[4] < WEAPONS.length);
+        expect(taken.length).toBeGreaterThan(3);
+      }
       expect(table.guests).toHaveLength(7);
       for (const g of table.guests) {
         const seen = g as any;
         expect([...seen.tiles]).toEqual([...w.tiles]);
-        expect(seen.items.map((i: any) => i.id).sort()).toEqual(w.items.map((i) => i.id).sort());
+        const byId = (a: { id: number }, b: { id: number }) => a.id - b.id;
+        expect(seen.items.toSorted(byId)).toEqual(w.items.toSorted(byId));
         expect(seen.bombs.map((b: any) => [b.id, b.x, b.y])).toEqual(w.bombs.map((b) => [b.id, b.x, b.y]));
         expect(seen.alive).toEqual(w.players.map((p) => p.alive));
         expect(seen.winner).toBe(w.winner);
         expect(seen.shots.size).toBe(w.shots.length);
       expect(seen.charges.map((c: any) => [c.id, c.x, c.y, c.owner])).toEqual(w.charges.map((c) => [c.id, c.x, c.y, c.owner]));
         const me = seen.own[0].player;
-        if (me.alive) expect([me.x, me.y, me.ammo]).toEqual([w.players[me.slot].x, w.players[me.slot].y, w.players[me.slot].ammo]);
+        const host = w.players[me.slot];
+        if (me.alive) expect([me.x, me.y, me.ammo, me.loadout, me.weapon, me.swapped]).toEqual([host.x, host.y, host.ammo, host.loadout, host.weapon, host.swapped]);
       }
     });
   }
@@ -269,10 +285,10 @@ describe('online games', () => {
 
   it.each([
     ['without teams', {}],
-    ['with the kamikaze', { loadout: EVERYTHING }],
-    ['with what everybody carries at first', { loadout: DEFAULT_LOADOUT }],
+    ['with the kamikaze', { order: EVERYTHING }],
+    ['with what everybody carries at first', { order: DEFAULT_ORDER, slots: 6 }],
     ['in teams', { teams: 2 }],
-    ['in teams with friendly fire and the kamikaze', { teams: 2, friendlyFire: true, loadout: EVERYTHING }],
+    ['in teams with friendly fire and the kamikaze', { teams: 2, friendlyFire: true, order: EVERYTHING }],
   ])('what you saw is what happened: deaths on your screen match the host, %s', (_, options) => {
     let shown = 0;
     let wrong = 0;
@@ -332,25 +348,68 @@ describe('online games', () => {
     expect(Math.max(...table.corrections)).toBeLessThan(0.05);
   });
 
-  it('the buy menu works for guests: at once in buy time, and everybody sees the same', () => {
-    const table = new Table(3, NETWORKS['across Europe on wifi'], () => () => 0, { map: 'Empty Box', loadout: DEFAULT_LOADOUT });
+  it('the buy menu works for guests: at once in buy time, and not after it', () => {
+    const table = new Table(3, NETWORKS['across Europe on wifi'], () => () => 0, { map: 'Empty Box', order: DEFAULT_ORDER, slots: 6 });
     table.play(2);
     const g = table.guests.find((other) => (other as any).own[0].player.slot === 1)!;
-    const carried = () => [table.host.world.players[1].loadout, ...table.guests.map((other) => other.hud().players[1].loadout)];
+    const carried = () => [table.host.world.players[1].loadout, g.hud().players[1].loadout];
+    const usual = DEFAULT_ORDER.slice(0, 6);
     expect(g.hud().buyTime).toBe(10);
-    const next = [WEAPON.kamikaze, ...DEFAULT_LOADOUT.slice(1)];
-    table.host.setLoadouts(1, [next]);
+    expect(carried()).toEqual([usual, usual]);
+    const order = trade(DEFAULT_ORDER, WEAPON.bomb, WEAPON.kamikaze);
+    const next = order.slice(0, 6);
+    table.host.setOrders(1, [order]);
     table.play(0.5);
-    expect(carried()).toEqual([next, next, next]);
-    expect((g as any).own[0].player.loadout).toEqual(next);
+    expect(carried()).toEqual([next, next]);
     expect(g.hud().players[1].weapon).toBe(WEAPON.gun); // the bomb it had in hand is gone
-    expect(g.hud().players[0].loadout).toEqual(DEFAULT_LOADOUT);
+    expect(table.host.world.players[0].loadout).toEqual(usual);
     table.play(10);
     expect([g.hud().buyTime, table.host.hud().buyTime]).toEqual([0, 0]);
-    table.host.setLoadouts(1, [DEFAULT_LOADOUT]);
-    table.host.setLoadouts(9, [DEFAULT_LOADOUT]); // somebody who is not there
+    table.host.setOrders(1, [DEFAULT_ORDER]);
+    table.host.setOrders(9, [DEFAULT_ORDER]); // somebody who is not there
     table.play(0.5);
-    expect(carried()).toEqual([next, next, next]);
+    expect(carried()).toEqual([next, next]);
+  });
+
+  it.each(Object.entries(NETWORKS))('a guest takes something from the floor at once, and the host agrees: %s', (_, net) => {
+    let press = 0;
+    const table = new Table(3, net, (slot) => () => {
+      if (slot !== 1) return 0;
+      const btn = press;
+      press = 0;
+      return btn;
+    }, { map: 'Empty Box', order: DEFAULT_ORDER, slots: 6 });
+    table.play(3);
+    const g = table.guests.find((other) => (other as any).own[0].player.slot === 1)!;
+    const w = table.host.world;
+    const [, p] = w.players;
+    const me = () => g.hud().players[1];
+    expect(me().offer).toBeNull();
+    // Something falls on the floor right where the guest stands.
+    const here = at(Math.round(p.x), Math.round(p.y));
+    const drop = (kind: number) => {
+      w.items.push({ id: w.nextId, i: here, kind, n: 1 });
+      (table.host as any).publish([['item', w.nextId++, here, kind, 1]]);
+      table.play(1);
+    };
+    drop(WEAPON.carpet);
+    expect(me().offer).toEqual({ i: here, kind: WEAPON.carpet, instead: WEAPON.bomb });
+    press = BTN_TAKE;
+    table.play(0.034); // two refreshes of the screen
+    expect([me().weapon, me().ammo[WEAPON.carpet], me().loadout[0]]).toEqual([WEAPON.carpet, 1, WEAPON.carpet]);
+    expect(p.weapon).toBe(WEAPON.bomb); // the host has not even heard of it
+    const weapons = new Set<number>();
+    table.play(2, () => weapons.add(me().weapon));
+    expect([...weapons]).toEqual([WEAPON.carpet]); // it never goes back and forth
+    expect([p.weapon, p.loadout, p.swapped]).toEqual([WEAPON.carpet, me().loadout, true]);
+    expect(me().swapped).toBe(true);
+    // What they put down is there for everybody.
+    for (const other of table.guests) expect((other as any).items).toEqual(w.items);
+    expect(w.items).toEqual([{ id: expect.any(Number), i: here, kind: WEAPON.bomb, n: 1 }]);
+    expect(me().offer).toEqual({ i: here, kind: WEAPON.bomb, instead: WEAPON.carpet });
+    press = BTN_TAKE;
+    table.play(2);
+    expect([p.weapon, me().weapon, p.loadout]).toEqual([WEAPON.bomb, WEAPON.bomb, DEFAULT_ORDER.slice(0, 6)]);
   });
 
   it('carries on when a guest leaves, and lets a late guest watch', () => {

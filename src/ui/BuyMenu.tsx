@@ -1,20 +1,32 @@
-// The buy menu: all weapons in five columns, and the six slots to put them in. Everything works with
-// clicks, and quickly with number keys: the column, the weapon, and if need be the slot.
+// The buy menu: all weapons in five columns, and the slots of the loadout below them. Two weapons that
+// are clicked one after the other trade places. That also goes with number keys: the column, the
+// weapon, and then the slot.
 
-import { useEffect, useState, type DragEvent } from 'react';
+import { useEffect, useState, type CSSProperties, type DragEvent } from 'react';
 import { app } from '../app/app';
 import { settings } from '../app/settings';
 import { useStore } from '../app/store';
-import { DEFAULT_LOADOUT, INFINITE, LOADOUT_SIZE, MAX_LOCAL, PLAYER_COLORS, WEAPONS } from '../game/constants';
+import { DEFAULT_ORDER, INFINITE, MAX_LOCAL, PLAYER_COLORS, WEAPONS, isOnlineOnly } from '../game/constants';
+import { loadoutFor } from '../game/engine';
 import { MODES } from '../game/modes';
-import { ABOUT, SHOP, putIn, toLoadout, toSlots, type Slots } from '../game/shop';
+import { ABOUT, SHOP, slotsOf, trade } from '../game/shop';
 import { keyName } from '../input/keyboard';
+import { HostSession } from '../play/host';
 import type { Session } from '../play/session';
 import { ICONS } from '../render/sprites';
 import { startsOf } from './Players';
 import { isTouch } from './TouchPad';
 import { Button, Face, Icon, Unlimited } from './parts';
 import { useWindowScale } from './screen';
+
+/** What each player at this computer starts with, in this room or else in one of their own. */
+export function useLoadouts() {
+  const { orders, limited, slots } = useStore(settings);
+  const { room, session } = useStore(app.state);
+  const online = session instanceof HostSession ? session.world.online : !room || room.host !== '';
+  const { rules } = room ?? MODES[0];
+  return { online, loadouts: orders.map((order) => loadoutFor(order, { slots: slotsOf(room ?? { limited, slots }), online, rules })) };
+}
 
 export function BuyMenu() {
   const { buying } = useStore(app.state);
@@ -45,7 +57,7 @@ function useRound(session: Session | null, player: number, loadout: number[]) {
     const { buyTime, winner, players } = session.hud();
     const mine = players.filter((p) => p.mine)[player];
     if (!mine || winner !== null) return null;
-    return { buyTime, isUsed: mine.loadout.join() === loadout.join() };
+    return { buyTime: mine.swapped && players.length > 1 ? 0 : buyTime, isUsed: mine.loadout.join() === loadout.join() };
   };
   const [round, setRound] = useState(read);
   const text = JSON.stringify(round);
@@ -60,58 +72,42 @@ function useRound(session: Session | null, player: number, loadout: number[]) {
 }
 
 function Shop({ player }: { player: number }) {
-  const { loadouts, controls } = useStore(settings);
+  const { orders, controls } = useStore(settings);
   const { room, me, session } = useStore(app.state);
-  const [slots, setSlots] = useState<Slots>(() => toSlots(loadouts[player]));
-  /** A weapon that waits for one of six full slots, and a column picked with its number key. */
-  const [waiting, setWaiting] = useState<number | null>(null);
+  const { loadouts, online } = useLoadouts();
+  const order = orders[player];
+  const loadout = loadouts[player];
+  const isLimited = !room || room.limited;
+  /** The first of two weapons that are to trade places, and a column picked with its number key. */
+  const [chosen, setChosen] = useState<number | null>(null);
   const [column, setColumn] = useState<number | null>(null);
   const [seen, setSeen] = useState<number | null>(null);
-  const [dragging, setDragging] = useState<{ weapon: number; from: number | null } | null>(null);
-  const round = useRound(session, player, toLoadout(slots));
-  const count = toLoadout(slots).length;
+  const [dragging, setDragging] = useState<number | null>(null);
+  const round = useRound(session, player, loadout);
   const { start } = room?.rules ?? MODES[0].rules;
+  const isIn = (weapon: number) => loadout.includes(weapon);
 
   const seats = room?.seats.filter((seat) => seat.computer === me) ?? [];
   const people = seats.length > 0 ? seats.map((seat) => ({ name: seat.name, color: startsOf(room!)[room!.seats.indexOf(seat)].color })) : null;
   const tabs = people ?? Array.from({ length: isTouch ? 1 : MAX_LOCAL }, (_, i) => ({ name: `Player ${i + 1}`, color: PLAYER_COLORS[i] }));
 
-  const save = (next: Slots) => {
-    setSlots(next);
-    setWaiting(null);
-    settings.update({ loadouts: loadouts.map((old, i) => (i === player ? toLoadout(next) : old)) });
+  const save = (next: number[]) => {
+    setChosen(null);
+    settings.update({ orders: orders.map((old, i) => (i === player ? next : old)) });
   };
-  /** Takes a weapon, or puts it back. With all slots full it has to wait until one is chosen. */
   const pick = (weapon: number) => {
     app.click();
     setSeen(weapon);
-    const at = slots.indexOf(weapon);
-    const free = slots.indexOf(null);
-    if (at >= 0) {
-      if (count > 1) save(putIn(slots, at, null));
-    } else if (free >= 0) save(putIn(slots, free, weapon));
-    else setWaiting(waiting === weapon ? null : weapon);
+    if (chosen === weapon || (!online && isOnlineOnly(weapon))) setChosen(null);
+    else if (chosen !== null && (isIn(chosen) || isIn(weapon))) save(trade(order, chosen, weapon));
+    else setChosen(weapon);
   };
-  const pickSlot = (place: number) => {
-    app.click();
-    if (waiting !== null) save(putIn(slots, place, waiting));
-    else if (slots[place] !== null && count > 1) save(putIn(slots, place, null));
-  };
-  const drop = (e: DragEvent, place: number) => {
-    e.preventDefault();
-    if (!dragging) return;
-    const { weapon, from } = dragging;
-    const old = slots[place];
-    const at = from ?? slots.indexOf(weapon);
-    save(putIn(at >= 0 ? putIn(slots, at, old) : slots, place, weapon));
-    setDragging(null);
-  };
-  const drag = (weapon: number, from: number | null) => ({
-    draggable: !isTouch,
+  const drag = (weapon: number) => ({
+    draggable: !isTouch && (online || !isOnlineOnly(weapon)),
     onDragStart: (e: DragEvent) => {
       e.dataTransfer.effectAllowed = 'move';
       e.dataTransfer.setData('text/plain', WEAPONS[weapon].name);
-      setDragging({ weapon, from });
+      setDragging(weapon);
       setSeen(weapon);
     },
     onDragEnd: () => setDragging(null),
@@ -119,10 +115,11 @@ function Shop({ player }: { player: number }) {
 
   useEffect(() => {
     const press = (e: KeyboardEvent) => {
-      const digit = Number(/^(?:Digit|Numpad)([1-9])$/.exec(e.code)?.[1] ?? 0);
-      if (!digit || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
-      if (waiting !== null) {
-        if (digit <= LOADOUT_SIZE) pickSlot(digit - 1);
+      const key = /^(?:Digit|Numpad)([0-9])$/.exec(e.code)?.[1];
+      if (!key || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+      const digit = Number(key) || 10;
+      if (chosen !== null && !isIn(chosen)) {
+        if (loadout[digit - 1] !== undefined) pick(loadout[digit - 1]);
       } else if (column === null) {
         if (SHOP[digit - 1]) setColumn(digit - 1);
       } else {
@@ -135,7 +132,8 @@ function Shop({ player }: { player: number }) {
     return () => removeEventListener('keydown', press);
   });
 
-  const about = waiting ?? seen;
+  // On a phone, more than seven slots take two rows.
+  const rows = (perRow: number) => `repeat(${Math.ceil(loadout.length / Math.ceil(loadout.length / perRow))}, minmax(0, 1fr))`;
   return (
     <div className="@container border-4 border-gray-700 bg-gray-900 p-2.5 sm:p-4 short:p-2">
       <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 sm:gap-x-5 short:mb-1.5">
@@ -166,7 +164,7 @@ function Shop({ player }: { player: number }) {
           </span>
         )}
         <span className="ml-auto flex gap-2">
-          <Button className="short:!py-1" onClick={() => save(toSlots(DEFAULT_LOADOUT))}>
+          <Button className="short:!py-1" onClick={() => save(DEFAULT_ORDER)}>
             Reset
           </Button>
           <Button look="go" className="short:!py-1" onClick={() => app.closeBuyMenu()}>
@@ -184,7 +182,7 @@ function Shop({ player }: { player: number }) {
             </h3>
             <div className="grid grid-cols-3 gap-1.5 @2xl:grid-cols-1 short:gap-1">
               {weapons.map((weapon, i) => {
-                const place = slots.indexOf(weapon);
+                const place = loadout.indexOf(weapon);
                 const amount = start[weapon];
                 return (
                   <button
@@ -195,13 +193,15 @@ function Shop({ player }: { player: number }) {
                     onPointerEnter={() => setSeen(weapon)}
                     onFocus={() => setSeen(weapon)}
                     onClick={() => pick(weapon)}
-                    {...drag(weapon, null)}
+                    {...drag(weapon)}
                     className={`relative grid h-[88px] justify-items-center gap-1.5 border-4 pt-2.5 pb-2 text-[10px] leading-3 @max-[850px]:text-[8px] @max-[850px]:tracking-tighter short:h-14 short:gap-0.5 short:pt-1.5 short:pb-1 short:text-[8px] short:leading-2 ${
-                      waiting === weapon
-                        ? 'border-yellow-300 bg-yellow-400/30 text-white'
+                      chosen === weapon
+                        ? 'border-yellow-300 bg-yellow-400/40 text-white'
                         : place >= 0
                           ? 'border-yellow-600 bg-yellow-500/15 text-yellow-100 hover:bg-yellow-500/25'
-                          : 'border-gray-700 bg-gray-800 text-gray-200 hover:border-gray-500'
+                          : online || !isOnlineOnly(weapon)
+                            ? 'border-gray-700 bg-gray-800 text-gray-200 hover:border-gray-500'
+                            : 'border-gray-700 bg-gray-800 text-gray-200 opacity-40'
                     }`}
                   >
                     {column === c && <span className="absolute top-1.5 left-2 text-yellow-400">{i + 1}</span>}
@@ -220,37 +220,54 @@ function Shop({ player }: { player: number }) {
       {/* Stays in view on a phone, where the rest has to be scrolled. */}
       <div className="sticky bottom-0 bg-gray-900 pb-1">
         <p className="my-3 grid min-h-8 content-center text-[10px] leading-4 text-gray-300 short:my-1 short:min-h-6 short:text-[8px] short:leading-3" role="status">
-          {waiting !== null ? (
-            <span className="text-yellow-200">{`All ${LOADOUT_SIZE} slots are full. Click the slot where ${WEAPONS[waiting].name} should go.`}</span>
-          ) : about !== null ? (
+          {chosen !== null ? (
+            <span className="text-yellow-200">
+              {isIn(chosen) ? `Click the weapon that should trade places with ${WEAPONS[chosen].name}.` : `Click the slot where ${WEAPONS[chosen].name} should go.`}
+            </span>
+          ) : seen !== null ? (
             <span>
-              <span className="text-yellow-200">{`${WEAPONS[about].name}: `}</span>
-              {ABOUT[WEAPONS[about].id]}
+              <span className="text-yellow-200">{`${WEAPONS[seen].name}: `}</span>
+              {ABOUT[WEAPONS[seen].id]}
             </span>
           ) : (
-            `Click a weapon to take it or to put it back. You can carry ${LOADOUT_SIZE}.${isTouch ? '' : ' Number keys work too: first the column, then the weapon.'}`
+            `${isLimited ? `You carry ${loadout.length === 1 ? 'one weapon' : `${loadout.length} weapons`}.` : 'Everybody carries every weapon in this game.'} Click two weapons to swap them.${isTouch ? '' : ' Number keys work too: first the column, then the weapon.'}`
           )}
         </p>
 
-        <ol aria-label="Your loadout" className="grid grid-cols-6 gap-1.5">
-          {slots.map((weapon, place) => (
-            <li key={place} onDragOver={(e) => dragging && e.preventDefault()} onDrop={(e) => drop(e, place)}>
+        <ol
+          aria-label="Your loadout"
+          className="grid grid-cols-(--few) gap-1.5 @2xl:grid-cols-(--many)"
+          style={{ '--few': rows(7), '--many': rows(WEAPONS.length) } as CSSProperties}
+        >
+          {loadout.map((weapon, place) => (
+            <li
+              key={place}
+              onDragOver={(e) => dragging !== null && e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                if (dragging !== null) save(trade(order, dragging, weapon));
+                setDragging(null);
+              }}
+            >
               <button
                 type="button"
-                aria-label={weapon === null ? `Slot ${place + 1}, empty` : `Slot ${place + 1}: ${WEAPONS[weapon].name}`}
-                onPointerEnter={() => weapon !== null && setSeen(weapon)}
-                onClick={() => pickSlot(place)}
-                {...(weapon !== null && drag(weapon, place))}
+                aria-label={`Slot ${place + 1}: ${WEAPONS[weapon].name}`}
+                aria-pressed={chosen === weapon}
+                onPointerEnter={() => setSeen(weapon)}
+                onClick={() => pick(weapon)}
+                {...drag(weapon)}
                 className={`relative grid h-[68px] w-full place-items-center border-4 text-[10px] @max-[850px]:text-[8px] short:h-11 ${
-                  waiting !== null
-                    ? 'animate-pulse border-yellow-300 bg-yellow-400/20 hover:bg-yellow-400/40'
-                    : weapon === null
-                      ? 'border-dashed border-gray-600 text-gray-500'
+                  chosen === weapon
+                    ? 'border-yellow-300 bg-yellow-400/40'
+                    : chosen !== null && !isIn(chosen)
+                      ? 'animate-pulse border-yellow-300 bg-yellow-400/20 hover:bg-yellow-400/40'
                       : 'border-yellow-600 bg-gray-800 hover:bg-gray-700'
                 }`}
               >
-                <span className="absolute top-1.5 left-2 text-gray-400">{player === 0 && !isTouch ? keyName(controls.weapons[place]) : place + 1}</span>
-                {weapon === null ? 'Empty' : <Icon name={ICONS[weapon]} className="size-10 max-w-full short:size-7" />}
+                <span className="absolute top-1.5 left-2 text-gray-400">
+                  {player > 0 || isTouch ? place + 1 : controls.weapons[place] && keyName(controls.weapons[place])}
+                </span>
+                <Icon name={ICONS[weapon]} className="size-10 max-w-full short:size-7" />
               </button>
             </li>
           ))}

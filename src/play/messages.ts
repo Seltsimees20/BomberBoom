@@ -4,7 +4,7 @@ import type { Rules } from '../game/modes';
 import type { Bomb, Charge, GameEvent, Item, Player, Shot, Strike, Vortex } from '../game/types';
 
 /** Bumped whenever old and new versions of the game could not play together. */
-export const PROTOCOL = 6;
+export const PROTOCOL = 7;
 
 export interface Seat {
   /** Stays the same for as long as this player is in the room. */
@@ -31,6 +31,9 @@ export interface Room {
   friendlyFire: boolean;
   /** Rounds won by each team. */
   teamWins: number[];
+  /** Whether everybody can only carry so many different weapons, and how many. */
+  limited: boolean;
+  slots: number;
   playing: boolean;
   seats: Seat[];
   /** Ids of the seats that play this round, in the order of the players in the game. */
@@ -47,6 +50,7 @@ export interface WorldCopy {
   map: number;
   teams: number;
   friendlyFire: boolean;
+  slots: number;
   tiles: number[];
   players: Player[];
   bombs: Bomb[];
@@ -69,8 +73,8 @@ export type FromHost =
 
 export type FromGuest =
   | { t: 'players'; count: number }
-  /** The weapons of each player at this computer. */
-  | { t: 'loadouts'; loadouts: number[][] }
+  /** For each player at this computer all weapons, the ones they want most first. */
+  | { t: 'orders'; orders: number[][] }
   /** One of their own players would like to change teams. */
   | { t: 'team'; seat: number; team: number }
   | { t: 'reset' }

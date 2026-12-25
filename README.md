@@ -163,9 +163,9 @@ Any lobby can be open or private: switch **Open room** on or off in it. Private 
 
 If you are alone at your computer, online or in practice:
 
-| Walk | Look and aim | Fire | Secondary fire | Weapons | Buy menu |
-| --- | --- | --- | --- | --- | --- |
-| W A S D | Mouse or arrow keys | Click, Space or Enter | Right click, F or / | `1` to `6`, or Q / E | B |
+| Walk | Look and aim | Fire | Secondary fire | Weapons | Take a weapon | Buy menu |
+| --- | --- | --- | --- | --- | --- | --- |
+| W A S D | Mouse or arrow keys | Click, Space or Enter | Right click, F or / | `1` to `6`, or Q / R | E | B |
 
 You start walking the moment you press a key. Walking never turns you: you keep looking where you aimed last, so you can shoot to one side while you walk another way. Hold two walking keys to turn at the next opening.
 
@@ -177,33 +177,46 @@ Secondary fire sets off your C4, whatever you hold.
 
 Several players at one keyboard each have their own keys, and there is no mouse and no crosshair for the gun. A tap turns you, holding the key walks. For the airstrike and its like, the first press of the fire key shows the crosshair, and the second one fires.
 
-| | Move | Fire | Secondary fire | Previous / next weapon |
-| --- | --- | --- | --- | --- |
-| Player 1 | W A S D | Space | F | Q / E |
-| Player 2 | Arrow keys | Enter | / | , / . |
-| Player 3 | I J K L | U | H | Y / O |
-| Player 4 | Number pad 8 4 5 6 | Number pad 0 | Number pad . | Number pad 7 / 9 |
+| | Move | Fire | Secondary fire | Take a weapon | Previous / next weapon |
+| --- | --- | --- | --- | --- | --- |
+| Player 1 | W A S D | Space | F | E | Q / R |
+| Player 2 | Arrow keys | Enter | / | ' (left of Enter) | , / . |
+| Player 3 | I J K L | U | H | N | Y / O |
+| Player 4 | Number pad 8 4 5 6 | Number pad 0 | Number pad . | Number pad + | Number pad 7 / 9 |
 
-The number keys `1` to `6` pick a weapon at once. They belong to the first player at the keyboard. You can also click a weapon, or tap it on a phone.
+The number keys pick a weapon at once: `1` to `6`, and `7` to `0` when the host allows more than six. They belong to the first player at the keyboard. You can also click a weapon, or tap it on a phone.
 
-Pause is `P` or `Esc`. Sound is off at first: press `M` or click the button to switch it on. All keys can be changed in Settings, and so can the order of your weapons. Phones and tablets get two pads on the screen: the left one walks, the right one looks and aims, and there too walking does not turn you. Use a current version of Chrome, Edge, Firefox or Safari.
+Pause is `P` or `Esc`. Sound is off at first: press `M` or click the button to switch it on. All keys can be changed in Settings, and so can the order of your weapons. Phones and tablets get two pads on the screen: the left one walks, the right one looks and aims, and there too walking does not turn you. The buttons between them fire, change the weapon, set off C4 and take what you stand on. Use a current version of Chrome, Edge, Firefox or Safari.
 
 ### Loadout and buy menu
 
-You carry up to 6 of the 13 weapons. Choose them in the **buy menu**: press `B` in the lobby or during the game, or click the cart. Click a weapon to take it, click it again to put it back, or drag it into a slot. It also works with number keys: first the column, then the weapon, and if all slots are full, the slot.
+You carry 6 of the 13 weapons. The host can change that in the lobby: the slider under **Limited loadout** goes from 1 to 12 slots, and with **Limited loadout** off everybody carries every weapon.
+
+Choose your weapons in the **buy menu**: press `B` in the lobby or during the game, or click the cart. Click two weapons and they trade places, or drag one onto another. It also works with number keys: first the column, then the weapon, and then the slot.
 
 - Everybody at one keyboard has a loadout of their own. Click a name at the top of the menu.
 - During the first 10 seconds of a round (**buy time**) a change counts at once. You can only not trade in what you have already used. After that, it counts from the next round. In practice you can always change.
 - At one keyboard and in practice the game waits while the menu is open. Online it goes on.
 - If you would have nothing at all at the start (in Hard mode without the bomb), you get a bomb instead of your last weapon.
-- You only pick up power-ups for weapons that you carry. The others stay there for somebody else, and blocks never drop anything that nobody in the round carries.
+
+### Power-ups
+
+Every power-up gives you one more of what is on it: one bomb, one bullet, one rocket, or one tile more of blast.
+
+- What is in your loadout, and a bigger blast, you pick up by walking over it.
+- Everything else stays on the floor until you stand on it and press `E`. Above your head you see what you would get, and what you would put down for it.
+- It goes into a slot whose weapon is used up, if there is one. In Hard mode those are all but the bomb.
+- If there is none, it takes the place of the weapon in your hand. That one stays on the floor with everything that is left of it, for you or for somebody else.
+
+It lasts for this round. In the next one you have your own loadout again.
 
 ### Teams
 
-Next to **Teams** in the lobby, the host picks 2 teams of up to 4 players, 3 teams of up to 3, or 4 teams of 2. The last team with somebody alive wins, and the score counts for teams.
+Next to **Teams** in the lobby, the host picks 2 teams of up to 4 players, or 4 teams of 2. The last team with somebody alive wins, and the score counts for teams.
 
 - Click **Join** to change to another team, if there is space in it.
-- If it is full, the host can swap two players: click one of them, then the two arrows next to the other one. The host can also move players to a team with space.
+- The host can put everybody in any team: drag a player onto it, with the mouse, or with a finger by the dots in front of the name. If the team is full, two players trade places.
+- Whoever has several players at one keyboard can drag those too, to a team with space.
 - **Friendly fire** is off at first: your team's shots go past you, and their explosions do not hurt you. Your own always do. The host can switch it on.
 
 ### Modes and score
@@ -236,8 +249,6 @@ The score counts the rounds everybody has won. It starts over when somebody clic
 | Teleport | 1 | Aim at a free tile and jump there. |
 | Implosion | 2 | Aim it. Pulls players and bombs in for 5 seconds. |
 | Flashbang | 2 | Only online. Blinds everybody who has a clear view of it for 2 to 4 seconds, whichever way they look, and the closer the longer. You too, if you can see it. |
-
-Every power-up gives you one more of what is on it: one bomb, one bullet, one rocket, or one tile more of blast.
 
 Everything that flies can be shot down with the gun or a rocket. A rocket explodes, everything else vanishes. Only the plane of the airstrike flies too high.
 
@@ -287,7 +298,7 @@ This has no relay, everything else works. `npm test` runs the tests: the game ru
 
 | What | Where |
 | --- | --- |
-| Speeds, damage, what drops, how much a power-up gives, number of slots, buy time, colours | `src/game/constants.ts` |
+| Speeds, damage, what drops, how much a power-up gives, the usual loadout, buy time, colours | `src/game/constants.ts` |
 | The modes as they come | `src/game/modes.ts` |
 | Teams: names, colours, who starts where | `src/game/teams.ts` |
 | What the buy menu says and in which column | `src/game/shop.ts` |

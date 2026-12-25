@@ -9,20 +9,19 @@ import { spawnsFor } from './maps';
 export const TEAMS = [
   { name: 'Blue', colors: ['#3b8ff3', '#93cdff', '#1d56c4', '#5fd4ee'] },
   { name: 'Red', colors: ['#e53e3e', '#ff9d94', '#98182b', '#ff6a3d'] },
-  { name: 'Green', colors: ['#35a853', '#a3e635', '#14663c'] },
+  { name: 'Green', colors: ['#35a853', '#a3e635'] },
   { name: 'Yellow', colors: ['#f6d33c', '#fff3a6'] },
 ];
 
 /** The choices. 0: no teams. */
-export const TEAM_COUNTS = [0, 2, 3, 4];
+export const TEAM_COUNTS = [0, 2, 4];
 
-/** Everybody fits in, whatever the number of teams: 2 teams of 4, 3 of 3, or 4 of 2. */
-export const teamSize = (teams: number) => Math.ceil(MAX_PLAYERS / teams);
+/** Everybody fits in: 2 teams of 4, or 4 of 2. */
+export const teamSize = (teams: number) => MAX_PLAYERS / teams;
 
 /** Which of a map's eight starts belong to which team. Teammates start on the same side. */
 const STARTS: Record<number, number[][]> = {
   2: [[0, 2, 6, 4], [3, 1, 7, 5]],
-  3: [[0, 2, 6], [3, 1, 7], [4, 5]],
   4: [[0, 4], [3, 5], [2, 6], [1, 7]],
 };
 
@@ -30,12 +29,11 @@ const STARTS: Record<number, number[][]> = {
 export function lineUp(map: number, teams: number, teamOf: number[]) {
   const spawns = spawnsFor(map);
   if (!teams) return teamOf.map((_, slot) => ({ ...spawns[slot], color: PLAYER_COLORS[slot] }));
-  /** Whether they are the first, second ... of their team. */
-  const nth = teamOf.map((team, slot) => teamOf.slice(0, slot).filter((other) => other === team).length);
-  const starts = teamOf.map((team, slot) => STARTS[teams][team][nth[slot]]);
-  // The third team of three has just two starts of its own, and takes one that is left over.
-  const spare = [...spawns.keys()].filter((start) => !starts.includes(start));
-  return teamOf.map((team, slot) => ({ ...spawns[starts[slot] ?? spare.shift()!], color: TEAMS[team].colors[nth[slot]] }));
+  return teamOf.map((team, slot) => {
+    /** Whether they are the first, second ... of their team. */
+    const nth = teamOf.slice(0, slot).filter((other) => other === team).length;
+    return { ...spawns[STARTS[teams][team][nth]], color: TEAMS[team].colors[nth] };
+  });
 }
 
 /** Puts everybody who has no team yet into the smallest one. */

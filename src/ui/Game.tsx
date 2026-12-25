@@ -38,13 +38,18 @@ export function Game({ session }: { session: Session }) {
   const others = hud.players
     .filter((p) => !p.mine)
     .sort((a, b) => (hud.teams ? Number(isFriend(b)) - Number(isFriend(a)) || a.team - b.team : 0));
-  const { kind, tile, scale } = useLayout(mine.length, others.length, isTouch);
+  const { room } = useStore(app.state);
+  const cells = 1 + Math.max(0, ...mine.map((p) => p.loadout.length));
+  const { kind, tile, scale, rows } = useLayout({ locals: mine.length, rivals: others.length, cells, touch: isTouch });
   const part = (area: string, className: string, children: ReactNode, style: CSSProperties = {}) => (
     <div key={area} className={`min-w-0 ${className}`} style={{ gridArea: area, ...style }}>
       {children}
     </div>
   );
   const column = { width: COLUMN * scale };
+  const fireButtons = (flat: boolean) => (
+    <FireButtons flat={flat} c4={hasC4(mine[0])} offer={room?.limited ? (mine[0]?.offer?.kind ?? null) : undefined} />
+  );
   const watching = mine.length === 0 && (
     <p className="bg-gray-800 p-[.8em] text-center text-[1em] leading-[1.8] text-yellow-200">You are watching. You play from the next round.</p>
   );
@@ -106,18 +111,18 @@ export function Game({ session }: { session: Session }) {
           <p className="pt-[.4em] text-center text-yellow-200">{mine[0]?.alive ? WEAPONS[mine[0].weapon].name : ''}</p>
           <div className="grid justify-items-center gap-2">
             <LookPad />
-            <FireButtons flat c4={hasC4(mine[0])} />
+            {fireButtons(true)}
           </div>
         </>, { width: THUMB })}
       {kind === 'stack' &&
         part('bottom', `grid gap-x-[1em] gap-y-[.6em] ${mine.length > 1 ? 'min-[1000px]:grid-cols-2' : ''}`, <>
-          {mine.map((p, i) => <Weapons key={p.slot} player={p} look="bar" big={mine.length === 1} first={i === 0} />)}
+          {mine.map((p, i) => <Weapons key={p.slot} player={p} look="bar" rows={mine.length === 1 ? rows : undefined} first={i === 0} />)}
           {watching}
         </>)}
       {kind === 'stack' && isTouch && mine.length > 0 &&
         part('thumbs', 'flex items-end justify-between px-2', <>
           <WalkPad />
-          <FireButtons c4={hasC4(mine[0])} />
+          {fireButtons(false)}
           <LookPad />
         </>)}
     </main>
@@ -125,7 +130,7 @@ export function Game({ session }: { session: Session }) {
 }
 
 /** Whether this player has any use for secondary fire. */
-const hasC4 = (p?: HudPlayer) => p?.loadout.includes(WEAPON.c4) ?? false;
+const hasC4 = (p?: HudPlayer) => p !== undefined && (p.loadout.includes(WEAPON.c4) || p.hasCharges);
 
 /** Follows the numbers around the board. Only re-renders when one of them changes. */
 function useHud(session: Session) {
@@ -304,6 +309,7 @@ function Board({ session, hud, tile }: { session: Session; hud: Hud; tile: numbe
         aria-label="Game board"
         {...pointer.events}
       />
+      <Offers players={hud.players} tile={tile} />
       <KeyHint hud={hud} tile={tile} />
       <KillFeed players={hud.players} tile={tile} />
       <Score hud={hud} tile={tile} />
@@ -345,6 +351,41 @@ function Score({ hud, tile }: { hud: Hud; tile: number }) {
       ))}
     </ul>
   );
+}
+
+/** What the take key would pick up, and what it would put down for it, above the player who stands there. */
+function Offers({ players, tile }: { players: HudPlayer[]; tile: number }) {
+  const { controls } = useStore(settings);
+  return players
+    .filter((p) => p.mine)
+    .map(({ slot, offer, color }, i) => {
+      if (!offer) return null;
+      const { kind, instead } = offer;
+      const name = `Take ${WEAPONS[kind].name}${instead === null ? '' : ` for ${WEAPONS[instead].name}`}`;
+      return (
+        <p
+          key={slot}
+          aria-label={name}
+          className="pointer-events-none absolute flex -translate-x-1/2 -translate-y-full items-center gap-[.5em] border-[.15em] bg-gray-950/90 p-[.35em] leading-none text-white"
+          style={{
+            left: Math.max(1.7, Math.min(GRID_W - 1.7, (offer.i % GRID_W) + 0.5)) * tile,
+            top: (Math.floor(offer.i / GRID_W) - 0.4) * tile,
+            borderColor: color,
+            fontSize: Math.max(8, tile * 0.3),
+          }}
+        >
+          {!isTouch && <kbd className="bg-yellow-400 px-[.4em] py-[.3em] text-gray-950">{keyName(controls.players[i].take)}</kbd>}
+          <span className="flex items-center gap-[.15em] text-green-400">
+            +<Icon name={ICONS[kind]} className="size-[2em]" />
+          </span>
+          {instead !== null && (
+            <span className="flex items-center gap-[.15em] text-red-400">
+              -<Icon name={ICONS[instead]} className="size-[2em]" />
+            </span>
+          )}
+        </p>
+      );
+    });
 }
 
 /** How many more rounds start with a reminder of the keys. */
@@ -456,14 +497,25 @@ const SHAPES = {
   /** One row without the name, for a phone held sideways. */
   strip: { list: 'flex min-w-0 flex-1 gap-[.3em]', cell: 'h-[3.2em]' },
   /** One below the other. */
-  column: { list: 'flex min-h-0 flex-1 flex-col gap-[.3em]', cell: 'max-h-[4.6em] min-h-[2.5em]' },
+  column: { list: 'flex min-h-0 flex-1 flex-col gap-[.3em]', cell: 'max-h-[4.6em] min-h-[1.8em]' },
   /** Two next to each other, for several players at one keyboard. */
   grid: { list: 'grid grid-cols-2 gap-[.4em]', cell: 'h-[2.9em]' },
 };
 
-function Weapons({ player: p, look, big, first }: { player: HudPlayer; look: keyof typeof SHAPES; big?: boolean; first?: boolean }) {
+interface WeaponsProps {
+  player: HudPlayer;
+  look: keyof typeof SHAPES;
+  /** Large cells in so many rows, for a player who has the space below the board to themselves. */
+  rows?: number;
+  first?: boolean;
+}
+
+function Weapons({ player: p, look, rows, first }: WeaponsProps) {
   const { weapons } = useStore(settings).controls;
   const shape = SHAPES[look];
+  const big = rows !== undefined;
+  // In a row, the number moves below the picture when there is not enough space next to it.
+  const inside = big ? '@max-[6.6em]:flex-col @max-[6.6em]:gap-[.1em]' : look === 'bar' || look === 'strip' ? '@max-[4.6em]:flex-col @max-[4.6em]:gap-[.1em]' : '';
   const cell = (id: string, icon: ReactNode, value: number, name: string, place?: number) => {
     const active = place !== undefined && p.loadout[place] === p.weapon;
     // The number keys, and clicks, belong to the first player at this keyboard.
@@ -474,7 +526,7 @@ function Weapons({ player: p, look, big, first }: { player: HudPlayer; look: key
         title={key ? `${name} (${keyName(key)})` : name}
         aria-current={active || undefined}
         onPointerDown={first && place !== undefined ? () => app.pickWeapon(place) : undefined}
-        className={`relative flex min-w-0 flex-1 items-center justify-center gap-[.6em] px-[.3em] ${big ? 'h-[4.4em] max-sm:flex-col max-sm:gap-[.1em]' : shape.cell} ${
+        className={`@container relative min-w-0 flex-1 px-[.3em] ${big ? 'h-[4.4em]' : shape.cell} ${
           first && place !== undefined ? 'cursor-pointer hover:brightness-125' : ''
         } ${look === 'column' ? 'pl-[1.6em]' : key ? 'pl-[1em]' : ''} ${
           active
@@ -485,16 +537,25 @@ function Weapons({ player: p, look, big, first }: { player: HudPlayer; look: key
         }`}
       >
         {key && <span className="absolute top-[.6em] left-[.5em] text-[.75em] leading-none text-gray-400">{keyName(key)}</span>}
-        {icon}
-        <span className={`${look === 'column' ? 'min-w-[2.4em] text-right' : ''} ${big || look === 'column' ? 'text-[1.2em]' : 'text-[1em]'} leading-none text-yellow-100`}>
-          {amount(value)}
+        <span className={`flex h-full items-center justify-center gap-[.6em] ${inside}`}>
+          {icon}
+          <span className={`${look === 'column' ? 'min-w-[2.4em] text-right' : ''} ${big || look === 'column' ? 'text-[1.2em]' : 'text-[1em]'} leading-none text-yellow-100`}>
+            {amount(value)}
+          </span>
         </span>
       </li>
     );
   };
-  const icon = big ? 'size-[2.8em] max-sm:size-[2.5em]' : look === 'column' ? 'size-[2.9em]' : 'size-[2em]';
+  const icon = big
+    ? 'size-[2.8em] @max-[6.6em]:size-[2.5em]'
+    : look === 'column'
+      ? 'size-[2.9em] max-h-full object-contain'
+      : 'size-[2em] @max-[4.6em]:size-[1.7em]';
   const cells = (
-    <ul className={`${shape.list} ${p.alive ? '' : 'opacity-40 grayscale'}`}>
+    <ul
+      className={`${big ? 'grid gap-[.4em]' : shape.list} ${p.alive ? '' : 'opacity-40 grayscale'}`}
+      style={big ? { gridTemplateColumns: `repeat(${Math.ceil((p.loadout.length + 1) / rows)}, minmax(0, 1fr))` } : undefined}
+    >
       {p.loadout.map((weapon, place) =>
         cell(WEAPONS[weapon].id, <Icon name={ICONS[weapon]} className={`${icon} shrink-0`} />, p.ammo[weapon], WEAPONS[weapon].name, place),
       )}

@@ -13,6 +13,7 @@ import {
   GRID_W,
   IMPLOSION_ARM_TICKS,
   INFINITE,
+  ITEM_FLAME,
   TURN_DELAY,
   VORTEX_PULL,
   VORTEX_RADIUS,
@@ -25,6 +26,7 @@ import {
   BTN_FIRE,
   BTN_SECOND,
   BTN_STEP,
+  BTN_TAKE,
   DX,
   DY,
   FLOOR,
@@ -35,6 +37,7 @@ import {
   type Bomb,
   type Charge,
   type Dir,
+  type Item,
   type Player,
   type Strike,
   type Vortex,
@@ -63,6 +66,8 @@ export interface Actions {
   charge(x: number, y: number): void;
   /** Secondary fire. */
   detonate(): void;
+  /** Take what lies here and does not go into the loadout by itself, see offered. */
+  take(): void;
 }
 
 export const tileAt = (x: number, y: number) => Math.round(y) * GRID_W + Math.round(x);
@@ -344,7 +349,7 @@ function fire(arena: Arena, p: Player, view: number, act: Actions) {
 
 /** `change` is 1 for the next weapon, 2 for the previous, and from 3 up a place in the loadout. */
 function switchWeapon(p: Player, change: number, act: Actions) {
-  if (change > p.loadout.length + 2) return; // an empty slot
+  if (change > p.loadout.length + 2) return; // no such slot
   const at = p.loadout.indexOf(p.weapon);
   const to = change === 1 ? at + 1 : change === 2 ? at - 1 : change - 3;
   const weapon = p.loadout[(to + p.loadout.length) % p.loadout.length];
@@ -355,9 +360,65 @@ function switchWeapon(p: Player, change: number, act: Actions) {
   act.sfx('weaponSwitch');
 }
 
+// --- Things on the floor ----------------------------------------------------
+
+/** Whether a player picks this up just by walking over it: more of what they carry, or a bigger blast. */
+export const isPickedUp = (p: Pick<Player, 'loadout'>, kind: number) => kind === ITEM_FLAME || p.loadout.includes(kind);
+
+/** What else lies where a player stands. If there is more than one thing, the oldest: whatever is put
+ *  down for it comes last, so that the take key goes round them all. */
+export const offered = (p: Player, items: Item[]) =>
+  items.find((item) => item.i === tileAt(p.x, p.y) && !isPickedUp(p, item.kind));
+
+/**
+ * The place in the loadout where something from the floor goes: a slot with nothing in it, starting
+ * from the last one because the best weapons come first. Otherwise that of the weapon in hand.
+ */
+function placeFor(p: Player, slots: number) {
+  if (p.loadout.length < slots) return p.loadout.length;
+  const inHand = p.loadout.indexOf(p.weapon);
+  if (p.ammo[p.weapon] === 0) return inHand;
+  const empty = p.loadout.findLastIndex((weapon) => p.ammo[weapon] === 0);
+  return empty >= 0 ? empty : inHand;
+}
+
+export interface Offer {
+  /** The tile it lies on. */
+  i: number;
+  kind: number;
+  /** The weapon that would be put down for it. Null if there is space for both. */
+  instead: number | null;
+}
+
+/** What the take key would do right now. */
+export function offerFor(p: Player, items: Item[], slots: number): Offer | null {
+  const item = offered(p, items);
+  if (!item) return null;
+  const old = p.loadout.at(placeFor(p, slots));
+  return { i: item.i, kind: item.kind, instead: old !== undefined && p.ammo[old] > 0 ? old : null };
+}
+
+/** Puts something from the floor into the loadout. Returns what had to go for it, if there was any left. */
+export function takeItem(p: Player, { kind, n }: Pick<Item, 'kind' | 'n'>, slots: number): Pick<Item, 'kind' | 'n'> | null {
+  const place = placeFor(p, slots);
+  const old = p.loadout.at(place);
+  p.loadout = p.loadout.toSpliced(place, 1, kind);
+  p.ammo[kind] = n;
+  p.swapped = true;
+  if (old === undefined) return null;
+  if (old === p.weapon) {
+    p.weapon = kind;
+    p.aiming = false;
+  }
+  const left = p.ammo[old];
+  p.ammo[old] = 0;
+  return left > 0 ? { kind: old, n: left } : null;
+}
+
 export function stepPlayer(arena: Arena, p: Player, btn: number, view: number, act: Actions) {
   const change = (btn >> 4) & 15;
   if (change) switchWeapon(p, change, act);
+  if (btn & BTN_TAKE) act.take();
   if (btn & BTN_SECOND) act.detonate(); // whatever weapon is in hand
   if (btn & BTN_FIRE && !p.freeLook) fire(arena, p, view, act);
 

@@ -3,7 +3,7 @@
 // Num Lock on or off. (In the first version Player 4's number pad never worked at all.)
 
 import { TPS } from '../game/constants';
-import { BTN_FIRE, BTN_NEXT, BTN_PREV, BTN_SECOND, BTN_STEP, btnElse, btnLook, btnStepToo, btnTile, btnWeapon, type Dir } from '../game/types';
+import { BTN_FIRE, BTN_NEXT, BTN_PREV, BTN_SECOND, BTN_STEP, BTN_TAKE, btnElse, btnLook, btnStepToo, btnTile, btnWeapon, type Dir } from '../game/types';
 
 export interface PlayerKeys {
   up: string;
@@ -13,6 +13,8 @@ export interface PlayerKeys {
   action: string;
   /** Secondary fire. */
   second: string;
+  /** Pick up what does not go into the loadout by itself. */
+  take: string;
   prevWeapon: string;
   nextWeapon: string;
 }
@@ -94,7 +96,7 @@ export class Keyboard {
     this.rightClick = false;
   }
 
-  private take(codes: string[]) {
+  private use(codes: string[]) {
     for (const code of codes) {
       const count = this.pressed.get(code);
       if (!count) continue;
@@ -111,7 +113,7 @@ export class Keyboard {
     DIRECTIONS.forEach((name, i) => {
       for (const keys of sets) {
         const at = this.held.indexOf(keys[name]);
-        const fresh = this.take([keys[name]]);
+        const fresh = this.use([keys[name]]);
         if (at >= 0 || fresh) found.push({ dir: (i + 1) as Dir, age: at >= 0 ? at : Infinity, fresh });
       }
     });
@@ -159,16 +161,17 @@ export class Keyboard {
     return walk.dir | btnElse(walk.across) | btnLook(dir || mouse?.dir || 0) | steps | pointed | this.actions([walkKeys, lookKeys], weapons);
   }
 
-  /** Fire, secondary fire and changing weapon. */
+  /** Fire, secondary fire, taking things and changing weapon. */
   private actions(sets: PlayerKeys[], weapons: string[][]) {
     let btn = 0;
-    if (this.take(sets.map((k) => k.action))) btn |= BTN_FIRE;
-    if (this.take(sets.map((k) => k.second))) btn |= BTN_SECOND;
+    if (this.use(sets.map((k) => k.action))) btn |= BTN_FIRE;
+    if (this.use(sets.map((k) => k.second))) btn |= BTN_SECOND;
+    if (this.use(sets.map((k) => k.take))) btn |= BTN_TAKE;
     // One change of weapon per tick. Another press waits for the next tick.
-    if (this.take(sets.map((k) => k.nextWeapon))) btn |= BTN_NEXT;
-    else if (this.take(sets.map((k) => k.prevWeapon))) btn |= BTN_PREV;
+    if (this.use(sets.map((k) => k.nextWeapon))) btn |= BTN_NEXT;
+    else if (this.use(sets.map((k) => k.prevWeapon))) btn |= BTN_PREV;
     else {
-      const place = weapons.findIndex((keys) => this.take(keys));
+      const place = weapons.findIndex((keys) => this.use(keys));
       if (place >= 0) btn |= btnWeapon(place);
     }
     return btn;
@@ -233,8 +236,8 @@ export function moveKeys(k: PlayerKeys) {
 /** What to call a key on screen. */
 export function keyName(code: string) {
   if (!code) return 'None';
-  if (NAMES[code]) return NAMES[code];
+  // Not for the number pad, whose digits look like the other ones, nor for an accent on its own.
   const printed = layout?.get(code);
-  if (printed && !code.startsWith('Numpad')) return printed.toUpperCase();
-  return code.replace(/^Key|^Digit/, '').replace(/^Numpad/, 'Num ');
+  if (printed && !code.startsWith('Numpad') && !/\p{M}/u.test(printed)) return printed.toUpperCase();
+  return NAMES[code] ?? code.replace(/^Key|^Digit/, '').replace(/^Numpad/, 'Num ');
 }

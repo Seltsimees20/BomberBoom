@@ -3,7 +3,7 @@
 import { DT, TPS } from '../game/constants';
 import { buyTime, changeLoadout, createWorld, removePlayer, shotSpeed, stepWorld, strikeSpeed, type GameOptions, type Seat } from '../game/engine';
 import type { Rules } from '../game/modes';
-import { strikePosition } from '../game/player';
+import { offerFor, strikePosition } from '../game/player';
 import { DX, DY, type GameEvent, type TickInput, type World } from '../game/types';
 import { decodeKeys, encodeSnapshot, type KeyTick } from '../net/packets';
 import {
@@ -105,10 +105,10 @@ export class HostSession implements Session {
     }
   }
 
-  /** From the buy menu of one of the computers, 0 is this one: a loadout for each player there. */
-  setLoadouts(computer: number, loadouts: number[][]) {
+  /** From the buy menu of one of the computers, 0 is this one: an order for each player there. */
+  setOrders(computer: number, orders: number[][]) {
     const slots = computer === 0 ? this.options.mine : (this.guests.get(computer)?.slots ?? []);
-    slots.forEach((slot, i) => loadouts[i] && this.publish(changeLoadout(this.world, slot, loadouts[i])));
+    slots.forEach((slot, i) => orders[i] && changeLoadout(this.world, slot, orders[i]));
   }
 
   private copyWorld(): WorldCopy {
@@ -118,6 +118,7 @@ export class HostSession implements Session {
       map: w.map,
       teams: w.teams,
       friendlyFire: w.friendlyFire,
+      slots: w.slots,
       tiles: [...w.tiles],
       players: w.players,
       bombs: w.bombs,
@@ -252,8 +253,11 @@ export class HostSession implements Session {
         weapon: p.weapon,
         ammo: p.ammo,
         flame: p.flame,
-        loadout: p.loadout,
         freeLook: p.freeLook,
+        loadout: p.loadout,
+        swapped: p.swapped,
+        offer: p.alive ? offerFor(p, w.items, w.slots) : null,
+        hasCharges: w.charges.some((c) => c.owner === p.slot),
       })),
     };
   }

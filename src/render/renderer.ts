@@ -1,7 +1,7 @@
 // Paints the board on a canvas. The floor and bricks are kept as one finished picture and only
 // repainted where a tile changed, so a full board with 8 players stays smooth.
 
-import { AIRSTRIKE_RADIUS, BOMB_FUSE, CELLS, FORT_RADIUS, FORT_WALL, GRID_H, GRID_W, ITEM_FLAME, PICKUP, TPS, VORTEX_RADIUS, WEAPON, WEAPONS } from '../game/constants';
+import { AIRSTRIKE_RADIUS, BOMB_FUSE, CELLS, FORT_RADIUS, FORT_WALL, GRID_H, GRID_W, INFINITE, ITEM_FLAME, PICKUP, TPS, VORTEX_RADIUS, WEAPON, WEAPONS } from '../game/constants';
 import { DX, DY, FLOOR, ShotKind, StrikeKind, WALL, hpOf, isBrick, isFort, type BlastKind, type GameEvent } from '../game/types';
 import type { Frame, FramePlayer } from '../play/session';
 import { blinded, inView } from '../play/sight';
@@ -253,12 +253,12 @@ export class Renderer {
         break;
       }
       case 'item-': {
-        const [, , slot, i, kind] = e;
+        const [, , slot, i, kind, n] = e;
         const x = i % GRID_W;
         const y = Math.floor(i / GRID_W);
         this.scatter(x, y, ['#fde047', '#fff'], 7, 3.5, 0.06, 0.4);
         if (!frame.players[slot]?.mine) break;
-        const text = `+${PICKUP} ${WEAPONS[kind]?.name ?? 'Blast'}`;
+        const text = `${n >= INFINITE ? '' : `+${n} `}${WEAPONS[kind]?.name ?? 'Blast'}`;
         this.labels.push({ x, y, text, color: '#fde047', age: 0 });
         break;
       }
@@ -335,7 +335,14 @@ export class Renderer {
   }
 
   private paintItems(frame: Frame) {
-    for (const item of frame.items) {
+    const { ctx, t } = this;
+    ctx.font = `${Math.max(7, Math.round(t * 0.26))}px ${FONT}`;
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'alphabetic';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = Math.max(2, t * 0.1);
+    // The oldest is on top: that is the one the take key picks up first.
+    for (const item of frame.items.toReversed()) {
       const icon = ICONS[item.kind];
       const upgrade = item.kind === WEAPON.bomb || item.kind === ITEM_FLAME;
       const plate = this.stamp(`item-${icon}`, this.t, (ctx, size) => {
@@ -350,7 +357,15 @@ export class Renderer {
         return true;
       });
       const bob = this.calm ? 0 : Math.sin(this.seconds * 4 + item.id) * 0.03;
-      this.put(plate, item.i % GRID_W, Math.floor(item.i / GRID_W) + bob);
+      const x = item.i % GRID_W;
+      const y = Math.floor(item.i / GRID_W) + bob;
+      this.put(plate, x, y);
+      // Something that a player has put down can be more than one.
+      if (item.n === PICKUP || item.n >= INFINITE) continue;
+      ctx.strokeStyle = '#111827';
+      ctx.strokeText(`${item.n}`, (x + 0.98) * t, (y + 0.96) * t);
+      ctx.fillStyle = '#fff';
+      ctx.fillText(`${item.n}`, (x + 0.98) * t, (y + 0.96) * t);
     }
   }
 

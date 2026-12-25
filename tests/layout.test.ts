@@ -3,7 +3,7 @@ import { GRID_H, GRID_W } from '../src/game/constants';
 import { arrange, type Situation } from '../src/ui/layout';
 
 const on = (width: number, height: number, more: Partial<Situation> = {}) =>
-  arrange({ width, height, locals: 1, rivals: 3, touch: false, density: 1, ...more });
+  arrange({ width, height, locals: 1, rivals: 3, cells: 7, touch: false, density: 1, ...more });
 const share = (s: { tile: number }, width: number, height: number) => (s.tile ** 2 * GRID_W * GRID_H) / (width * height);
 
 describe('fitting the game to the screen', () => {
@@ -26,6 +26,22 @@ describe('fitting the game to the screen', () => {
   it('has room for four players at one keyboard, and for seven others', () => {
     for (const [locals, rivals] of [[4, 0], [4, 4], [3, 5], [2, 6], [1, 7], [0, 8]]) {
       expect(on(1512, 860, { locals, rivals }).tile, `${locals} + ${rivals}`).toBeGreaterThan(34);
+    }
+  });
+
+  it('has room for every number of slots, for one player or four', () => {
+    for (let cells = 2; cells <= 14; cells++) {
+      for (const [width, height] of [[1280, 640], [1512, 860], [1920, 970]]) {
+        const usual = on(width, height).tile;
+        expect(on(width, height, { cells }).tile, `${cells} cells in ${width} x ${height}`).toBeGreaterThan(usual * 0.95);
+        const four = { locals: 4, rivals: 4 };
+        expect(on(width, height, { cells, ...four }).tile).toBeGreaterThan(on(width, height, four).tile * 0.95);
+      }
+      // On a phone they take a second row when there are many, and the board stays as wide as the screen.
+      const upright = on(390, 664, { touch: true, density: 3, cells });
+      expect([upright.rows, upright.kind]).toEqual([cells > 10 ? 2 : 1, 'stack']);
+      expect(upright.tile * GRID_W).toBeGreaterThan(355);
+      expect(on(360, 600, { touch: true, density: 2, cells }).tile * GRID_W).toBeGreaterThan(320);
     }
   });
 

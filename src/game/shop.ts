@@ -1,6 +1,6 @@
 // What the buy menu offers: every weapon in one of five columns, with what it does in a sentence.
 
-import { LOADOUT_SIZE, WEAPON, type WeaponId } from './constants';
+import { WEAPON, WEAPONS, type WeaponId } from './constants';
 
 export const SHOP: { name: string; weapons: number[] }[] = (
   [
@@ -28,9 +28,8 @@ export const ABOUT: Record<WeaponId, string> = {
   flashbang: 'Blinds everybody who can see it, whichever way they look. Only in online games.',
 };
 
-/** The slots while somebody is choosing. An empty one stays where it is, so that the others keep their keys. */
-export type Slots = (number | null)[];
+/** How many different weapons everybody can carry. */
+export const slotsOf = ({ limited, slots }: { limited: boolean; slots: number }) => (limited ? slots : WEAPONS.length);
 
-export const toSlots = (loadout: number[]): Slots => Array.from({ length: LOADOUT_SIZE }, (_, i) => loadout[i] ?? null);
-export const toLoadout = (slots: Slots) => slots.filter((weapon) => weapon !== null);
-export const putIn = (slots: Slots, place: number, weapon: number | null): Slots => slots.map((old, i) => (i === place ? weapon : old));
+/** Two weapons trade places: inside the loadout, or one from inside with one from outside. */
+export const trade = (order: number[], a: number, b: number) => order.map((weapon) => (weapon === a ? b : weapon === b ? a : weapon));

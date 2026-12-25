@@ -110,3 +110,9 @@ input[type='range']::-moz-range-thumb {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* While a player is on the way to another team. */
+.dragging,
+.dragging * {
+  cursor: grabbing !important;
+}

@@ -1,6 +1,7 @@
 // Who is in the room: the list of players in the lobby, and their teams.
 
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { app } from '../app/app';
 import { MAX_LOCAL, MAX_PLAYERS } from '../game/constants';
 import { TEAMS, TEAM_COUNTS, lineUp, teamSize } from '../game/teams';
@@ -14,81 +15,187 @@ export const startsOf = (room: Room) => lineUp(room.map, room.teams, room.seats.
 
 const winsText = (wins: number) => `${wins} ${wins === 1 ? 'win' : 'wins'}`;
 
+/** Where a player ends up when they are let go: in another team, or if that is full in place of somebody. */
+interface Target {
+  team: number;
+  partner?: Seat;
+}
+
+interface Drag {
+  seat: Seat;
+  target: Target | null;
+  /** The top left corner of the row on the screen, its width, and how much bigger the menu is drawn. */
+  x: number;
+  y: number;
+  width: number;
+  scale: number;
+}
+
+/** Pulls players out of the list with the mouse or a finger, and drops them on another team. */
+function useDrag(find: (id: number, x: number, y: number) => Target | null, drop: (id: number, target: Target) => void) {
+  const [drag, setDrag] = useState<Drag | null>(null);
+  // The room can change on the way.
+  const latest = useRef({ find, drop });
+  latest.current = { find, drop };
+  const stop = useRef(() => {});
+  useEffect(() => () => stop.current(), []);
+
+  const start = (e: PointerEvent, seat: Seat) => {
+    const target = e.target as Element;
+    // Fingers also scroll the page, so they have to take the grip.
+    if (e.button !== 0 || target.closest('button') || (e.pointerType !== 'mouse' && !target.closest('[data-grip]'))) return;
+    const row = target.closest('li')!;
+    const box = row.getBoundingClientRect();
+    const { pointerId, clientX, clientY } = e;
+    let isMoving = false;
+    const move = (e: globalThis.PointerEvent) => {
+      if (e.pointerId !== pointerId) return;
+      const dx = e.clientX - clientX;
+      const dy = e.clientY - clientY;
+      isMoving ||= Math.hypot(dx, dy) > 5;
+      if (!isMoving) return;
+      document.documentElement.classList.add('dragging');
+      const width = row.offsetWidth;
+      setDrag({ seat, target: latest.current.find(seat.id, e.clientX, e.clientY), x: box.left + dx, y: box.top + dy, width, scale: box.width / width });
+    };
+    const end = (e: globalThis.PointerEvent) => {
+      if (e.pointerId !== pointerId) return;
+      stop.current();
+      const target = isMoving && e.type === 'pointerup' && latest.current.find(seat.id, e.clientX, e.clientY);
+      if (target) latest.current.drop(seat.id, target);
+    };
+    const key = (e: KeyboardEvent) => e.code === 'Escape' && stop.current();
+    stop.current();
+    addEventListener('pointermove', move);
+    addEventListener('pointerup', end);
+    addEventListener('pointercancel', end);
+    addEventListener('keydown', key);
+    stop.current = () => {
+      removeEventListener('pointermove', move);
+      removeEventListener('pointerup', end);
+      removeEventListener('pointercancel', end);
+      removeEventListener('keydown', key);
+      document.documentElement.classList.remove('dragging');
+      setDrag(null);
+    };
+  };
+  return { drag, start };
+}
+
 export function Players({ room, me }: { room: Room; me: number }) {
   const host = me === 0;
   const { seats, teams } = room;
   const mine = seats.filter((seat) => seat.computer === me);
   const open = MAX_PLAYERS - seats.length;
   const low = seats.length + teams > 5;
-  const [picked, setPicked] = useState(0);
-  /** Who this person can put in another team. The host can do that with everybody. */
-  const movable = host ? seats : mine;
-  const current = movable.find((seat) => seat.id === picked) ?? mine[0];
-  const canPick = teams > 0 && movable.length > 1;
+  const starts = startsOf(room);
 
   const size = teamSize(teams);
   const membersOf = (team: number) => seats.filter((seat) => seat.team === team);
   const hasSpace = (team: number) => membersOf(team).length < size;
+  /** The host can put everybody in another team, the others only their own players. */
+  const isMovable = (seat: Seat) => teams > 0 && (host || seat.computer === me);
+
+  const { drag, start } = useDrag(
+    (id, x, y) => {
+      const box = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-team]');
+      const team = Number(box?.dataset.team);
+      const seat = seats.find((other) => other.id === id);
+      if (!box || !seat || seat.team === team) return null;
+      if (hasSpace(team)) return { team };
+      if (!host) return null;
+      // Full: whoever is closest goes the other way.
+      const [partner] = membersOf(team)
+        .map((other) => {
+          const { top, bottom } = box.querySelector(`[data-seat="${other.id}"]`)!.getBoundingClientRect();
+          return { other, distance: Math.abs((top + bottom) / 2 - y) };
+        })
+        .sort((a, b) => a.distance - b.distance);
+      return { team, partner: partner.other };
+    },
+    (id, { team, partner }) => {
+      const seat = seats.find((other) => other.id === id)!;
+      app.click();
+      if (partner) app.swapTeams(seat, partner);
+      else app.changeTeam(seat, team);
+    },
+  );
   const row = (seat: Seat) => (
     <SeatRow
       key={seat.id}
       seat={seat}
-      color={startsOf(room)[seats.indexOf(seat)].color}
+      color={starts[seats.indexOf(seat)].color}
       room={room}
       me={me}
       low={low}
-      isPicked={canPick && seat === current}
-      onPick={canPick && movable.includes(seat) ? () => setPicked(seat.id) : undefined}
-      partner={teams > 0 && host && seat.team !== current.team ? current : undefined}
+      onGrab={isMovable(seat) ? (e) => start(e, seat) : undefined}
+      isGone={drag?.seat.id === seat.id}
+      isPartner={drag?.target?.partner?.id === seat.id}
     />
   );
+  const others = TEAMS.slice(0, teams).flatMap((_, team) => (team === mine[0]?.team ? [] : [team]));
 
   return (
     <Panel title="Players" side={<span className="text-xs text-gray-400">{`${seats.length} of ${MAX_PLAYERS}`}</span>}>
       <TeamPicker room={room} host={host} />
       {teams > 0 ? (
-        <div className="grid gap-1.5">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-1.5 select-none">
           {TEAMS.slice(0, teams).map(({ name, colors: [color] }, team) => (
-            <section key={name} aria-label={`${name} team`} className="bg-gray-950/70 pl-1.5" style={{ boxShadow: `inset 6px 0 0 ${color}` }}>
-              <div className="flex h-8 items-center gap-3 pr-1 pl-2.5 text-[10px]">
+            <section
+              key={name}
+              aria-label={`${name} team`}
+              data-team={team}
+              className={`bg-gray-950/70 pl-1.5 ${drag?.target?.team === team && !drag.target.partner ? 'outline-4 -outline-offset-4 outline-yellow-400' : ''}`}
+              style={{ boxShadow: `inset 6px 0 0 ${color}` }}
+            >
+              <div className="flex h-8 items-center gap-2 pr-1 pl-2.5 text-[10px] whitespace-nowrap sm:gap-3">
                 <h3 style={{ color }}>{`${name} team`}</h3>
                 <span className="text-gray-400">{`${membersOf(team).length} of ${size}`}</span>
                 {room.teamWins[team] > 0 && <span className="text-yellow-300">{winsText(room.teamWins[team])}</span>}
-                {current && current.team !== team && hasSpace(team) && (
+                {others.includes(team) && hasSpace(team) && (
                   <button
                     type="button"
-                    aria-label={current === mine[0] ? `Join the ${name} team` : `Move ${current.name} to the ${name} team`}
+                    aria-label={`Join the ${name} team`}
                     className="ml-auto h-6 bg-gray-700 px-3 text-white hover:bg-gray-600"
                     onClick={() => {
                       app.click();
-                      app.changeTeam(current, team);
+                      app.changeTeam(mine[0], team);
                     }}
                   >
-                    {current === mine[0] ? 'Join' : 'Move here'}
+                    Join
                   </button>
                 )}
               </div>
-              {membersOf(team).length > 0 && <ul className="grid gap-1 pr-1 pb-1">{membersOf(team).map(row)}</ul>}
+              {membersOf(team).length > 0 && <ul className="grid grid-cols-[minmax(0,1fr)] gap-1 pr-1 pb-1">{membersOf(team).map(row)}</ul>}
             </section>
           ))}
           <TeamHint>
-            {movable.length > 1 ? (
-              <>
-                Click a player to pick them. Then put them in a team with space
-                {host && (
+            {host
+              ? seats.length > 1 && 'Drag players from team to team. If there is no space, two of them trade places.'
+              : !others.some(hasSpace)
+                ? `The other ${teams === 2 ? 'team is' : 'teams are'} full. ${room.host} can still move you.`
+                : mine.length > 1 && 'Drag your players to a team with space.'}
+          </TeamHint>
+          {drag &&
+            createPortal(
+              <div
+                className="pointer-events-none fixed top-0 left-0 z-50 flex h-9 items-center gap-3 border-2 border-yellow-400 bg-gray-800 pl-3 text-xs text-white shadow-2xl"
+                style={{ width: drag.width, transform: `translate(${drag.x}px, ${drag.y}px) scale(${drag.scale})`, transformOrigin: '0 0' }}
+              >
+                <Face color={starts[seats.findIndex((seat) => seat.id === drag.seat.id)]?.color ?? ''} className="size-7" />
+                {drag.seat.name}
+                {drag.target?.partner && (
                   <>
-                    , or swap them with somebody: <Glyph name="swap" className="inline-block h-[1em]" />
+                    <Glyph name="swap" className="size-4 text-yellow-300" />
+                    {drag.target.partner.name}
                   </>
                 )}
-                .
-              </>
-            ) : (
-              current && !room.teamWins.some((_, team) => team !== current.team && hasSpace(team)) && `The other ${teams === 2 ? 'team is' : 'teams are'} full. ${room.host} can swap two players.`
+              </div>,
+              document.body,
             )}
-          </TeamHint>
         </div>
       ) : (
-        <ul className="grid gap-1">
+        <ul className="grid grid-cols-[minmax(0,1fr)] gap-1">
           {seats.map(row)}
           {open > 0 && (
             <li className={`flex items-center border-2 ${low ? 'h-[30px]' : 'h-9'} border-dashed border-gray-700 px-3 text-[10px] text-gray-400`}>
@@ -167,13 +274,14 @@ interface SeatRowProps {
   room: Room;
   me: number;
   low: boolean;
-  isPicked: boolean;
-  onPick?: () => void;
-  /** The player this one can trade teams with. */
-  partner?: Seat;
+  /** Somebody takes hold of it to put this player in another team. */
+  onGrab?: (e: PointerEvent) => void;
+  /** It is on its way to another team, or would trade places with the one that is. */
+  isGone: boolean;
+  isPartner: boolean;
 }
 
-function SeatRow({ seat, color, room, me, low, isPicked, onPick, partner }: SeatRowProps) {
+function SeatRow({ seat, color, room, me, low, onGrab, isGone, isPartner }: SeatRowProps) {
   const host = me === 0;
   const own = seat.computer === me;
   const first = room.seats.find((other) => other.computer === seat.computer) === seat;
@@ -186,51 +294,29 @@ function SeatRow({ seat, color, room, me, low, isPicked, onPick, partner }: Seat
         : '';
   const removable = seat.computer === 0 ? host && !first : host || (own && !first);
   const button = `grid shrink-0 place-items-center text-xs text-white ${low ? 'size-6' : 'size-7'}`;
-  const who = (
-    <>
-      <Face color={color} className={`${low ? 'size-6' : 'size-7'} shrink-0`} />
-      <span className="min-w-0 flex-1 truncate text-xs text-white">
-        {seat.name}
-        {own && first && room.host && <span className="text-gray-400"> (you)</span>}
-      </span>
-    </>
-  );
   return (
     <li
-      className={`flex items-center gap-2 bg-gray-800 pr-1 pl-3 ${low ? 'h-[30px]' : 'h-9'} ${isPicked ? 'outline-2 -outline-offset-2 outline-yellow-400' : ''}`}
+      data-seat={seat.id}
+      className={`flex items-center gap-2 bg-gray-800 pr-1 pl-3 ${low ? 'h-[30px]' : 'h-9'} ${onGrab ? 'cursor-grab hover:bg-gray-700' : ''} ${isGone ? 'opacity-35' : ''} ${
+        isPartner ? 'outline-4 -outline-offset-4 outline-yellow-400' : ''
+      }`}
       style={{ boxShadow: `inset 6px 0 0 ${color}` }}
+      onPointerDown={onGrab}
     >
-      {onPick ? (
-        <button
-          type="button"
-          aria-pressed={isPicked}
-          className="flex min-w-0 flex-1 items-center gap-3 self-stretch text-left"
-          onClick={() => {
-            app.click();
-            onPick();
-          }}
-        >
-          {who}
-        </button>
-      ) : (
-        <span className="flex min-w-0 flex-1 items-center gap-3">{who}</span>
+      {room.teams > 0 && (
+        <span data-grip={onGrab && ''} className={`-my-1 -ml-1 grid w-7 shrink-0 place-items-center self-stretch text-gray-500 ${onGrab ? 'touch-none' : ''}`}>
+          {onGrab && <Glyph name="grip" className="size-4" />}
+        </span>
       )}
+      <span className="flex min-w-0 flex-1 items-center gap-3">
+        <Face color={color} className={`${low ? 'size-6' : 'size-7'} shrink-0`} />
+        <span className="min-w-0 flex-1 truncate text-xs text-white">
+          {seat.name}
+          {own && first && room.host && <span className="text-gray-400"> (you)</span>}
+        </span>
+      </span>
       {!room.teams && seat.wins > 0 && <span className="text-[10px] text-yellow-300">{winsText(seat.wins)}</span>}
       {note && <span className="text-[10px] text-gray-400">{note}</span>}
-      {partner && (
-        <button
-          type="button"
-          aria-label={`Swap ${seat.name} with ${partner.name}`}
-          title={`Swap with ${partner.name}`}
-          className={`${button} bg-gray-700 hover:bg-gray-600`}
-          onClick={() => {
-            app.click();
-            app.swapTeams(seat, partner);
-          }}
-        >
-          <Glyph name="swap" className="h-[1.1em]" />
-        </button>
-      )}
       {removable && (
         <button
           type="button"

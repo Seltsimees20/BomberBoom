@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_CONTROLS, allSlots, isLoadout, keyAt, readControls, readSettings, rebind, settings } from '../src/app/settings';
-import { BTN_FIRE, BTN_NEXT, BTN_PREV, BTN_SECOND, BTN_STEP, btnElse, btnLook, btnTile, btnWeapon, DX, DY } from '../src/game/types';
+import { DEFAULT_CONTROLS, allSlots, isOrder, keyAt, readControls, readSettings, rebind, settings } from '../src/app/settings';
+import { DEFAULT_ORDER, WEAPONS } from '../src/game/constants';
+import { BTN_FIRE, BTN_NEXT, BTN_PREV, BTN_SECOND, BTN_STEP, BTN_TAKE, btnElse, btnLook, btnTile, btnWeapon, DX, DY } from '../src/game/types';
 import { Keyboard, keyName } from '../src/input/keyboard';
 import { addressOf, isValidName } from '../src/net/mailbox';
 import { MODES } from '../src/game/modes';
@@ -31,9 +32,8 @@ describe('keyboard', () => {
 
   it('fires once per press, however long the key is held', () => {
     const k = new Keyboard();
-    k.down('Space');
-    k.down('KeyE');
-    expect(k.sample([p1])).toBe(BTN_FIRE | BTN_NEXT);
+    for (const code of ['Space', 'KeyE', 'KeyR']) k.down(code);
+    expect(k.sample([p1])).toBe(BTN_FIRE | BTN_TAKE | BTN_NEXT);
     expect(k.sample([p1])).toBe(0);
     k.up('Space');
     k.down('Space');
@@ -43,7 +43,7 @@ describe('keyboard', () => {
   it('goes straight to a weapon, one change per tick, and fires with it', () => {
     const k = new Keyboard();
     const weapons = DEFAULT_CONTROLS.weapons.map((key) => [key]);
-    for (const code of ['Digit3', 'Space', 'KeyE', 'Digit6']) k.down(code);
+    for (const code of ['Digit3', 'Space', 'KeyR', 'Digit6']) k.down(code);
     expect(k.sample([p1], weapons)).toBe(BTN_FIRE | BTN_NEXT);
     expect(k.sample([p1], weapons)).toBe(btnWeapon(2));
     expect(k.sample([p1], weapons)).toBe(btnWeapon(5));
@@ -61,14 +61,16 @@ describe('keyboard', () => {
     expect(p4.up).toBe('Numpad8');
   });
 
-  it('everybody has their own key for secondary fire, once per press', () => {
+  it('everybody has their own keys for secondary fire and for taking things, once per press', () => {
     const k = new Keyboard();
     const all = () => DEFAULT_CONTROLS.players.map((keys) => k.sample([keys]));
-    ['KeyF', 'Slash', 'KeyH', 'NumpadDecimal'].forEach((code, player) => {
-      k.down(code);
-      expect(all()).toEqual([0, 1, 2, 3].map((i) => (i === player ? BTN_SECOND : 0)));
-      expect(all()).toEqual([0, 0, 0, 0]);
-    });
+    for (const [btn, codes] of [[BTN_SECOND, ['KeyF', 'Slash', 'KeyH', 'NumpadDecimal']], [BTN_TAKE, ['KeyE', 'Quote', 'KeyN', 'NumpadAdd']]] as const) {
+      codes.forEach((code, player) => {
+        k.down(code);
+        expect(all()).toEqual([0, 1, 2, 3].map((i) => (i === player ? btn : 0)));
+        expect(all()).toEqual([0, 0, 0, 0]);
+      });
+    }
   });
 
   describe('for someone alone at it', () => {
@@ -80,7 +82,7 @@ describe('keyboard', () => {
 
     it('walks with WASD, looks with the arrows, and both sets of the other keys work', () => {
       const { k, next } = start();
-      for (const code of ['KeyD', 'ArrowUp', 'Enter', 'KeyE']) k.down(code);
+      for (const code of ['KeyD', 'ArrowUp', 'Enter', 'KeyR']) k.down(code);
       expect(next()).toBe(RIGHT | btnLook(UP) | BTN_STEP | BTN_FIRE | BTN_NEXT);
       expect(next()).toBe(RIGHT | btnLook(UP));
       for (const code of ['Space', 'Comma', 'Digit3']) k.down(code);
@@ -255,8 +257,11 @@ describe('settings', () => {
   });
 
   it('gives every action its own key from the start', () => {
-    const codes = allSlots(DEFAULT_CONTROLS).map((slot) => keyAt(DEFAULT_CONTROLS, slot));
+    const codes = allSlots(DEFAULT_CONTROLS).map((slot) => keyAt(DEFAULT_CONTROLS, slot)).filter(Boolean);
     expect(new Set(codes).size).toBe(codes.length);
+    // Except for the 11th weapon and the two after it: there are only ten number keys.
+    expect(DEFAULT_CONTROLS.weapons.slice(-4)).toEqual(['Digit0', '', '', '']);
+    expect(DEFAULT_CONTROLS.weapons).toHaveLength(WEAPONS.length);
   });
 
   it('moves pause and sound off the number keys in settings saved by the first version', () => {
@@ -267,15 +272,26 @@ describe('settings', () => {
     const own = [{ ...players[0], action: 'Digit5' }, ...players.slice(1)];
     const read = readControls({ players: own, pause: 'KeyX', mute: 'Digit2' });
     expect([read.players[0].action, read.pause, read.mute]).toEqual(['Digit5', 'KeyX', 'KeyM']);
-    expect(read.weapons).toEqual(['Digit1', 'Digit2', 'Digit3', 'Digit4', '', 'Digit6']);
+    expect(read.weapons).toEqual(['Digit1', 'Digit2', 'Digit3', 'Digit4', '', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0', '', '', '']);
     expect(readControls({ pause: 5 } as never)).toEqual(DEFAULT_CONTROLS);
   });
 
+  it('gives the 7th weapon and the ones after it their keys in settings from when there were only six, but never takes one away', () => {
+    const six = DEFAULT_CONTROLS.weapons.slice(0, 6);
+    expect(readControls({ ...DEFAULT_CONTROLS, weapons: six })).toEqual(DEFAULT_CONTROLS);
+    // Their own keys stay, and so does an 8 that already does something else.
+    const own = [...six.slice(0, 5), 'KeyT'];
+    const read = readControls({ ...DEFAULT_CONTROLS, weapons: own, mute: 'Digit8' });
+    expect([read.weapons, read.mute]).toEqual([[...own, 'Digit7', '', 'Digit9', 'Digit0', '', '', ''], 'Digit8']);
+    // Somebody who uses 7 for the first weapon keeps it there.
+    const seven = readControls({ ...DEFAULT_CONTROLS, weapons: ['Digit7', ...six.slice(1)] });
+    expect(seven.weapons).toEqual(['Digit7', ...six.slice(1), '', 'Digit8', 'Digit9', 'Digit0', '', '', '']);
+  });
+
   it('gives secondary fire a key in settings from before there was any, but never takes one away', () => {
-    const { players, weapons, pause, mute } = DEFAULT_CONTROLS;
+    const { players, weapons: ten, pause, mute } = DEFAULT_CONTROLS;
     const before = players.map(({ second, ...keys }) => keys);
-    // As the last version saved it: no secondary fire, and ten weapon keys.
-    const ten = [...weapons, 'Digit7', 'Digit8', 'Digit9', 'Digit0'];
+    // As version 5 saved it: no secondary fire, and ten weapon keys.
     expect(readControls({ players: before, weapons: ten, pause, mute } as never)).toEqual(DEFAULT_CONTROLS);
     // F already does something else, and H is a weapon key.
     const own = [{ ...before[0], action: 'KeyF' }, ...before.slice(1)];
@@ -290,25 +306,48 @@ describe('settings', () => {
     expect(readControls({ ...DEFAULT_CONTROLS, players: none }).players[0].second).toBe('');
   });
 
-  it('only accepts loadouts of up to six different weapons', () => {
-    for (const good of [[5, 4, 3, 2, 1, 0], [12, 1, 11, 3, 10, 0], [7], [3, 9]]) expect(isLoadout(good)).toBe(true);
-    const wrong = [null, 5, [], [0, 0, 1, 2, 3, 4], [0, 1, 2, 3, 4, 5, 6], [0, 1, 2, 3, 4, 13], [0, 1, 2, 3, 4, '5'], [0, 1, 2, 3, 4, 5.5], [0, 1, 2, 3, 4, -1]];
-    for (const bad of wrong) expect(isLoadout(bad), JSON.stringify(bad)).toBe(false);
+  it('only accepts orders of weapons that exist, each of them once', () => {
+    for (const good of [DEFAULT_ORDER, [5, 4, 3, 2, 1, 0], [12, 1, 11, 3, 10, 0], [7]]) expect(isOrder(good)).toBe(true);
+    const wrong = [null, 5, 'x', [], [0, 0, 1, 2, 3, 4], [0, 1, 2, 3, 4, 13], [0, 1, 2, 3, 4, '5'], [0, 1, 2, 3, 4, 5.5], [0, 1, 2, 3, 4, -1], [...DEFAULT_ORDER, 0]];
+    for (const bad of wrong) expect(isOrder(bad), JSON.stringify(bad)).toBe(false);
+  });
+
+  it('gives E to taking things, which used to be the next weapon, and R to the next weapon', () => {
+    const { players } = DEFAULT_CONTROLS;
+    expect([players[0].take, players[0].nextWeapon]).toEqual(['KeyE', 'KeyR']);
+    // As version 6 saved it: with secondary fire, and six weapon keys.
+    const before = players.map(({ take, ...keys }, i) => ({ ...keys, nextWeapon: i === 0 ? 'KeyE' : keys.nextWeapon }));
+    const six = DEFAULT_CONTROLS.weapons.slice(0, 6);
+    expect(readControls({ ...DEFAULT_CONTROLS, players: before, weapons: six } as never)).toEqual(DEFAULT_CONTROLS);
+    // Whoever had changed those keys keeps them.
+    const own = [{ ...before[0], nextWeapon: 'KeyX' }, { ...before[1], action: 'Quote' }, ...before.slice(2)];
+    const read = readControls({ ...DEFAULT_CONTROLS, players: own } as never).players;
+    expect(read.map((keys) => [keys.take, keys.nextWeapon])).toEqual([['KeyE', 'KeyX'], ['', 'Period'], ['KeyN', 'KeyO'], ['NumpadAdd', 'Numpad9']]);
+    // R for a weapon stays what it is too, and then the next weapon has to do without a key.
+    const withR = readControls({ ...DEFAULT_CONTROLS, players: before, weapons: [...six.slice(0, 5), 'KeyR'] } as never);
+    expect([withR.players[0].take, withR.players[0].nextWeapon, withR.weapons[5]]).toEqual(['KeyE', '', 'KeyR']);
+    // E for something else than the next weapon stays what it is.
+    const [first] = readControls({ ...DEFAULT_CONTROLS, players: [{ ...before[0], action: 'KeyE', nextWeapon: 'Space' }, ...before.slice(1)] } as never).players;
+    expect([first.action, first.take, first.nextWeapon]).toEqual(['KeyE', '', 'Space']);
+    // And once E takes things, giving it back to the next weapon is up to them.
+    const later = [{ ...players[0], take: 'KeyR', nextWeapon: 'KeyE' }, ...players.slice(1)];
+    expect(readControls({ ...DEFAULT_CONTROLS, players: later }).players[0]).toEqual(later[0]);
   });
 
   it('understands what earlier versions have saved', () => {
     const fresh = readSettings({});
-    const usual = [0, 1, 2, 11, 6, 8];
-    expect(fresh.loadouts).toEqual(Array(4).fill(usual));
+    expect(fresh.orders).toEqual(Array(4).fill(DEFAULT_ORDER));
+    expect(DEFAULT_ORDER.slice(0, 6)).toEqual([0, 1, 2, 11, 6, 8]);
     expect(fresh.modes).toEqual([null, null, null, null, null]);
+    expect([fresh.limited, fresh.slots]).toEqual([true, 6]);
 
     // One order of ten weapons for everybody at the keyboard, and one drop chance.
     const first = readSettings({ order: [9, 8, 7, 6, 5, 4, 3, 2, 1, 0], drops: 45, name: 'Martin' } as never);
-    expect(first.loadouts).toEqual(Array(4).fill([9, 8, 7, 6, 5, 4]));
+    expect(first.orders).toEqual(Array(4).fill([9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 11, 10, 12]));
     expect(first.modes[0]).toEqual({ ...MODES[0].rules, drops: 45 });
     expect(first.name).toBe('Martin');
     // Never changed: then the new choice is better than the first six of the old one.
-    expect(readSettings({ order: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] } as never).loadouts).toEqual(fresh.loadouts);
+    expect(readSettings({ order: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] } as never).orders).toEqual(fresh.orders);
 
     // Modes from when there were ten weapons, and the blast size.
     const old = { start: [3, 60, 2, 5, 1, 1, 1, 0, 999, 2, 4], drops: 35 };
@@ -317,9 +356,13 @@ describe('settings', () => {
     expect(second.modes).toEqual([null, null, null, { start: [3, 60, 2, 5, 1, 1, 1, 0, 999, 2, 1, 2, 2, 4], drops: 35 }, null]);
 
     // And from now on: everything comes back as it was.
-    const own = readSettings({ loadouts: [[5, 4, 3, 2, 1, 0], [10, 1, 2, 3, 4, 12], 'x', [1, 1]], modes: second.modes } as never);
-    expect(own.loadouts).toEqual([[5, 4, 3, 2, 1, 0], [10, 1, 2, 3, 4, 12], usual, usual]);
+    const own = readSettings({ loadouts: [[5, 4, 3, 2, 1, 0], [10, 1], 'x', [1, 1]], modes: second.modes, limited: false, slots: 9 } as never);
+    const with5 = [5, 4, 3, 2, 1, 0, 11, 6, 8, 7, 9, 10, 12];
+    expect(own.orders).toEqual([with5, [10, 1, 0, 2, 11, 6, 8, 5, 7, 9, 3, 4, 12], DEFAULT_ORDER, DEFAULT_ORDER]);
+    for (const order of own.orders) expect(new Set(order).size).toBe(WEAPONS.length);
+    expect([own.limited, own.slots]).toEqual([false, 9]);
     expect(readSettings(JSON.parse(JSON.stringify(own)))).toEqual(own);
+    for (const slots of [0, 13, 2.5, '6', null]) expect(readSettings({ slots } as never).slots).toBe(6);
   });
 });
 

@@ -1,13 +1,14 @@
 // What the screens need from a running game, whether this computer hosts it or not.
 
 import { BLAST_TICKS } from '../game/constants';
-import type { BlastKind, Dir, GameEvent, ShotKind, StrikeKind } from '../game/types';
+import type { Offer } from '../game/player';
+import type { BlastKind, Dir, GameEvent, Item, ShotKind, StrikeKind } from '../game/types';
 
 /** Everything needed to draw one picture. */
 export interface Frame {
   tick: number;
   tiles: Uint8Array;
-  items: { id: number; i: number; kind: number }[];
+  items: Item[];
   bombs: { x: number; y: number; fuse: number; hot: boolean; owner: number }[];
   charges: { x: number; y: number; owner: number }[];
   shots: { kind: ShotKind; x: number; y: number; dir: Dir }[];
@@ -66,8 +67,14 @@ export interface HudPlayer {
   weapon: number;
   ammo: number[];
   flame: number;
-  loadout: number[];
   freeLook: boolean;
+  /** The rest is only right for our own players. */
+  loadout: number[];
+  swapped: boolean;
+  /** What the take key would pick up right now. */
+  offer: Offer | null;
+  /** Whether they have C4 somewhere on the floor. */
+  hasCharges: boolean;
 }
 
 export interface Session {

@@ -97,9 +97,27 @@ export const isAimed = (weapon: number) => AIMED.includes(weapon);
 /** On a screen that everybody shares, it would blind the one who throws it as well. */
 export const isOnlineOnly = (item: number) => item === WEAPON.flashbang;
 
-/** How many different weapons a player can carry at most, and which ones they are unless they choose. */
+/** How many different weapons a player can carry, unless the host changes it. */
 export const LOADOUT_SIZE = 6;
-export const DEFAULT_LOADOUT: number[] = [WEAPON.bomb, WEAPON.gun, WEAPON.rocket, WEAPON.c4, WEAPON.airstrike, WEAPON.teleport];
+/** More slots than this is the same as no limit. */
+export const MAX_SLOTS = WEAPONS.length - 1;
+/** All weapons, the best first. A loadout is as many of them as there are slots. This is the order
+ *  for everybody who has not made their own. */
+export const DEFAULT_ORDER: number[] = [
+  WEAPON.bomb,
+  WEAPON.gun,
+  WEAPON.rocket,
+  WEAPON.c4,
+  WEAPON.airstrike,
+  WEAPON.teleport,
+  WEAPON.carpet,
+  WEAPON.fortify,
+  WEAPON.implosion,
+  WEAPON.blockbuster,
+  WEAPON.blocklayer,
+  WEAPON.kamikaze,
+  WEAPON.flashbang,
+];
 
 /** Items are numbered like the weapons (item 1 = gun ammo ...), plus one for bigger blasts. */
 export const ITEM_FLAME = WEAPONS.length;

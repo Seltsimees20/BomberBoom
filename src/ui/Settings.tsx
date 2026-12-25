@@ -2,12 +2,13 @@ import { useEffect, useState } from 'react';
 import { app } from '../app/app';
 import { ACTIONS, DEFAULT_CONTROLS, keyAt, readControls, rebind, settings, type KeySlot } from '../app/settings';
 import { useStore } from '../app/store';
-import { DEFAULT_LOADOUT, WEAPONS } from '../game/constants';
+import { DEFAULT_ORDER, WEAPONS } from '../game/constants';
 import { keyName, type PlayerKeys } from '../input/keyboard';
 import { checkReach, type Reach } from '../net/check';
 import type { Route } from '../net/mailbox';
 import { checkRelay } from '../net/relay';
 import { ICONS } from '../render/sprites';
+import { useLoadouts } from './BuyMenu';
 import { isTouch } from './TouchPad';
 import { Button, Icon, Panel, SoundButton } from './parts';
 
@@ -18,6 +19,7 @@ const ACTION_NAMES: Record<keyof PlayerKeys, string> = {
   right: 'Right',
   action: 'Fire',
   second: 'Secondary fire',
+  take: 'Take a weapon',
   prevWeapon: 'Weapon back',
   nextWeapon: 'Weapon next',
 };
@@ -96,6 +98,7 @@ function Controls({ capture }: { capture: Capture }) {
       <p className="mb-4 border-l-4 border-yellow-600 pl-3 text-[10px] leading-5 text-gray-300">
         Alone at this computer, you walk with Player 1's keys, and look and aim with Player 2's or with the mouse. Walking
         does not turn you. Both fire keys work, and so does a click. Secondary fire sets off your C4: both keys or a right click.
+        What is not in your loadout waits on the floor until you take it.
       </p>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[540px] border-separate border-spacing-x-2 border-spacing-y-1.5 text-left text-[10px]">
@@ -263,20 +266,22 @@ function Connection() {
 /** The loadout of each player at this computer: in which order, and with which keys. What is in it is
  *  chosen in the buy menu. */
 function Weapons({ capture }: { capture: Capture }) {
-  const { loadouts, controls } = useStore(settings);
+  const { orders, controls } = useStore(settings);
+  const { loadouts } = useLoadouts();
   const [player, setPlayer] = useState(0);
   const loadout = loadouts[player];
   const [dragging, setDragging] = useState<number | null>(null);
 
+  const change = (order: number[]) => orders.map((old, i) => (i === player ? order : old));
   const move = (from: number, to: number) => {
     if (to < 0 || to >= loadout.length || from === to) return;
-    const next = [...loadout];
-    next.splice(to, 0, ...next.splice(from, 1));
-    settings.update({ loadouts: loadouts.map((old, i) => (i === player ? next : old)) });
+    const order = orders[player];
+    const others = order.filter((weapon) => weapon !== loadout[from]);
+    settings.update({ orders: change(others.toSpliced(order.indexOf(loadout[to]), 0, loadout[from])) });
   };
   const reset = () =>
     settings.update({
-      loadouts: loadouts.map((old, i) => (i === player ? DEFAULT_LOADOUT : old)),
+      orders: change(DEFAULT_ORDER),
       ...(player === 0 && { controls: readControls({ ...controls, weapons: DEFAULT_CONTROLS.weapons }) }),
     });
 

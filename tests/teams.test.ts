@@ -19,10 +19,10 @@ function* line(teams: number, players: number, teamOf: number[] = []): Generator
 }
 
 describe('who is in which team', () => {
-  it('is up to 4 teams of up to 4 players, with room for all 8', () => {
-    expect(CHOICES.map((teams) => [teams, teamSize(teams)])).toEqual([[2, 4], [3, 3], [4, 2]]);
+  it('is 2 teams of up to 4 players, or 4 teams of 2, with room for all 8', () => {
+    expect(CHOICES.map((teams) => [teams, teamSize(teams)])).toEqual([[2, 4], [4, 2]]);
     for (const teams of CHOICES) {
-      expect(teams * teamSize(teams)).toBeGreaterThanOrEqual(MAX_PLAYERS);
+      expect(teams * teamSize(teams)).toBe(MAX_PLAYERS);
       for (const { colors } of TEAMS.slice(0, teams)) expect(colors.length).toBeGreaterThanOrEqual(teamSize(teams));
     }
   });
@@ -31,7 +31,7 @@ describe('who is in which team', () => {
     const seats = (...teams: number[]) => teams.map((team, id) => ({ id, team }));
     const teamsOf = (list: { team: number }[]) => list.map((seat) => seat.team);
     expect(teamsOf(fillTeams(seats(-1, -1, -1, -1, -1), 2))).toEqual([0, 1, 0, 1, 0]);
-    expect(teamsOf(fillTeams(seats(-1, -1, -1, -1, -1, -1, -1, -1), 3))).toEqual([0, 1, 2, 0, 1, 2, 0, 1]);
+    expect(teamsOf(fillTeams(seats(-1, -1, -1, -1, -1, -1, -1), 4))).toEqual([0, 1, 2, 3, 0, 1, 2]);
     expect(teamsOf(fillTeams(seats(0, 0, 1, -1, -1), 2))).toEqual([0, 0, 1, 1, 0]);
     expect(teamsOf(fillTeams(seats(1, 1, 1, 1, -1), 2))).toEqual([1, 1, 1, 1, 0]);
     expect(teamsOf(fillTeams(seats(-1, -1), 0))).toEqual([-1, -1]);
@@ -86,15 +86,15 @@ describe('who is in which team', () => {
 
 describe('a round with teams', () => {
   it('goes on until only one team is left, which then wins', () => {
-    const w = world(6, { teams: 3 }); // 0 1 2 0 1 2
-    expect(w.players.map((p) => p.team)).toEqual([0, 1, 2, 0, 1, 2]);
+    const w = world(7, { teams: 4 });
+    expect(w.players.map((p) => p.team)).toEqual([0, 1, 2, 3, 0, 1, 2]);
     const die = (slot: number) => (w.players[slot].alive = false);
-    for (const slot of [0, 1, 4, 2]) {
+    for (const slot of [0, 1, 3, 5, 2]) {
       die(slot);
       run(w, 2);
       expect(w.winner).toBeNull();
     }
-    die(5);
+    die(6);
     const events = run(w, 2);
     expect(of(events, 'end')).toEqual([['end', 0]]);
     expect(w.winner).toBe(0);

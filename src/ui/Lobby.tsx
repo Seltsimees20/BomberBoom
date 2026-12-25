@@ -2,13 +2,15 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { app, type SentState } from '../app/app';
 import { settings } from '../app/settings';
 import { useStore } from '../app/store';
-import { MAX_PLAYERS } from '../game/constants';
+import { MAX_PLAYERS, MAX_SLOTS } from '../game/constants';
 import { MAPS, buildTiles } from '../game/maps';
+import { slotsOf } from '../game/shop';
 import { keyName, moveKeys } from '../input/keyboard';
 import { NAME_MAX, cleanName, isValidName } from '../net/mailbox';
 import type { Room } from '../play/messages';
 import { paintMap } from '../render/renderer';
 import { ICONS } from '../render/sprites';
+import { useLoadouts } from './BuyMenu';
 import { DropChance, ModePicker, StartLine } from './Modes';
 import { NameField } from './NameField';
 import { Players, startsOf } from './Players';
@@ -20,9 +22,9 @@ export function Lobby() {
   if (!room) return null;
   const host = me === 0;
   const mine = room.seats.filter((seat) => seat.computer === me).length;
-  const keys = !isTouch && <KeyHints count={mine} />;
+  const keys = !isTouch && <KeyHints room={room} count={mine} />;
   // Goes to the column that is shorter without it: roughly how much taller each of them gets.
-  const isLeft = 34 * room.seats.length + (room.teams && 35 + 38 * room.teams) <= 300 + 38 * mine;
+  const isLeft = 34 * room.seats.length + (room.teams && 35 + 38 * room.teams) <= 218 + 38 * mine;
   return (
     <main className="@container flex w-full flex-col">
       <div className="grid flex-1 grid-cols-[minmax(0,1fr)] content-start items-start gap-5 @3xl:grid-cols-2">
@@ -34,7 +36,7 @@ export function Lobby() {
         <div className="grid grid-cols-[minmax(0,1fr)] gap-5">
           <MapPanel room={room} host={host} />
           <ModePanel room={room} host={host} />
-          <Loadouts room={room} me={me} />
+          <Loadouts room={room} me={me} host={host} />
           {!isLeft && keys}
         </div>
       </div>
@@ -67,9 +69,10 @@ function ModePanel({ room, host }: { room: Room; host: boolean }) {
   );
 }
 
-/** What everybody at this computer carries. */
-function Loadouts({ room, me }: { room: Room; me: number }) {
-  const { loadouts, controls } = useStore(settings);
+/** What everybody at this computer carries, and how much that can be. */
+function Loadouts({ room, me, host }: { room: Room; me: number; host: boolean }) {
+  const { controls } = useStore(settings);
+  const { loadouts } = useLoadouts();
   const starts = startsOf(room);
   const mine = room.seats.flatMap((seat, slot) => (seat.computer === me ? [{ ...seat, color: starts[slot].color }] : []));
   return (
@@ -87,7 +90,7 @@ function Loadouts({ room, me }: { room: Room; me: number }) {
             <button
               type="button"
               aria-label={`Buy menu of ${seat.name}`}
-              className="flex h-8 w-full items-center gap-3 bg-gray-800 px-2.5 hover:bg-gray-700"
+              className="flex min-h-8 w-full flex-wrap items-center gap-x-3 gap-y-1 bg-gray-800 px-2.5 py-1 hover:bg-gray-700"
               onClick={() => {
                 app.click();
                 app.openBuyMenu(player);
@@ -101,6 +104,41 @@ function Loadouts({ room, me }: { room: Room; me: number }) {
           </li>
         ))}
       </ul>
+      <div className="mt-3 flex items-center justify-between gap-6 border-t-4 border-gray-800 pt-3">
+        <div className="min-w-0 flex-1">
+          <h3 className="mb-1 text-xs text-yellow-300">Limited loadout</h3>
+          {room.limited ? (
+            <label className="flex h-7 items-center gap-3 text-[10px] text-gray-300">
+              Slots
+              <input
+                type="range"
+                min="1"
+                max={MAX_SLOTS}
+                value={room.slots}
+                disabled={!host}
+                aria-label="Slots in a loadout"
+                className="min-w-0 flex-1"
+                onChange={(e) => app.changeSlots({ slots: Number(e.target.value) })}
+                onPointerUp={() => app.click()}
+              />
+              <span className="w-6 shrink-0 text-right text-xs text-white">{room.slots}</span>
+            </label>
+          ) : (
+            <p className="flex h-7 items-center text-[10px] text-gray-400">Everybody carries every weapon.</p>
+          )}
+        </div>
+        <Button
+          className="shrink-0"
+          role="switch"
+          aria-checked={room.limited}
+          aria-label="Limited loadout"
+          disabled={!host}
+          look={room.limited ? 'go' : 'stone'}
+          onClick={() => app.changeSlots({ limited: !room.limited })}
+        >
+          {room.limited ? 'On' : 'Off'}
+        </Button>
+      </div>
     </Panel>
   );
 }
@@ -230,34 +268,39 @@ export function MapPicture({ map, tile, room, className = '' }: { map: number; t
 function MapPanel({ room, host }: { room: Room; host: boolean }) {
   return (
     <Panel title="Map" side={<span className="text-xs text-white">{MAPS[room.map].name}</span>}>
-      <MapPicture map={room.map} tile={16} room={room} className="mx-auto max-w-[350px]" />
-      <div role="radiogroup" aria-label="Map" className="mt-3 grid grid-cols-5 gap-1.5 sm:grid-cols-7">
-        {MAPS.map(({ name }, map) => (
-          <button
-            key={name}
-            type="button"
-            role="radio"
-            aria-checked={map === room.map}
-            aria-label={name}
-            title={name}
-            disabled={!host}
-            className={`border-4 disabled:cursor-default ${map === room.map ? 'border-yellow-400' : 'border-gray-800 enabled:hover:border-gray-500'}`}
-            onClick={() => {
-              app.click();
-              app.changeRoom({ map });
-            }}
-          >
-            <MapPicture map={map} tile={3} />
-          </button>
-        ))}
+      <div className="@container">
+        <div className="grid gap-3 @md:grid-cols-[minmax(0,1fr)_224px]">
+          <MapPicture map={room.map} tile={16} room={room} className="mx-auto max-w-[350px]" />
+          <div role="radiogroup" aria-label="Map" className="grid grid-cols-5 content-between gap-1.5 @md:grid-cols-4">
+            {MAPS.map(({ name }, map) => (
+              <button
+                key={name}
+                type="button"
+                role="radio"
+                aria-checked={map === room.map}
+                aria-label={name}
+                title={name}
+                disabled={!host}
+                className={`border-4 disabled:cursor-default ${map === room.map ? 'border-yellow-400' : 'border-gray-800 enabled:hover:border-gray-500'}`}
+                onClick={() => {
+                  app.click();
+                  app.changeRoom({ map });
+                }}
+              >
+                <MapPicture map={map} tile={3} />
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
     </Panel>
   );
 }
 
 /** Which keys each player on this keyboard uses. */
-function KeyHints({ count }: { count: number }) {
+function KeyHints({ room, count }: { room: Room; count: number }) {
   const { controls } = useStore(settings);
+  const lastWeapon = controls.weapons.slice(0, slotsOf(room)).findLast((key) => key) ?? '';
   const sets = controls.players.slice(0, count);
   const [walk, look] = controls.players;
   return (
@@ -284,6 +327,11 @@ function KeyHints({ count }: { count: number }) {
               or <Keys names={[keyName(look.second)]} />
               or right click
             </li>
+            {room.limited && (
+              <li>
+                Take a weapon that is not in your loadout <Keys names={[keyName(walk.take)]} />
+              </li>
+            )}
           </>
         ) : (
           sets.map((keys, i) => (
@@ -298,14 +346,21 @@ function KeyHints({ count }: { count: number }) {
               <span>
                 C4 <Keys names={[keyName(keys.second)]} />
               </span>
+              {room.limited && (
+                <span>
+                  Take <Keys names={[keyName(keys.take)]} />
+                </span>
+              )}
             </li>
           ))
         )}
-        <li>
-          Weapons <Keys names={[keyName(controls.weapons[0])]} />
-          to <Keys names={[keyName(controls.weapons.at(-1)!)]} />
-          or <Keys names={[keyName(sets[0].prevWeapon), keyName(sets[0].nextWeapon)]} />
-        </li>
+        {slotsOf(room) > 1 && (
+          <li>
+            Weapons <Keys names={[keyName(controls.weapons[0])]} />
+            to <Keys names={[keyName(lastWeapon)]} />
+            or <Keys names={[keyName(sets[0].prevWeapon), keyName(sets[0].nextWeapon)]} />
+          </li>
+        )}
       </ul>
     </Panel>
   );

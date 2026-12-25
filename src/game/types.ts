@@ -46,8 +46,12 @@ export interface Player {
   /** By weapon index. ammo[0] is how many bombs can be down at once. */
   ammo: number[];
   flame: number;
-  /** The weapons this player carries, in the order they are switched through. */
+  /** The weapons in this player's slots, in the order they are switched through. There is no ammo
+   *  for any other. */
   loadout: number[];
+  /** They have taken something that they had not chosen. From then on the buy menu only counts for
+   *  the next round, or they could get back what they have just put down. */
+  swapped: boolean;
   /** Newest tick of the world this player had on screen (guests see it slightly late). */
   seen: number;
   respawnAt: number;
@@ -125,6 +129,8 @@ export interface Item {
   /** Tile index. */
   i: number;
   kind: number;
+  /** How much of it there is: one, or whatever was left when a player put it down. */
+  n: number;
 }
 
 export type BlastKind = 'bomb' | 'rocket' | 'air' | 'kamikaze' | 'c4';
@@ -158,12 +164,11 @@ export type GameEvent =
   /** A flashbang went off. Who is blinded is up to each screen, see sight.ts. */
   | [type: 'flash', x: number, y: number, by: number]
   | [type: 'blast', kind: BlastKind, tiles: number[], by: number]
-  | [type: 'item', id: number, i: number, kind: number]
-  | [type: 'item-', id: number, slot: number, i: number, kind: number]
+  | [type: 'item', id: number, i: number, kind: number, n: number]
+  | [type: 'item-', id: number, slot: number, i: number, kind: number, n: number]
   | [type: 'warp', slot: number, x0: number, y0: number, x1: number, y1: number]
   | [type: 'die', slot: number, by: number, cause: DeathCause, x: number, y: number]
   | [type: 'spawn', slot: number, x: number, y: number]
-  | [type: 'loadout', slot: number, loadout: number[]]
   | [type: 'end', winner: number];
 
 export interface World {
@@ -176,6 +181,8 @@ export interface World {
   friendlyFire: boolean;
   /** People play on more than one screen, so that a flashbang makes sense. */
   online: boolean;
+  /** How many different weapons everybody can carry. */
+  slots: number;
   tiles: Uint8Array;
   players: Player[];
   bombs: Bomb[];
@@ -211,11 +218,12 @@ export interface World {
 //   26 - 28  another direction to move the crosshair in, for two look keys at the same time
 // and for everybody:
 //   29       secondary fire
+//   30       take what lies here
 // Bit 15 is taken: on its way to the host it says whether there is an upper half, see packets.ts.
 export const BTN_FIRE = 8;
 export const BTN_NEXT = 1 << 4;
 export const BTN_PREV = 2 << 4;
-/** Straight to the nth weapon of the player's loadout, counting from 0. */
+/** Straight to the nth weapon that the player carries, counting from 0. */
 export const btnWeapon = (n: number) => (n + 3) << 4;
 export const btnLook = (dir: Dir) => dir << 8;
 export const btnElse = (dir: Dir) => dir << 11;
@@ -223,6 +231,7 @@ export const BTN_STEP = 1 << 14;
 export const btnTile = (tile: number) => (tile + 1) << 16;
 export const btnStepToo = (dir: Dir) => dir << 26;
 export const BTN_SECOND = 1 << 29;
+export const BTN_TAKE = 1 << 30;
 
 export interface TickInput {
   btn: number;
