@@ -1,6 +1,11 @@
+// What the screens show: the game in windows of any size, and the films in the tutorial.
+
 import { describe, expect, it } from 'vitest';
-import { GRID_H, GRID_W } from '../src/game/constants';
+import { GRID_H, GRID_W, TPS, WEAPON, WEAPONS } from '../src/game/constants';
+import { WALL, isBrick, isFort, type GameEvent } from '../src/game/types';
+import { Film, SCENES, type SceneName } from '../src/play/scenes';
 import { arrange, type Situation } from '../src/ui/layout';
+import { of } from './helpers';
 
 const on = (width: number, height: number, more: Partial<Situation> = {}) =>
   arrange({ width, height, locals: 1, rivals: 3, cells: 7, touch: false, density: 1, ...more });
@@ -64,5 +69,98 @@ describe('fitting the game to the screen', () => {
       const { tile } = on(1300, 777, { density });
       expect(tile * density).toBeCloseTo(Math.round(tile * density), 6);
     }
+  });
+});
+
+describe('the films in the tutorial', () => {
+  /** From the beginning to the end, in one go. */
+  const show = (name: SceneName) => {
+    const events: GameEvent[] = [];
+    const captions = new Set<string>();
+    const film = new Film(SCENES[name], (e) => events.push(e));
+    const { world: w } = film.session;
+    const before = { tiles: w.tiles.slice(), tick: w.tick };
+    let now = 0;
+    for (; !film.isOver && now < 60_000; now += 1000 / TPS) {
+      film.advance(now);
+      captions.add(film.caption.text);
+      // Whatever they show is in the picture.
+      const { x, y, width } = film.view;
+      const [me] = w.players;
+      if (!SCENES[name].plant && me.alive) expect([me.x >= x, me.y >= y, me.x < x + width, me.y < y + film.height], name).toEqual([true, true, true, true]);
+    }
+    const left = (test: (tile: number) => boolean, tiles = w.tiles) => tiles.filter(test).length;
+    return {
+      events, w, seconds: now / 1000, captions,
+      broken: left(isBrick, before.tiles) - left(isBrick),
+      walls: left((tile) => tile === WALL, before.tiles) - left((tile) => tile === WALL),
+      built: left(isBrick) - left(isBrick, before.tiles),
+      forts: left(isFort),
+      deaths: of(events, 'die').map((e) => [e[1], e[3]]),
+    };
+  };
+  const NAMES = Object.keys(SCENES) as SceneName[];
+
+  it.each(NAMES)('%s: comes to an end, says something from the start, and is the same every time', (name) => {
+    const { seconds, captions, w } = show(name);
+    expect(seconds).toBeGreaterThan(5);
+    expect(seconds).toBeLessThan(SCENES[name].cast.some(({ bot }) => bot !== undefined) ? 50 : 20);
+    expect([...captions].every((text) => text.length > 0 && text.length < 75), [...captions].join(' | ')).toBe(true);
+    const again = show(name);
+    expect([again.w.tick, JSON.stringify(again.w.players)]).toEqual([w.tick, JSON.stringify(w.players)]);
+  });
+
+  it('there is one for every weapon', () => {
+    for (const { id } of WEAPONS) expect(NAMES).toContain(id);
+  });
+
+  it('nobody dies who should not, and everybody who should', () => {
+    const deaths = Object.fromEntries(NAMES.filter((name) => name !== 'last').map((name) => [name, show(name).deaths]).filter(([, list]) => list.length > 0));
+    expect(deaths).toEqual({
+      hit: [[1, 'gun']],
+      wipeout: [[0, 'gun'], [2, 'gun'], [3, 'gun']],
+      defusing: [[1, 'rifle']],
+      gun: [[1, 'bomb']],
+      rocket: [[1, 'rocket']],
+      airstrike: [[1, 'air']],
+      implosion: [[1, 'rocket'], [2, 'rocket']],
+      kamikaze: [[0, 'kamikaze'], [1, 'kamikaze'], [2, 'kamikaze']],
+      c4: [[1, 'c4']],
+    });
+  });
+
+  it('the basics: blocks drop bigger blasts, and bombs set each other off', () => {
+    const bomb = show('bomb');
+    expect([bomb.broken, bomb.w.players[0].flame]).toEqual([3, 3]);
+    const chain = show('chain');
+    const blasts = of(chain.events, 'blast');
+    expect(blasts).toHaveLength(3);
+    expect(of(chain.events, 'hot')).toHaveLength(2);
+    const { loadout, ammo } = show('swap').w.players[0];
+    expect([loadout.includes(WEAPON.rocket), loadout.includes(WEAPON.blocklayer), ammo[WEAPON.gun]]).toEqual([true, false, 50]);
+  });
+
+  it('every weapon does what it says', () => {
+    expect(show('gun').broken).toBeGreaterThanOrEqual(1);
+    expect(show('rocket').broken).toBeGreaterThan(15);
+    expect(show('blockbuster').broken).toBe(20);
+    expect(show('blocklayer').built).toBeGreaterThan(9);
+    expect(of(show('carpet').events, 'bomb').length).toBeGreaterThan(9);
+    expect(show('airstrike').walls).toBe(5);
+    expect(show('fortify').forts).toBe(72);
+    expect(of(show('teleport').events, 'warp').map((e) => e.slice(1))).toEqual([[0, 1, 8, 12, 3]]);
+    expect(of(show('implosion').events, 'vortex')).toHaveLength(1);
+    expect(show('kamikaze').w.winner).toBe(0);
+    expect(of(show('flashbang').events, 'flash')).toHaveLength(1);
+  });
+
+  it('every game goes the way the tutorial explains it', () => {
+    expect(show('last').w.winner).not.toBeNull();
+    const wipeout = show('wipeout');
+    expect([of(wipeout.events, 'spawn').map((e) => e[1]), wipeout.w.winner]).toEqual([[0], 0]);
+    const planting = show('planting');
+    expect([of(planting.events, 'planted').length, of(planting.events, 'end')]).toEqual([1, [['end', 0, 'exploded']]]);
+    const defusing = show('defusing');
+    expect([of(defusing.events, 'defused').length, of(defusing.events, 'end')]).toEqual([1, [['end', 1, 'defused']]]);
   });
 });

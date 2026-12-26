@@ -1,12 +1,16 @@
 // Controls, volume, weapons, game modes and username, remembered in this browser.
 
 import { audio } from '../audio/audio';
+import { LEVELS } from '../game/bots';
 import { DEFAULT_ORDER, LOADOUT_SIZE, MAX_LOCAL, MAX_SLOTS, WEAPON, WEAPONS } from '../game/constants';
 import { MAPS } from '../game/maps';
-import { MODES, isRules, type Rules } from '../game/modes';
+import { TARGETS, USUAL_TARGET } from '../game/plant';
+import { MODES, isRules, isSpeed, type Rules } from '../game/modes';
+import { BIG_MAPS } from '../game/sites';
 import { DEFAULT_PAD, PAD_ACTIONS, type Pad, type PadAction, type PadMap } from '../input/gamepad';
 import type { ChosenPad } from '../input/hands';
 import type { PlayerKeys } from '../input/keyboard';
+import type { GameKind } from '../play/messages';
 import { Store } from './store';
 
 export interface Controls {
@@ -27,6 +31,15 @@ export interface PadSettings {
   maps: Record<string, PadMap>;
   /** How fast the stick moves a crosshair. 1 is how it comes, and 2 is twice as fast. */
   aim: number;
+}
+
+/** How bomb plant mode is played, see PlantRoom. */
+export interface PlantSettings {
+  map: number;
+  target: number;
+  speed: number;
+  pace: number;
+  friendlyFire: boolean;
 }
 
 export interface Settings {
@@ -51,6 +64,12 @@ export interface Settings {
   mode: number;
   /** What this player has made of each mode. Null: left as it comes. */
   modes: (Rules | null)[];
+  /** Whether it was bomb plant mode instead, and how that is played. */
+  /** What is played: the bar at the top of the lobby. */
+  game: GameKind;
+  /** How well the next bot plays, see LEVELS. */
+  bot: number;
+  plant: PlantSettings;
   muted: boolean;
   music: number;
   sfx: number;
@@ -85,6 +104,8 @@ export const DEFAULT_CONTROLS: Controls = {
 
 export const DEFAULT_PAD_SETTINGS: PadSettings = { device: null, maps: {}, aim: 1 };
 
+export const DEFAULT_PLANT: PlantSettings = { map: 0, target: USUAL_TARGET, speed: 0.8, pace: 0.7, friendlyFire: false };
+
 const DEFAULTS: Settings = {
   controls: DEFAULT_CONTROLS,
   keyAim: 1,
@@ -97,6 +118,9 @@ const DEFAULTS: Settings = {
   pool: MAPS.map((_, map) => map),
   mode: 0,
   modes: MODES.map(() => null),
+  game: 'last',
+  bot: 1,
+  plant: DEFAULT_PLANT,
   muted: true,
   music: 0.2,
   sfx: 0.4,
@@ -183,7 +207,7 @@ function readRules(saved: Saved, mode: number): Rules | null {
 export const rulesOf = (mode: number) => settings.get().modes[mode] ?? MODES[mode].rules;
 
 /** What this or any earlier version may have saved. */
-type Saved = Omit<Partial<Settings>, 'pads'> & { drops?: number; loadouts?: unknown[]; order?: unknown; pads?: unknown; padAim?: unknown };
+type Saved = Omit<Partial<Settings>, 'pads'> & { drops?: number; isPlant?: boolean; loadouts?: unknown[]; order?: unknown; pads?: unknown; padAim?: unknown };
 
 /** Whether it was version 10 or 11. The airstrike could only be found there, so nobody has chosen how many
  *  everybody starts with, or a slot for it. And all players had the same buttons on their controllers. */
@@ -204,10 +228,25 @@ export function readSettings(saved: Saved): Settings {
     pool: isPool(saved.pool) ? saved.pool : DEFAULTS.pool,
     mode: MODES[saved.mode ?? 0] ? (saved.mode ?? 0) : 0,
     modes: MODES.map((_, mode) => readRules(saved, mode)),
+    // Version 13 had only these two.
+    game: saved.isPlant === true ? 'plant' : saved.game === 'wipeout' || saved.game === 'plant' ? saved.game : 'last',
+    bot: typeof saved.bot === 'number' && LEVELS[saved.bot] ? saved.bot : DEFAULTS.bot,
+    plant: readPlant(saved.plant),
     muted: typeof saved.muted === 'boolean' ? saved.muted : DEFAULTS.muted,
     music: isVolume(saved.music) ? saved.music : DEFAULTS.music,
     sfx: isVolume(saved.sfx) ? saved.sfx : DEFAULTS.sfx,
     name: typeof saved.name === 'string' ? saved.name : '',
+  };
+}
+
+function readPlant(value: unknown): PlantSettings {
+  const { map, target, speed, pace, friendlyFire } = (value ?? {}) as Partial<PlantSettings>;
+  return {
+    map: BIG_MAPS[map ?? 0] ? (map ?? 0) : 0,
+    target: TARGETS.includes(target!) ? target! : DEFAULT_PLANT.target,
+    speed: isSpeed(speed) ? speed : DEFAULT_PLANT.speed,
+    pace: isSpeed(pace) ? pace : DEFAULT_PLANT.pace,
+    friendlyFire: friendlyFire === true,
   };
 }
 

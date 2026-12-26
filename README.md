@@ -1,6 +1,6 @@
 # BomberBoom
 
-A Bomberman-style arena game for 1 to 8 players. Play online with friends by username, join open rooms, or play with up to 4 people at one computer, with the keyboard, the mouse and controllers. There are 13 weapons, a buy menu to choose yours, 14 maps, 5 modes, teams, a party mode for one big screen, and bomb chain reactions. You can install it like an app, and then it also starts without internet.
+A Bomberman-style arena game for 1 to 8 players. Play online with friends by username, join open rooms, or play with up to 4 people at one computer, with the keyboard, the mouse and controllers, or against bots. There are three games: Last man standing, Team wipeout and Bomb plant. There are 13 weapons, a buy menu to choose yours, 14 maps, 5 modes, teams, a party mode for one big screen, and bomb chain reactions. You can install it like an app, and then it also starts without internet.
 
 Players connect straight to each other. You do not run a server, and nobody has to open ports. When a network blocks the direct way, a small relay on your own free Cloudflare account takes over.
 
@@ -154,12 +154,16 @@ To use another address, change `PROJECT: bomberboom` in `.github/workflows/deplo
 
 ## Play
 
+New to the game? Click **How to play** on the start page. It explains every game, every weapon and everything else in short films. You also find it in the lobby and when you pause.
+
 Pick a username. The game shows at once whether it is free or taken.
 
 - **With friends:** click **Play**, type a friend's username and click **Invite**. Your friend gets a pop-up and clicks **Join**. If they are not on the site yet, send them the link from **Copy link**.
 - **With anybody:** click **Rooms**. You see all open rooms, the nearest first, with their map, mode, teams, number of players and ping. Click **Join**, or click **Make a room** so that others can join you. When a round is going on, you watch it and play from the next one.
 
 Any lobby can be open or private: switch **Open room** on or off in it. Private means that only people you invite can join. Whoever you remove from a room can only come back when you invite them.
+
+- **Alone:** click **Play** and then **Add bot**, see [Bots](#bots).
 
 If you are alone at your computer, online or in practice:
 
@@ -230,7 +234,7 @@ The game remembers it, and the controller goes to the right player by itself the
 
 Moving never turns you, only the right stick does. With a weapon that can aim anywhere, a flick of the right stick moves the crosshair by one tile. Hold it and the crosshair moves on, the faster the further you push.
 
-In menus the left stick or the D-pad goes from button to button, fire presses, and secondary fire goes back. If a controller loses its connection in the middle of a round, press any button on it, or on another one, and that player goes on. At one computer the game waits meanwhile.
+In menus the left stick or the D-pad goes from button to button, fire presses, secondary fire goes back, and the right stick scrolls. If a controller loses its connection in the middle of a round, press any button on it, or on another one, and that player goes on. At one computer the game waits meanwhile.
 
 ### Party mode
 
@@ -258,7 +262,7 @@ Choose your weapons in the **buy menu**: press `B` in the lobby or during the ga
 Broken blocks can drop anything: ammunition, a weapon that you do not have yet, an extra bomb, or a bigger blast. And whoever dies drops everything they still had, each thing on a tile of its own around them.
 
 - For the gun you get 25 bullets. Everything else is one: one bomb, one rocket, or one tile more of blast. What somebody else has left behind is as much as they still had.
-- An explosion destroys everything that lies on the floor there. Only what falls out of a block, or out of a player, in that very explosion stays.
+- An explosion destroys everything that lies on the floor there. Only what falls out of a block, or out of a player, in that very explosion stays. The same goes for bombs that set each other off, and for all the bombs of one carpet bomb.
 - You pick something up as soon as you touch it, if you already have it or a slot is empty. Slots are empty when the mode gives you nothing for them, like all but the bomb in Hard. A weapon that is used up shows 0 and keeps its slot.
 - When all your slots are full, any other weapon waits on the floor until you press `E`. Above your head you see what you would get, and what you would put down for it. It takes the slot of a weapon that is used up, if you have one, or else that of the weapon in your hand. The bomb always stays, so if that is in your hand, it takes the last slot.
 - What you put down stays there with everything that is left of it, for you or for somebody else.
@@ -283,9 +287,15 @@ After a round there is **Next map** for another one out of the selection, and **
 
 The Fortress and Empty Box are not for Hard: bombs never get at a block there, so nobody could ever find anything. The same goes for a mode of your own where everybody starts with nothing but bombs.
 
-### Modes and score
+### Last man standing
 
-The host picks the mode in the lobby:
+At the very top of the lobby the host picks the game:
+
+- **Last man standing**, which is everything up to here: alone or in teams, whoever is still alive at the end wins.
+- **Team wipeout**: whoever dies comes back, until a whole team is out at once.
+- **Bomb plant**: two sides, two bombsites, and weapons that cost money.
+
+The last two have chapters of their own below. For Last man standing and Team wipeout there are five modes:
 
 | Mode | Everybody starts with | Drop chance |
 | --- | --- | --- |
@@ -324,6 +334,80 @@ The score counts the rounds everybody has won. It starts over when the host clic
 | Flashbang | 2 | Only online, and not in party mode. Goes off 3 seconds after you throw it, and until then it lies there. Blinds everybody who has a clear view of it for 2 to 4 seconds, whichever way they look, and the closer the longer. You too, if you can see it. |
 
 Everything that flies can be shot down with the gun or a rocket. A rocket explodes, everything else vanishes. Only the plane of the airstrike flies too high.
+
+### Bots
+
+In Last man standing the computer can play too. The host clicks **Add bot** in the lobby, up to 8 players in all. Next to its name is how well it plays. Click that to change it, for each bot on its own:
+
+| Level | What it does |
+| --- | --- |
+| Easy | Walks slowly, takes its time, and only uses bombs and the gun. Sometimes it overlooks a bomb. |
+| Normal | Is about as quick as a person. Uses rockets, C4, airstrikes and carpet bombs too. |
+| Hard | Reacts fast, aims ahead, gets out of the way of bullets, and uses nearly every weapon. |
+
+- Bots follow the same rules as everybody: they break blocks, pick things up, and can blow themselves up.
+- They leave you alone for the first seconds of a round. The easier they are, the longer.
+- With teams, they are dealt out like people, and the host can drag them to another team.
+- When a friend joins and all 8 places are taken, the last bot makes way.
+- When only bots are still alive, the host can start the next round at once.
+- There are no bots in Team wipeout and Bomb plant.
+
+### Team wipeout
+
+2 teams of up to 4 players, or 4 teams of 2, on the same maps and with the same modes, weapons and loadouts as in Last man standing. The last team wins the round.
+
+- If you die, you come back, as long as somebody from your team is still alive. In a team of two that takes 5 seconds, in one of three 7.5, and in one of four 10.
+- When everybody in a team is dead at the same time, that team is out, and nobody in it comes back.
+- You come back on your side of the map, as far from the others as possible, with what everybody has at the start. For the first 2 seconds you flicker, and nothing can hurt you.
+- What you had lies where you died. Another loadout from the buy menu counts from the next time you come back.
+- At the top you see all teams, and the seconds until each player is back.
+
+### Bomb plant
+
+Terrorists against counter-terrorists on a big map, like a competitive match in CS2. It has its own maps, weapons and speeds, and changes nothing in the other two games.
+
+**A round**
+
+- One of the terrorists has the dynamite, and only their own side knows who. It has to be planted at bombsite **A** or **B**: stand there and hold `E` for 3 seconds. 40 seconds later it goes off, and the terrorists have won.
+- The counter-terrorists have to stop that. Once it is planted they have to defuse it: stand next to it and hold `E` for 10 seconds, or for 5 with a defuse kit. The bar below them shows how far they are.
+- When everybody on one side is out, the other side wins. But a dynamite that is planted still has to be defused, even if all terrorists are out.
+- If nothing is planted after 1:55, the counter-terrorists win.
+- If whoever has the dynamite dies, it falls to the floor. Any terrorist can walk over it to pick it up.
+- If you are out, you watch the others on your side. A click changes to the next one.
+
+**The match**
+
+The first side with 13 rounds wins. The host can also pick 3, 5 or 8. In the middle, after 12 rounds, the sides change places and everybody starts over with $800. 12 to 12 is a draw. Hold `Tab` to see the score.
+
+**Weapons and what they cost**
+
+| Slot | Weapon | Price | What it does |
+| --- | --- | --- | --- |
+| 1 | Bomb | Free | Like in the other games. |
+| 2 | Pistol | Free | 30 bullets. 4 hits. |
+| 2 | Rifle | $2,700 | 90 bullets. Fires for as long as you hold the button. 3 hits. |
+| 2 | Rocket launcher | $3,500 | 2 rockets with a 7 x 7 hole each. |
+| 3 | C4 | $600 | Up to 2. Secondary fire sets them off, 5 x 5 tiles. |
+| 4 | Frag grenade | $300 | 5 x 5 tiles. |
+| 4 | Smoke grenade | $300 | Nobody sees what is in 7 x 7 tiles, for 15 seconds. |
+| 4 | Flashbang | $200 | Up to 2. Only when everybody has a screen of their own. |
+| | Defuse kit | $400 | Only for counter-terrorists. |
+
+Every explosion kills at once. All grenades go off 3 seconds after you throw them. Press `4` again for the next kind of grenade.
+
+**Money**
+
+- You start with $800, and can have up to $16,000. A kill is $300.
+- A round that you win is $3,250, or $3,500 with the dynamite. One that you lose is $1,900, and $500 more for each one in a row, up to $3,400.
+- Whoever plants or defuses gets $300. If the terrorists have planted it and lose anyway, each of them gets $800 more.
+- The buy menu opens before each round, and with `B`. A click or a number key buys. You can buy until 20 seconds after the start, and only where your side starts.
+- If you survive, you keep everything for the next round. If you die, others can pick it up: `E` takes a gun and puts yours down for it, everything else you get by walking over it.
+
+**Moving and aiming**
+
+You move and shoot in every direction here, not only in four: with two keys at once you go diagonally, and you aim exactly at your mouse. Whoever holds the walk button makes no sound. The map scrolls with you, and the small one shows you and your side. With several players at one computer the picture gets wider, so that all of them fit.
+
+On a phone, push the right pad all the way to fire. The button for taking things also plants and defuses: hold it.
 
 ## How online play works
 
@@ -365,7 +449,7 @@ npm install
 npm run dev
 ```
 
-This has no relay, everything else works. `npm test` runs the tests: the game rules, whole 8-player games over simulated bad connections, and a room browser with 60 rooms.
+This has no relay, everything else works. `npm test` runs the tests: the game rules, whole 8-player games over simulated bad connections, bots against each other, every film of the tutorial, and a room browser with 60 rooms.
 
 ## Change things
 
@@ -376,9 +460,14 @@ This has no relay, everything else works. `npm test` runs the tests: the game ru
 | What the sticks and buttons of a controller do at first | `DEFAULT_PAD` in `src/input/gamepad.ts` |
 | The modes as they come | `src/game/modes.ts` |
 | Teams: names, colours, who starts where | `src/game/teams.ts` |
+| Team wipeout: how long it takes until somebody is back, and how long nothing can hurt them | `BACK_TICKS` and `SAFE_TICKS` in `src/game/constants.ts` |
+| Bots: how quick, careful and brave each level is | `LEVELS` in `src/game/bots.ts` |
+| The tutorial: its texts, and its films | `src/ui/Tutorial.tsx` and `src/play/scenes.ts` |
 | What the buy menu says and in which column | `src/game/shop.ts` |
 | Whether rockets and airstrikes set off bombs too | `CHAIN_REACTION` in `src/game/constants.ts` |
 | Maps | `src/game/maps.ts` |
+| Bomb plant: times, damage, prices, money, rules | `src/game/plant.ts` |
+| Bomb plant: its two maps | `src/game/sites.ts` |
 | Pictures | `src/render/sprites.ts` |
 | Sounds and music | `src/audio/` |
 | The rules themselves | `src/game/engine.ts` and `src/game/player.ts` |

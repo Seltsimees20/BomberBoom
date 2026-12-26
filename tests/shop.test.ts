@@ -133,7 +133,7 @@ describe('the airstrike', () => {
     const p = Object.assign(place(full, 0, 5, 5), { weapon: C4 });
     drop(full);
     run(full, 1);
-    expect(offerFor(p, full.items)).toEqual({ i: at(5, 5), kind: STRIKE, instead: C4 });
+    expect(offerFor(full, p)).toEqual({ i: at(5, 5), kind: STRIKE, instead: C4 });
     run(full, 1, () => [BTN_TAKE]);
     expect([p.loadout, p.weapon, p.ammo[STRIKE]]).toEqual([[BOMB, GUN, ROCKET, STRIKE, TELEPORT, CARPET], STRIKE, 1]);
     // It stays when the loadout changes, and is not there any more in the next round.
@@ -276,7 +276,7 @@ describe('taking things from the floor', () => {
     const found = [FORTIFY, TELEPORT, KAMIKAZE, GUN, FLASH];
     for (const kind of found) {
       drop(w, kind);
-      expect(offerFor(p, w.items)).toBeNull();
+      expect(offerFor(w, p)).toBeNull();
       run(w, 1);
       expect([w.items, p.ammo[kind], p.weapon]).toEqual([[], 1, BOMB]);
     }
@@ -285,7 +285,7 @@ describe('taking things from the floor', () => {
     drop(w, FORTIFY);
     drop(w, IMPLOSION);
     run(w, 1);
-    expect([p.ammo[FORTIFY], floor(w), offerFor(p, w.items)]).toEqual([2, [[HERE, IMPLOSION, 1]], { i: HERE, kind: IMPLOSION, instead: FORTIFY }]);
+    expect([p.ammo[FORTIFY], floor(w), offerFor(w, p)]).toEqual([2, [[HERE, IMPLOSION, 1]], { i: HERE, kind: IMPLOSION, instead: FORTIFY }]);
   });
 
   it('fills the last empty slot with the closest thing, and leaves the rest', () => {
@@ -310,7 +310,7 @@ describe('taking things from the floor', () => {
         const isUseless = before[kind] >= INFINITE; // more than enough of it
         expect(w.items, `${mode} ${kind}`).toHaveLength(isCarried && !isUseless ? 0 : 1);
         expect([...p.ammo, p.flame]).toEqual(before.map((n, i) => (isCarried && !isUseless && i === kind ? n + 1 : n)));
-        expect(offerFor(p, w.items)?.kind).toBe(isCarried ? undefined : kind);
+        expect(offerFor(w, p)?.kind).toBe(isCarried ? undefined : kind);
       }
     }
   });
@@ -320,7 +320,7 @@ describe('taking things from the floor', () => {
       const w = start(2);
       const p = place(w, 0, x, y);
       w.items.push({ id: 900, i: at(10, 8), kind, n: 1 });
-      return kind === GUN ? collect(p, w.items).length > 0 : offerFor(p, w.items) !== null;
+      return kind === GUN ? collect(w, p).length > 0 : offerFor(w, p) !== null;
     };
     for (const kind of [GUN, FORTIFY]) {
       const near = [[10, 8], [9.3, 8], [10.7, 8], [10, 7.3], [10, 8.7], [9.5, 8]];
@@ -344,7 +344,7 @@ describe('taking things from the floor', () => {
     p.weapon = GUN;
     p.ammo[GUN] = 17;
     drop(w, FORTIFY);
-    expect(offerFor(p, w.items)).toEqual({ i: HERE, kind: FORTIFY, instead: GUN });
+    expect(offerFor(w, p)).toEqual({ i: HERE, kind: FORTIFY, instead: GUN });
     const events = take(w);
     expect(p.loadout).toEqual([BOMB, FORTIFY, ROCKET, C4, TELEPORT, CARPET]);
     expect([p.weapon, p.ammo[FORTIFY], p.ammo[GUN]]).toEqual([FORTIFY, 1, 0]);
@@ -369,7 +369,7 @@ describe('taking things from the floor', () => {
       drop(w, kind);
       run(w, 2);
       expect(w.items).toHaveLength(1); // a used up weapon still has its slot
-      expect(offerFor(p, w.items)?.instead).toBeNull();
+      expect(offerFor(w, p)?.instead).toBeNull();
       take(w);
       expect([p.loadout[slot], p.weapon, w.items]).toEqual([kind, hand, []]);
     }
@@ -381,13 +381,13 @@ describe('taking things from the floor', () => {
     const p = at5(w);
     expect(p.weapon).toBe(BOMB);
     drop(w, FORTIFY);
-    expect(offerFor(p, w.items)).toEqual({ i: HERE, kind: FORTIFY, instead: CARPET });
+    expect(offerFor(w, p)).toEqual({ i: HERE, kind: FORTIFY, instead: CARPET });
     take(w);
     expect([p.loadout, p.weapon, p.ammo[BOMB]]).toEqual([[BOMB, GUN, ROCKET, C4, TELEPORT, FORTIFY], BOMB, 1]);
     expect(floor(w)).toEqual([[HERE, CARPET, 1]]);
     // Used up ones go first here as well.
     p.ammo[ROCKET] = 0;
-    expect(offerFor(p, w.items)).toEqual({ i: HERE, kind: CARPET, instead: null });
+    expect(offerFor(w, p)).toEqual({ i: HERE, kind: CARPET, instead: null });
     take(w);
     expect([p.loadout, p.weapon, w.items]).toEqual([[BOMB, GUN, CARPET, C4, TELEPORT, FORTIFY], BOMB, []]);
     // With just one slot there is only the bomb.
@@ -395,7 +395,7 @@ describe('taking things from the floor', () => {
     const q = at5(one);
     drop(one, FORTIFY);
     drop(one, BOMB);
-    expect(offerFor(q, one.items)).toBeNull();
+    expect(offerFor(one, q)).toBeNull();
     expect(take(one).filter((e) => e[0] === 'item-').map((e) => e[4])).toEqual([BOMB]);
     expect([q.loadout, q.ammo[BOMB], floor(one)]).toEqual([[BOMB], 2, [[HERE, FORTIFY, 1]]]);
   });
@@ -453,7 +453,7 @@ describe('taking things from the floor', () => {
     w.items.push({ id: 900, i: at(6, 5), kind: FORTIFY, n: 1 });
     expect(take(w)).toEqual([]);
     drop(w, ITEM_FLAME);
-    expect(offerFor(p, w.items)).toBeNull();
+    expect(offerFor(w, p)).toBeNull();
     run(w, 1);
     expect(p.flame).toBe(2);
     place(w, 0, 6, 5);
@@ -467,7 +467,7 @@ describe('taking things from the floor', () => {
     const p = at5(w);
     for (const kind of WEAPONS.keys()) {
       drop(w, kind);
-      expect(offerFor(p, w.items)).toBeNull();
+      expect(offerFor(w, p)).toBeNull();
     }
     run(w, 1);
     expect([w.items, p.ammo]).toEqual([[], WEAPONS.map((weapon) => weapon.start + 1)]);

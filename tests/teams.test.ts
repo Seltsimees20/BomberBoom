@@ -1,10 +1,14 @@
+// Who plays with whom: teams, Team wipeout, and the bots.
+
 import { describe, expect, it } from 'vitest';
-import { INFINITE, MAX_PLAYERS, WEAPON } from '../src/game/constants';
-import { stepWorld } from '../src/game/engine';
+import { BOT_ORDER, Bot, LEVELS } from '../src/game/bots';
+import { INFINITE, MAX_PLAYERS, SAFE_TICKS, TPS, WEAPON } from '../src/game/constants';
+import { changeLoadout, createWorld, removePlayer, stepWorld } from '../src/game/engine';
 import { MAPS } from '../src/game/maps';
-import { TEAMS, TEAM_COUNTS, canHurt, fillTeams, lineUp, teamSize } from '../src/game/teams';
-import { BTN_FIRE, FLOOR, type World } from '../src/game/types';
-import { LEFT, RIGHT, at, of, place, run, world } from './helpers';
+import { MODES, mapsFor } from '../src/game/modes';
+import { TEAMS, TEAM_COUNTS, canHurt, fillTeams, isAwaited, lineUp, teamSize } from '../src/game/teams';
+import { BTN_FIRE, FLOOR, ShotKind, StrikeKind, brick, type World } from '../src/game/types';
+import { LEFT, RIGHT, at, mapIndex, of, place, run, world } from './helpers';
 
 const CHOICES = TEAM_COUNTS.filter((teams) => teams > 0);
 const FIRE = (t: number) => (t === 0 ? BTN_FIRE : 0);
@@ -237,5 +241,290 @@ describe('friendly fire', () => {
     expect(of(events, 'die').map((e) => e[1])).toEqual([1]);
     expect(w.players[0].ammo[WEAPON.gun]).toBe(INFINITE);
     expect(w.players[2].alive).toBe(true);
+  });
+});
+
+describe('Team wipeout', () => {
+  /** Everybody far away from each other, each in a row of their own. */
+  const round = (players: number, teams: number) => {
+    const w = world(players, { teams, isWipeout: true });
+    w.players.forEach((p) => place(w, p.slot, 2 + 3 * p.slot, 2 + 2 * p.slot));
+    return w;
+  };
+  /** Lets somebody die within one tick, by a shot from the right. */
+  const shoot = (w: World, slot: number) => {
+    const { x, y, team } = w.players[slot];
+    const owner = w.players.find((p) => p.team !== team)!.slot;
+    w.shots.push({ id: w.nextId++, kind: ShotKind.Bullet, x: x + 0.4, y, dir: LEFT, owner, hp: 1, clear: true, wait: 0, hit: [] });
+    const died = of(run(w, 1), 'die').map((e) => e[1]);
+    expect(died).toEqual([slot]);
+  };
+
+  it.each([[2, 4, 5], [4, 8, 5], [2, 5, 7.5], [2, 8, 10]])('%i teams with %i players: you are back after %f seconds', (teams, players, seconds) => {
+    const w = round(players, teams);
+    shoot(w, 0);
+    expect(alive(w)[0]).toBe(false);
+    expect(isAwaited(w, 0)).toBe(true);
+    const events = run(w, seconds * TPS - 1);
+    expect(of(events, 'spawn')).toEqual([]);
+    expect(of(run(w, 1), 'spawn').map((e) => e[1])).toEqual([0]);
+    expect(alive(w)).toEqual(Array(players).fill(true));
+    expect(w.winner).toBeNull();
+  });
+
+  it('is only like that in Team wipeout', () => {
+    const w = world(4, { teams: 2 });
+    w.players.forEach((p) => place(w, p.slot, 2 + 3 * p.slot, 2 + 2 * p.slot));
+    shoot(w, 0);
+    run(w, 15 * TPS);
+    expect(alive(w)).toEqual([false, true, true, true]);
+    expect(isAwaited(w, 0)).toBe(false);
+  });
+
+  it('a team is out when all of them are dead at once, and the last team wins', () => {
+    const w = round(4, 2);
+    shoot(w, 0);
+    run(w, 4 * TPS);
+    shoot(w, 2);
+    expect(w.winner).toBe(1);
+    // It is over, so nobody comes back, however long it takes.
+    run(w, 20 * TPS);
+    expect(alive(w)).toEqual([false, true, false, true]);
+    expect(isAwaited(w, 0)).toBe(false);
+  });
+
+  it('with four teams the others go on without the one that is out', () => {
+    const w = round(8, 4);
+    shoot(w, 1);
+    shoot(w, 5);
+    expect(w.winner).toBeNull();
+    expect([isAwaited(w, 1), isAwaited(w, 0)]).toEqual([false, true]);
+    run(w, 12 * TPS);
+    expect(alive(w)).toEqual([true, false, true, true, true, false, true, true]);
+    shoot(w, 0);
+    shoot(w, 2);
+    run(w, 5 * TPS + SAFE_TICKS);
+    expect(alive(w)).toEqual([true, false, true, true, true, false, true, true]);
+    for (const slot of [0, 4, 2, 6]) shoot(w, slot);
+    expect(w.winner).toBe(3);
+  });
+
+  it('they are only as far apart as a team of two allows: one after the other can go on forever', () => {
+    const w = round(4, 2);
+    for (let n = 0; n < 6; n++) {
+      const slot = n % 2 ? 2 : 0;
+      place(w, 0, 3, 3);
+      place(w, 2, 3, 9);
+      w.players[slot].safeUntil = 0;
+      shoot(w, slot);
+      run(w, 6 * TPS);
+      expect(alive(w)).toEqual([true, true, true, true]);
+    }
+    expect(w.winner).toBeNull();
+  });
+
+  it('they come back with what everybody has at the start, and what they had stays where they died', () => {
+    const w = round(4, 2);
+    const p = w.players[0];
+    Object.assign(p, { flame: 9, broken: 12 });
+    p.ammo[WEAPON.gun] = 7;
+    p.ammo[WEAPON.rocket] = 30;
+    shoot(w, 0);
+    expect(w.items.map(({ kind, n }) => [kind, n])).toEqual(expect.arrayContaining([[WEAPON.gun, 7], [WEAPON.rocket, 30]]));
+    run(w, 5 * TPS);
+    const { start } = MODES[0].rules;
+    expect([p.alive, p.flame, p.ammo[WEAPON.gun], p.ammo[WEAPON.rocket], p.weapon]).toEqual([true, 1, start[WEAPON.gun], start[WEAPON.rocket], WEAPON.bomb]);
+  });
+
+  it('on their own side, as far from the others as possible, and never inside something', () => {
+    for (const map of MAPS.map(({ name }) => name)) {
+      for (const teams of CHOICES) {
+        const w = world(8, { map, teams, isWipeout: true });
+        const starts = lineUp(w.map, teams, Array(teamSize(teams)).fill(0));
+        // Blocks and a bomb on every one of them.
+        for (const { x, y } of starts) {
+          w.tiles[at(x, y)] = brick(5);
+          w.bombs.push({ id: w.nextId++, x, y, range: 1, owner: 1, fuse: 9999, hot: false, adrift: false });
+        }
+        place(w, 0, 14, 9);
+        w.tiles[at(14, 9)] = FLOOR;
+        for (const p of w.players.slice(1)) if (p.team !== 0) place(w, p.slot, starts[0].x + 1, starts[0].y);
+        shoot(w, 0);
+        const events = run(w, teamSize(teams) * 2.5 * TPS);
+        const [[, slot, x, y]] = of(events, 'spawn');
+        expect([slot, w.tiles[at(x, y)], w.bombs.some((b) => b.x === x && b.y === y)], map).toEqual([0, FLOOR, false]);
+        expect(starts.slice(1).map((s) => at(s.x, s.y)), map).toContain(at(x, y));
+      }
+    }
+  });
+
+  it('nothing hurts them for 2 seconds, but their own kamikaze', () => {
+    const start = () => {
+      const w = round(4, 2);
+      shoot(w, 0);
+      run(w, 5 * TPS);
+      place(w, 0, 20, 9);
+      return w;
+    };
+    const bullet = (w: World, tick: number) => {
+      run(w, tick);
+      w.shots.push({ id: w.nextId++, kind: ShotKind.Bullet, x: 20.4, y: 9, dir: LEFT, owner: 1, hp: 1, clear: true, wait: 0, hit: [] });
+      return of(run(w, 2), 'die').length;
+    };
+    expect(bullet(start(), 1)).toBe(0);
+    expect(bullet(start(), SAFE_TICKS - 6)).toBe(0);
+    expect(bullet(start(), SAFE_TICKS + 2)).toBe(1);
+
+    const w = start();
+    w.bombs.push({ id: w.nextId++, x: 21, y: 9, range: 3, owner: 1, fuse: 20, hot: false, adrift: false });
+    expect(of(run(w, 60), 'die')).toEqual([]);
+
+    const k = start();
+    Object.assign(k.players[0], { weapon: WEAPON.kamikaze });
+    expect(of(run(k, 60, (t) => [FIRE(t)]), 'die').map((e) => [e[1], e[3]])).toEqual([[0, 'kamikaze']]);
+  });
+
+  it('whoever leaves does not come back, and does not keep the team in the game', () => {
+    const w = round(4, 2);
+    removePlayer(w, 0);
+    run(w, 12 * TPS);
+    expect([alive(w), w.winner]).toEqual([[false, true, true, true], null]);
+    shoot(w, 2);
+    expect(w.winner).toBe(1);
+
+    // Also somebody who leaves while they wait.
+    const v = round(4, 2);
+    shoot(v, 0);
+    removePlayer(v, 0);
+    run(v, 12 * TPS);
+    expect(alive(v)).toEqual([false, true, true, true]);
+  });
+
+  it('another loadout from the buy menu counts when they are back', () => {
+    const seats = Array.from({ length: 4 }, (_, i) => ({ name: `P${i}`, team: i % 2, order: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] }));
+    const w = createWorld(mapIndex('Empty Box'), MODES[0].rules, seats, 1, { teams: 2, isWipeout: true, online: true, slots: 3 });
+    w.players.forEach((p) => place(w, p.slot, 2 + 3 * p.slot, 2 + 2 * p.slot));
+    run(w, 15 * TPS); // the buy time is over
+    shoot(w, 0);
+    changeLoadout(w, 0, [0, 11, 8, 1, 2, 3, 4, 5, 6, 7, 9, 10, 12]);
+    changeLoadout(w, 2, [0, 11, 8, 1, 2, 3, 4, 5, 6, 7, 9, 10, 12]);
+    run(w, 5 * TPS);
+    expect(w.players[0].loadout).toEqual([0, 11, 8]);
+    expect(w.players[2].loadout).toEqual([0, 1, 2]);
+  });
+});
+
+describe('bots', () => {
+  const arena = (levels: (number | null)[], { map = 0, mode = 0, seed = 1, teams = 0, friendlyFire = false } = {}) => {
+    const seats = levels.map((level, i) => ({ name: `${level}`, order: BOT_ORDER, freeLook: true, team: teams ? i % teams : undefined }));
+    const w = createWorld(map, MODES[mode].rules, seats, seed, { teams, friendlyFire });
+    const bots = levels.map((level, slot) => (level === null ? null : new Bot(slot, level, seed)));
+    return { w, step: () => stepWorld(w, bots.map((bot) => [{ btn: bot?.think(w) ?? 0, view: w.tick + 1 }])) };
+  };
+  const fight = (levels: (number | null)[], options: Parameters<typeof arena>[1], seconds = 200) => {
+    const { w, step } = arena(levels, options);
+    const events = [];
+    while (w.winner === null && w.tick < seconds * TPS) events.push(...step());
+    return { w, events };
+  };
+
+  it('the higher the level, the better they are', () => {
+    const wins = (a: number, b: number) => {
+      let won = 0;
+      for (let n = 0; n < 8; n++) won += Number(fight(n % 2 ? [a, b] : [b, a], { map: [0, 1, 2, 10][n >> 1], seed: 40 + n }).w.winner === (n % 2 ? 0 : 1));
+      return won;
+    };
+    const [hard, normal] = [wins(2, 1), wins(1, 0)];
+    expect(hard).toBeGreaterThanOrEqual(5);
+    expect(normal).toBeGreaterThanOrEqual(5);
+    expect(LEVELS.map(({ name }) => name)).toEqual(['Easy', 'Normal', 'Hard']);
+  }, 60_000);
+
+  it.each([0, 1, 2])('level %i finds somebody who does nothing, through all the blocks', (level) => {
+    for (const map of [2, 9]) expect(fight([null, level], { map, seed: 3 }, 250).w.winner, MAPS[map].name).toBe(1);
+  }, 60_000);
+
+  it.each([0, 1, 2])('level %i hardly ever blows itself up', (level) => {
+    let deaths = 0;
+    let bombs = 0;
+    for (const map of [0, 3, 6, 11]) {
+      const { events } = fight([level], { map, mode: 2, seed: 9 }, 60);
+      deaths += of(events, 'die').length;
+      bombs += of(events, 'bomb').length;
+    }
+    expect(bombs).toBeGreaterThan(level === 0 ? 20 : 40);
+    expect(deaths / bombs).toBeLessThan(0.06);
+  }, 60_000);
+
+  it('never turn around on the spot again and again', () => {
+    for (const map of mapsFor(1, MODES[1].rules)) {
+      const { w, step } = arena([1, 1, 2], { map, mode: 1, seed: 102 + map });
+      const before = w.players.map(({ x, y }) => ({ x, y, dx: 0, dy: 0 }));
+      let turns = 0;
+      for (let t = 0; t < 40 * TPS && w.winner === null; t++) {
+        step();
+        w.players.forEach((p, i) => {
+          const [dx, dy] = [p.x - before[i].x, p.y - before[i].y];
+          if (dx * before[i].dx < 0 || dy * before[i].dy < 0) turns++;
+          before[i] = { x: p.x, y: p.y, dx, dy };
+        });
+      }
+      expect(turns / w.tick, MAPS[map].name).toBeLessThan(0.1); // all three of them together
+    }
+  }, 60_000);
+
+  it('leave everybody alone at first, and need a moment before they shoot', () => {
+    for (const [level, { patience, reaction }] of LEVELS.entries()) {
+      const { w, step } = arena([level, null], { map: mapIndex('Empty Box') });
+      place(w, 0, 5, 9);
+      place(w, 1, 9, 9);
+      let shot = Infinity;
+      while (w.tick < 30 * TPS && shot === Infinity) if (step().some((e) => e[0] === 'shot' || e[0] === 'strike')) shot = w.tick;
+      expect(shot).toBeGreaterThanOrEqual(patience);
+      const { w: late, step: next } = arena([level, null], { map: mapIndex('Empty Box') });
+      late.tick = 60 * TPS;
+      place(late, 0, 5, 9);
+      place(late, 1, 9, 9);
+      let since = 0;
+      while (since < 10 * TPS && !next().some((e) => e[0] === 'shot')) since++;
+      expect(since).toBeGreaterThanOrEqual(reaction);
+      expect(since).toBeLessThan(10 * TPS);
+    }
+  });
+
+  it('the easy one only has bombs and bullets', () => {
+    const { events } = fight([0, 0, 0, 0], { map: 0, seed: 5 }, 90);
+    expect(of(events, 'shot').every((e) => e[2] === ShotKind.Bullet)).toBe(true);
+    expect([of(events, 'strike').length, of(events, 'c4').length, of(events, 'warp').length]).toEqual([0, 0, 0]);
+    const more = [1, 2, 3].flatMap((seed) => fight([1, 1, 1, 1], { map: 0, seed }, 90).events);
+    expect(more.some((e) => (e[0] === 'shot' && e[2] === ShotKind.Rocket) || (e[0] === 'strike' && e[1].kind === StrikeKind.Plane) || e[0] === 'c4')).toBe(true);
+  });
+
+  it('do not shoot at their own team, and not through them if that would hurt', () => {
+    const shots = (friendlyFire: boolean, team: number) => {
+      const { w, step } = arena([1, null, null], { map: mapIndex('Empty Box'), teams: 2, friendlyFire });
+      w.tick = 60 * TPS;
+      Object.assign(w.players[1], { team });
+      // In a corridor, so that it cannot walk around them.
+      for (let x = 1; x < 29; x++) for (const y of [8, 10]) w.tiles[at(x, y)] = 1;
+      place(w, 0, 3, 9);
+      place(w, 1, 8, 9);
+      place(w, 2, 9, 9);
+      Object.assign(w.players[2], { team: 1 });
+      let count = 0;
+      for (let t = 0; t < 3 * TPS; t++) count += step().filter((e) => e[0] === 'shot').length;
+      return count;
+    };
+    expect(shots(true, 0)).toBe(0);
+    expect(shots(false, 0)).toBeGreaterThan(0);
+    expect(shots(true, 1)).toBeGreaterThan(0);
+  });
+
+  it('play the same round again with the same numbers', () => {
+    const play = () => {
+      const { w } = fight([0, 1, 2], { map: 1, seed: 12 }, 40);
+      return JSON.stringify([w.tick, w.winner, w.players]);
+    };
+    expect(play()).toBe(play());
   });
 });

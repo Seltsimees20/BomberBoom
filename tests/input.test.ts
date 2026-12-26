@@ -383,6 +383,66 @@ describe('keyboard', () => {
   });
 });
 
+describe('keyboard in bomb plant mode', () => {
+  const both = [p1, p2];
+  const EVERY = Math.PI / 4;
+
+  it('moves in eight directions, and aims in eight with the arrow keys', () => {
+    const k = new Keyboard();
+    const now = () => k.sampleSoldier(both, [], true);
+    expect(now()).toMatchObject({ move: null, look: null, fire: false, use: false, second: false, pace: false, change: 0 });
+    for (const [codes, n] of [[['KeyD'], 0], [['KeyD', 'KeyS'], 1], [['KeyS'], 2], [['KeyS', 'KeyA'], 3], [['KeyA'], 4], [['KeyA', 'KeyW'], -3], [['KeyW'], -2], [['KeyW', 'KeyD'], -1]] as const) {
+      codes.forEach((code) => k.down(code));
+      expect(now().move, codes.join()).toBeCloseTo(n * EVERY);
+      codes.forEach((code) => k.up(code));
+    }
+    k.down('KeyA');
+    k.down('KeyD'); // both at once: nowhere
+    expect(now().move).toBe(null);
+    k.clear();
+    k.down('ArrowUp');
+    k.down('ArrowLeft');
+    expect(now()).toMatchObject({ move: null, look: expect.closeTo(-3 * EVERY) });
+  });
+
+  it('holds fire and the interact key for as long as they are down, also a press that was over at once', () => {
+    const k = new Keyboard();
+    const now = () => k.sampleSoldier(both, [], true);
+    for (const code of ['Space', 'KeyE', 'ShiftLeft', 'KeyF']) k.down(code);
+    expect(now()).toMatchObject({ fire: true, use: true, pace: true, second: true });
+    expect(now()).toMatchObject({ fire: true, use: true, pace: true, second: false }); // C4 goes off once per press
+    for (const code of ['Space', 'KeyE', 'ShiftLeft', 'KeyF']) k.up(code);
+    expect(now()).toMatchObject({ fire: false, use: false, pace: false });
+    k.tap('Enter');
+    k.tap('KeyE');
+    expect(now()).toMatchObject({ fire: true, use: true });
+    expect(now()).toMatchObject({ fire: false, use: false });
+  });
+
+  it('the mouse button fires until it is let go, but only for whoever has the mouse', () => {
+    const k = new Keyboard();
+    k.shoot(null);
+    expect([1, 2, 3].map(() => k.sampleSoldier(both, [], true).fire)).toEqual([true, true, true]);
+    k.stopShooting();
+    expect(k.sampleSoldier(both, [], true).fire).toBe(false);
+    k.shoot(null);
+    k.stopShooting(); // faster than a tick
+    expect([1, 2].map(() => k.sampleSoldier(both, [], true).fire)).toEqual([true, false]);
+    k.shoot(null);
+    expect(k.sampleSoldier([p2], [], false).fire).toBe(false);
+    k.clear(); // the window has lost the focus
+    expect(k.sampleSoldier(both, [], true).fire).toBe(false);
+  });
+
+  it('several at one keyboard each have their own keys', () => {
+    const k = new Keyboard();
+    for (const code of ['KeyW', 'ArrowRight', 'ArrowDown', 'Enter', 'Quote', 'Digit4']) k.down(code);
+    const weapons = DEFAULT_CONTROLS.weapons.map((key) => [key]);
+    expect(k.sampleSoldier([p1], weapons, false)).toMatchObject({ move: expect.closeTo(-2 * EVERY), look: null, fire: false, use: false, change: 6 });
+    expect(k.sampleSoldier([p2], [], false)).toMatchObject({ move: expect.closeTo(EVERY), look: null, fire: true, use: true, change: 0 });
+  });
+});
+
 describe('settings', () => {
   it('swaps two actions instead of giving both the same key', () => {
     rebind({ player: 0, action: 'action' }, 'Enter');
@@ -521,6 +581,18 @@ describe('settings', () => {
       const read = readSettings({ keyAim: wrong, padAim: wrong, friendly: wrong } as never);
       expect([read.keyAim, read.friendly, read.pads.map((pad) => pad.aim)]).toEqual([1, false, [1, 1, 1, 1]]);
     }
+  });
+
+  it('remember bomb plant mode, and put right whatever makes no sense', () => {
+    const plant = { map: 1, target: 5, speed: 1.2, pace: 2, friendlyFire: true };
+    expect(readSettings({ isPlant: true, plant } as never)).toMatchObject({ game: 'plant', plant }); // that is how version 13 saved it
+    for (const game of ['last', 'wipeout', 'plant']) expect(readSettings({ game } as never).game).toBe(game);
+    const usual = { map: 0, target: 13, speed: 0.8, pace: 0.7, friendlyFire: false };
+    for (const wrong of [undefined, null, 'x', {}, { map: 2, target: 4, speed: 0, pace: 99, friendlyFire: 'yes' }, { map: -1, target: '5', speed: '1', pace: null }]) {
+      expect(readSettings({ isPlant: 'yes', plant: wrong } as never)).toMatchObject({ game: 'last', plant: usual });
+    }
+    for (const game of [undefined, null, 1, 'other']) expect(readSettings({ game } as never).game).toBe('last');
+    expect([0, 2, 3, -1, 1.5, '2'].map((bot) => readSettings({ bot } as never).bot)).toEqual([0, 2, 1, 1, 1, 1]);
   });
 
   it('gives everybody the controller buttons that they shared in versions 10 and 11', () => {

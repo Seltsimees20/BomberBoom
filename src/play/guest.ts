@@ -7,22 +7,29 @@
 //    When the host's answer comes back, everything it has not seen yet is replayed on top.
 // Shots are drawn on the second clock, so what you dodge on screen is what you dodge for real.
 
-import { BOMB_FUSE, DT, GRID_W, TPS } from '../game/constants';
+import { BOMB_FUSE, DT, SAFE_TICKS, TPS } from '../game/constants';
 import { buyTime, shotSpeed, strikeSpeed } from '../game/engine';
 import type { LiveRules } from '../game/modes';
-import { bombOn, collect, offerFor, offered, stepPlayer, strikePosition, takeItem, tileAt, type Actions, type Arena } from '../game/player';
-import { canHurt, teamsLeft } from '../game/teams';
+import { SPEED, WARES, castRay, gridOf, gunOffer, jobOf, refusal, stepSoldier } from '../game/plant';
+import { bombOn, collect, offerFor, offered, stepPlayer, strikePosition, takeItem, type Actions, type Arena } from '../game/player';
+import { backAfter, canHurt, isAwaited, teamsLeft } from '../game/teams';
 import {
   DX,
   DY,
   FLOOR,
   ShotKind,
+  USUAL,
+  tileAt,
   type Charge,
   type Dir,
+  type Ending,
   type GameEvent,
+  type Grid,
   type Item,
+  type Plant,
   type Player,
   type Point,
+  type Smoke,
   type Strike,
   type Vortex,
 } from '../game/types';
@@ -33,6 +40,9 @@ import {
   Mover,
   between,
   farthest,
+  frozen,
+  secondsUntil,
+  showPlant,
   type EventSink,
   type Frame,
   type FramePlayer,
@@ -71,6 +81,9 @@ interface SeenShot {
   dir: Dir;
   owner: number;
   t0: number;
+  /** Bomb plant mode: the direction, and how far it is to the wall. */
+  angle?: number;
+  range?: number;
 }
 
 interface OwnState {
@@ -95,7 +108,9 @@ export class GuestSession implements Session {
   readonly round: number;
   readonly map: number;
   readonly party: boolean;
+  readonly isPlant: boolean;
 
+  private grid: Grid;
   private tiles: Uint8Array;
   private bombs: SeenBomb[];
   private charges: Omit<Charge, 'fuse'>[];
@@ -108,8 +123,13 @@ export class GuestSession implements Session {
   private blasts = new BlastList();
   private players: Player[];
   private alive: boolean[];
+  /** Team wipeout: the tick at which everybody is back, and until when nothing can hurt them. */
+  private back: number[];
+  private safe: number[];
   private winner: number | null;
+  private how: Ending | null = null;
   private rules: LiveRules;
+  private smokes: Smoke[];
 
   private own: OwnState[];
   private ghosts: GhostBomb[] = [];
@@ -148,9 +168,14 @@ export class GuestSession implements Session {
     this.round = options.round;
     this.map = w.map;
     this.party = w.party;
+    this.isPlant = w.plant !== null;
+    this.grid = this.isPlant ? gridOf(w.map) : USUAL;
+    this.smokes = w.plant?.smokes ?? [];
     this.tiles = Uint8Array.from(w.tiles);
     this.players = w.players;
     this.alive = w.players.map((p) => p.alive);
+    this.back = w.players.map((p) => p.respawnAt);
+    this.safe = w.players.map((p) => p.safeUntil);
     this.winner = w.winner;
     this.rules = w.rules;
     this.bombs = w.bombs.map((b) => ({ id: b.id, x: b.x, y: b.y, owner: b.owner, end: w.tick + b.fuse, hot: b.hot }));
@@ -194,19 +219,27 @@ export class GuestSession implements Session {
   }
 
   private receive(tick: number, e: GameEvent) {
+    if (e[0] === 'die') this.back[e[1]] = e[3] === 'left' ? Infinity : tick + backAfter(this.players, e[1]);
+    if (e[0] === 'spawn') this.safe[e[1]] = tick + SAFE_TICKS;
     // Shots, and your own fate, do not wait for the screen clock.
     if (e[0] === 'shot') {
-      const [, id, kind, x, y, dir, owner] = e;
-      this.shots.set(id, { id, kind, x, y, dir, owner, t0: tick });
+      const [, id, kind, x, y, dir, owner, angle] = e;
+      this.shots.set(id, { id, kind, x, y, dir, owner, t0: tick, ...this.aimed(x, y, angle) });
       const fresh = this.freshShots.findIndex((s) => s.kind === kind && s.owner === owner);
       if (fresh >= 0) this.freshShots.splice(fresh, 1);
     } else if (e[0] === 'shot-') {
       this.shots.delete(e[1]);
     } else if (e[0] === 'die' && this.isMine(e[1])) {
       this.die(e);
+    } else if (e[0] === 'spawn' && this.isMine(e[1])) {
+      this.apply(tick, e);
     } else {
       this.pending.push([tick, e]);
     }
+  }
+
+  private aimed(x: number, y: number, angle?: number) {
+    return angle === undefined ? {} : { angle, range: castRay({ ...this.grid, tiles: this.tiles }, x, y, angle, 999).distance };
   }
 
   onSnapshot(data: ArrayBuffer, now: number) {
@@ -249,6 +282,7 @@ export class GuestSession implements Session {
 
   private arena(): Arena {
     return {
+      ...this.grid,
       tiles: this.tiles,
       bombs: [...this.bombs, ...this.ghosts.filter((g) => !bombOn(this.bombs, g.x, g.y))],
       charges: this.charges,
@@ -256,7 +290,15 @@ export class GuestSession implements Session {
       vortexes: this.vortexes,
       opened: this.opened,
       rules: this.rules,
+      map: this.map,
+      plant: this.plantIn(this.snaps.at(-1)),
     };
+  }
+
+  /** The dynamite, as it is in one of the snapshots. */
+  private plantIn(snap: Snapshot | undefined): Plant | null {
+    const { plant } = this.options.world;
+    return plant && { ...plant, ...snap?.plant, smokes: this.smokes };
   }
 
   /** What there is to pick up for one of your players. Replaying a key press picks up the same things
@@ -293,12 +335,13 @@ export class GuestSession implements Session {
         this.ghosts.push(ghost);
         arena.bombs.push(ghost);
       },
-      shot: (kind, x, y, dir) => {
-        if (first) this.freshShots.push({ id: -keys.seq, kind, x, y, dir, owner: p.slot, t0: this.now(keys.seq) });
+      shot: (kind, x, y, dir, angle) => {
+        if (first) this.freshShots.push({ id: -keys.seq, kind, x, y, dir, owner: p.slot, t0: this.now(keys.seq), ...this.aimed(x, y, angle) });
       },
       warp: (x0, y0, x1, y1) => first && this.options.onEvent(['warp', p.slot, x0, y0, x1, y1]),
       take: () => {
-        const item = offered(p, items);
+        if (arena.plant) return;
+        const item = offered({ ...this.grid, items }, p);
         if (!item) return;
         takeItem(p, item);
         grab(item);
@@ -308,9 +351,13 @@ export class GuestSession implements Session {
       kamikaze: () => {},
       charge: () => {},
       detonate: () => {},
+      work: () => {},
     };
-    stepPlayer(arena, p, keys.view >= 0 ? (keys.btns[index] ?? 0) : 0, keys.view, act);
-    for (const item of collect(p, items)) grab(item);
+    const btn = keys.btns[index] ?? 0;
+    const step = arena.plant ? stepSoldier : stepPlayer;
+    step(arena, p, keys.view >= 0 ? btn : frozen(btn, this.isPlant), keys.view, act);
+    if (arena.plant) return; // what they pick up there comes from the host
+    for (const item of collect({ ...this.grid, items }, p)) grab(item);
   }
 
   /** The world tick at which the host uses key press number `seq`. */
@@ -425,7 +472,7 @@ export class GuestSession implements Session {
       }
       case 'bomb-': {
         const b = this.bombs.find((x) => x.id === e[1]);
-        if (b) this.opened.set(tileAt(b.x, b.y), tick);
+        if (b) this.opened.set(tileAt(this.grid, b.x, b.y), tick);
         this.bombs = this.bombs.filter((x) => x !== b);
         break;
       }
@@ -463,10 +510,17 @@ export class GuestSession implements Session {
         return;
       case 'end':
         this.winner = e[1];
+        this.how = e[2] ?? null;
         break;
-      case 'spawn':
+      case 'smoke':
+        this.smokes.push(e[1]);
+        break;
+      case 'spawn': {
         this.alive[e[1]] = true;
+        const me = this.own.find((o) => o.player.slot === e[1]);
+        if (me) me.doomed = null;
         break;
+      }
       // Your own sounds and jumps already played the moment you pressed the key.
       case 'sfx':
         if (this.isMine(e[2])) return;
@@ -481,11 +535,11 @@ export class GuestSession implements Session {
       // The host judges you by this same moment, so there is no need to wait for its answer.
       // With one team left the round is decided, here as well as there.
       const players = this.players.map((p) => ({ team: p.team, alive: this.alive[p.slot] }));
-      const decided = this.winner !== null || (players.length > 1 && teamsLeft(players) < 2);
+      const decided = this.winner !== null || (!this.isPlant && players.length > 1 && teamsLeft(players) < 2);
       const { friendlyFire } = this.options.world;
       for (const me of decided ? [] : this.own) {
         const p = me.player;
-        if (!p.alive || me.doomed !== null || !e[2].includes(tileAt(p.x, p.y))) continue;
+        if (!p.alive || me.doomed !== null || tick < this.safe[p.slot] || !e[2].includes(tileAt(this.grid, p.x, p.y))) continue;
         if (!canHurt({ players, friendlyFire }, e[3], p.slot)) continue;
         me.doomed = this.local;
         this.options.onEvent(['die', p.slot, e[3], e[1], p.x, p.y]);
@@ -498,6 +552,7 @@ export class GuestSession implements Session {
     const old = this.screen - 2 * TPS;
     this.strikes = this.strikes.filter((s) => s.t1 > old);
     this.vortexes = this.vortexes.filter((v) => v.t1 > old);
+    this.smokes = this.smokes.filter((s) => s.t1 > old);
     for (const [i, tick] of this.opened) if (tick < old) this.opened.delete(i);
   }
 
@@ -537,6 +592,7 @@ export class GuestSession implements Session {
 
     return {
       tick,
+      ...this.grid,
       tiles: this.tiles,
       items: this.floor,
       bombs: [
@@ -560,6 +616,8 @@ export class GuestSession implements Session {
       sights: [],
       pointers: this.pointersAt(tick),
       reach: [],
+      map: this.map,
+      plant: this.plantIn(this.around(tick)?.[0]),
     };
   }
 
@@ -574,22 +632,28 @@ export class GuestSession implements Session {
 
   /** Works out where a shot is by now. Bullets and rockets are hidden once they hit something. */
   private drawShot(s: SeenShot, tick: number) {
+    if (s.angle !== undefined) {
+      const flown = Math.max(0, tick - s.t0) * SPEED[s.kind]! * DT;
+      if (flown > s.range!) return [];
+      return [{ kind: s.kind, x: s.x + Math.cos(s.angle) * flown, y: s.y + Math.sin(s.angle) * flown, dir: s.dir, angle: s.angle, flown }];
+    }
     const distance = Math.max(0, tick - s.t0) * shotSpeed(s.kind) * DT;
     const x = s.x + DX[s.dir] * distance;
     const y = s.y + DY[s.dir] * distance;
-    if (x < -0.5 || y < -0.5 || x > GRID_W - 0.5 || y > this.tiles.length / GRID_W - 0.5) return [];
+    const { width, height } = this.grid;
+    if (x < -0.5 || y < -0.5 || x > width - 0.5 || y > height - 0.5) return [];
     if (s.kind === ShotKind.Bullet || s.kind === ShotKind.Rocket) {
       for (let d = 0.2; d <= distance + 0.1; d += 0.5) {
         const gx = Math.round(s.x + DX[s.dir] * d);
         const gy = Math.round(s.y + DY[s.dir] * d);
-        if (this.tiles[gy * GRID_W + gx] !== FLOOR || bombOn(this.bombs, gx, gy) || bombOn(this.charges, gx, gy)) return [];
+        if (this.tiles[tileAt(this.grid, gx, gy)] !== FLOOR || bombOn(this.bombs, gx, gy) || bombOn(this.charges, gx, gy)) return [];
       }
     }
     return [{ kind: s.kind, x, y, dir: s.dir }];
   }
 
   private drawPlayer(p: Player, tick: number, alpha: number): FramePlayer {
-    const base = { slot: p.slot, team: p.team, name: p.name, color: p.color };
+    const base = { slot: p.slot, team: p.team, name: p.name, color: p.color, isSafe: tick < this.safe[p.slot] };
     const me = this.own.find((o) => o.player.slot === p.slot);
     if (me) {
       const q = me.player;
@@ -604,6 +668,7 @@ export class GuestSession implements Session {
         ax: q.ax,
         ay: q.ay,
         weapon: q.weapon,
+        soldier: q.soldier,
       };
     }
     const found = this.around(tick);
@@ -615,6 +680,8 @@ export class GuestSession implements Session {
     const jumped = Math.abs(a.x - b.x) + Math.abs(a.y - b.y) > far;
     const k = jumped ? Math.floor(Math.min(1, found[2])) : found[2];
     const now = found[2] < 0.5 ? a : b;
+    // The short way round.
+    const turn = a.soldier && b.soldier ? Math.atan2(Math.sin(b.soldier.aim - a.soldier.aim), Math.cos(b.soldier.aim - a.soldier.aim)) : 0;
     return {
       ...base,
       mine: false,
@@ -627,11 +694,16 @@ export class GuestSession implements Session {
       ax: now.ax,
       ay: now.ay,
       weapon: now.weapon,
+      soldier: now.soldier && a.soldier && { ...now.soldier, aim: a.soldier.aim + turn * Math.min(1, k) },
     };
   }
 
   hud(): Hud {
     const newest = this.snaps.at(-1);
+    const plant = this.plantIn(newest);
+    const market = { tick: this.screen, map: this.map, ownScreens: !this.party };
+    const { isWipeout } = this.options.world;
+    const sides = { isWipeout, winner: this.winner, players: this.players.map((p) => ({ team: p.team, alive: this.alive[p.slot] })) };
     return {
       countdown: Math.max(0, -this.screen / TPS),
       paused: this.paused,
@@ -639,9 +711,12 @@ export class GuestSession implements Session {
       buyTime: Math.ceil(buyTime(true, this.screen)),
       winner: this.winner,
       teams: this.options.world.teams,
+      isWipeout,
+      plant: showPlant(plant, this.map, this.screen, this.how),
       players: this.players.map((p) => {
         const me = this.own.find((o) => o.player.slot === p.slot);
         const q = me?.player ?? p;
+        const soldier = me ? q.soldier : (newest?.players[p.slot]?.soldier ?? p.soldier);
         return {
           slot: p.slot,
           team: p.team,
@@ -649,6 +724,7 @@ export class GuestSession implements Session {
           color: p.color,
           mine: me !== undefined,
           alive: this.alive[p.slot] && (me ? me.doomed === null : true),
+          back: !this.alive[p.slot] && isAwaited(sides, p.team) && Number.isFinite(this.back[p.slot]) ? secondsUntil(this.back[p.slot], this.screen) : null,
           weapon: me ? q.weapon : (newest?.players[p.slot]?.weapon ?? p.weapon),
           ammo: q.ammo,
           flame: q.flame,
@@ -656,8 +732,11 @@ export class GuestSession implements Session {
           broken: q.broken,
           loadout: q.loadout,
           chosen: q.chosen,
-          offer: me && q.alive ? offerFor(q, this.floor) : null,
+          offer: me && q.alive ? (this.isPlant ? gunOffer : offerFor)({ ...this.grid, items: this.floor }, q) : null,
           hasCharges: this.charges.some((c) => c.owner === p.slot),
+          soldier: soldier && { health: soldier.health, money: soldier.money, kit: soldier.kit },
+          job: me && q.alive ? jobOf({ map: this.map, plant }, q) : null,
+          wares: me && this.isPlant ? WARES.map((ware) => refusal(market, { ...q, alive: this.alive[p.slot] }, ware)) : [],
         };
       }),
     };

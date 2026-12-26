@@ -2,6 +2,7 @@
 // fits all of them. The same drawings are used on the board (painted to a canvas) and in menus.
 
 import { ITEM_FLAME, WEAPON } from '../game/constants';
+import { FRAG, KIT, RIFLE, SMOKE } from '../game/plant';
 import type { Dir } from '../game/types';
 
 const svg = (body: string, defs = '') =>
@@ -113,6 +114,56 @@ export const SPRITES = {
      </g>`,
     vertical('h', [0, '#e2e8f0'], [1, '#7c8ba1']),
   ),
+  rifle: svg(
+    `<path d="M1.5 13.2 L8 11.6 V18 L3 21 H1.5 Z" fill="#8a5a2b" stroke="${INK}" stroke-width="1.3" stroke-linejoin="round"/>
+     <path d="M7.5 10.6 H20 V17 H7.5 Z" fill="url(#y)" stroke="${INK}" stroke-width="1.4"/>
+     <path d="M20 11.8 H25.5 V15.6 H20 Z" fill="#8a5a2b" stroke="${INK}" stroke-width="1.2"/>
+     <path d="M25.5 12.8 H31 V14.4 H25.5 Z" fill="#475569" stroke="${INK}" stroke-width="1"/>
+     <path d="M28.6 12.8 V10.2 M10.4 10.6 V8.4 H15 V10.6" stroke="${INK}" stroke-width="1.5" fill="none"/>
+     <path d="M14.6 17 H18.8 Q19.2 22 22 25.4 L18.4 27.4 Q14.8 23 14.6 17 Z" fill="#475569" stroke="${INK}" stroke-width="1.3" stroke-linejoin="round"/>
+     <path d="M9.6 17 H12.8 L11.8 23 H8.4 Z" fill="#8a5a2b" stroke="${INK}" stroke-width="1.2" stroke-linejoin="round"/>`,
+    vertical('y', [0, '#94a3b8'], [1, '#475569']),
+  ),
+  frag: svg(
+    `<circle cx="9.6" cy="7.4" r="3.1" fill="none" stroke="#facc15" stroke-width="1.9"/>
+     <path d="M17.6 6.4 H22.4 Q26 9 26.4 16" stroke="${INK}" stroke-width="4" fill="none" stroke-linecap="round"/>
+     <path d="M17.6 6.4 H22.4 Q26 9 26.4 16" stroke="#cbd5e1" stroke-width="2" fill="none" stroke-linecap="round"/>
+     <rect x="12.4" y="4" width="7.2" height="6.4" rx="1.2" fill="#64748b" stroke="${INK}" stroke-width="1.3"/>
+     <ellipse cx="16" cy="19.4" rx="9" ry="10.2" fill="url(#n)" stroke="${INK}" stroke-width="1.5"/>
+     <path d="M8 15.4 H24 M7.2 20 H24.8 M8.4 24.8 H23.6 M12.4 10.4 V28.6 M19.6 10.4 V28.6" stroke="#1a2e05" stroke-width="1.3"/>`,
+    vertical('n', [0, '#84a35a'], [1, '#3f5a1f']),
+  ),
+  smoke: svg(
+    `<g transform="rotate(-18 16 16)">
+       <circle cx="9.4" cy="6" r="2.9" fill="none" stroke="#facc15" stroke-width="1.8"/>
+       <path d="M19 5.6 H24.4 L26 16.4" stroke="${INK}" stroke-width="4" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+       <path d="M19 5.6 H24.4 L26 16.4" stroke="#cbd5e1" stroke-width="2" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+       <rect x="12.2" y="2.8" width="7.6" height="6.4" rx="1.2" fill="#64748b" stroke="${INK}" stroke-width="1.3"/>
+       <rect x="9.2" y="8.6" width="13.6" height="20.4" rx="2.6" fill="url(#o)" stroke="${INK}" stroke-width="1.5"/>
+       <path d="M10 13.4 H22 V18.6 H10 Z" fill="#e5e7eb"/>
+     </g>`,
+    vertical('o', [0, '#7f9aa8'], [1, '#3e5563']),
+  ),
+  kit: svg(
+    `<path d="M4 9 H28 V25 Q28 27 26 27 H6 Q4 27 4 25 Z" fill="url(#q)" stroke="${INK}" stroke-width="1.5" stroke-linejoin="round"/>
+     <path d="M12 9 V6.4 Q12 5 13.4 5 H18.6 Q20 5 20 6.4 V9" fill="none" stroke="${INK}" stroke-width="2"/>
+     <path d="M11 23 L16.4 16.4 M21 23 L15.6 16.4 M16.4 16.4 L19.4 12.2 M15.6 16.4 L12.6 12.2" stroke="${INK}" stroke-width="4" stroke-linecap="round"/>
+     <path d="M11 23 L16 16.6 M21 23 L16 16.6" stroke="#ef4444" stroke-width="2.2" stroke-linecap="round"/>
+     <path d="M16 16.6 L19.4 12.2 M16 16.6 L12.6 12.2" stroke="#e2e8f0" stroke-width="2.2" stroke-linecap="round"/>`,
+    vertical('q', [0, '#4f9cf5'], [1, '#1e4f96']),
+  ),
+  dynamite: svg(
+    `<path d="M16 7 C16 3.4 20 2.2 23 3.6" stroke="#a16207" stroke-width="2.2" fill="none" stroke-linecap="round"/>
+     <g stroke="${INK}" stroke-width="1.4">
+       <rect x="4.6" y="8" width="7.6" height="20.4" rx="1.6" fill="url(#d)"/><rect x="19.8" y="8" width="7.6" height="20.4" rx="1.6" fill="url(#d)"/>
+       <rect x="12.2" y="6.8" width="7.6" height="21.8" rx="1.6" fill="url(#d)"/>
+     </g>
+     <path d="M4.6 11.8 H27.4 M4.6 24.6 H27.4" stroke="#1f2937" stroke-width="2.4"/>
+     <rect x="8.6" y="14" width="14.8" height="8.2" rx="1.2" fill="#111827" stroke="${INK}" stroke-width="1.3"/>
+     <rect x="10.2" y="15.6" width="11.6" height="5" fill="#052e16"/>
+     <path d="M11.6 16.8 V19.4 M13.8 16.8 H15.6 V18.1 H13.8 V19.4 H15.6 M17.8 16.8 V18 H19.8 M19.8 16.8 V19.4" stroke="#4ade80" stroke-width="1"/>`,
+    vertical('d', [0, '#f87171'], [0.5, '#dc2626'], [1, '#991b1b']),
+  ),
   flame: svg(
     `<path d="M16 2 C18 9 26 12 26 20 A10 10 0 0 1 6 20 C6 15 9 13.5 10 9.5 C12.5 11 13 13 13 14.5 C15.5 11 16.5 7 16 2 Z" fill="#ea580c" stroke="${INK}" stroke-width="1.4" stroke-linejoin="round"/>
      <path d="M16.4 12.5 C17.4 16.4 21.5 17.6 21.5 22 A5.5 5.5 0 0 1 10.5 22 C10.5 19.4 12.3 18.6 13 16.6 C14.2 17.4 14.6 18.4 14.6 19 C15.9 17.2 16.7 15 16.4 12.5 Z" fill="#fde047"/>`,
@@ -131,14 +182,22 @@ export const HOT_BOMB = SPRITES.bomb
 export const ICONS: SpriteName[] = [];
 for (const [id, index] of Object.entries(WEAPON)) ICONS[index] = id as SpriteName;
 ICONS[ITEM_FLAME] = 'flame';
+Object.assign(ICONS, { [RIFLE]: 'rifle', [FRAG]: 'frag', [SMOKE]: 'smoke', [KIT]: 'kit' });
 
 export const spriteUrl = (name: SpriteName) => dataUrl(SPRITES[name]);
 
 const ANGLES: Record<Dir, number> = { 0: 90, 1: -90, 2: 90, 3: 180, 4: 0 };
 export const angleOf = (dir: Dir) => ANGLES[dir];
 
-/** The player: a round body, a face that looks where you walk, and legs. */
-export function playerSvg(color: string, dir: Dir, step: 0 | 1 | 2) {
+const eyes = (y: number) =>
+  `<g fill="#fff" stroke="${INK}" stroke-width=".8"><circle cx="20.3" cy="${y - 3.6}" r="2.6"/><circle cx="20.3" cy="${y + 3.6}" r="2.6"/></g>
+   <circle cx="21.2" cy="${y - 3.6}" r="1.3" fill="${INK}"/><circle cx="21.2" cy="${y + 3.6}" r="1.3" fill="${INK}"/>`;
+
+/** Looks to the right, around the middle of the picture. For turning it in any direction. */
+export const FACE = svg(eyes(16));
+
+/** The player: a round body, a face that looks where you walk, and legs. Without a direction it has no face. */
+export function playerSvg(color: string, dir: Dir | null, step: 0 | 1 | 2) {
   const legs = [
     ['M12.5 22 V27.8', 'M19.5 22 V27.8'],
     ['M12.5 22 L9.6 27.4', 'M19.5 22 L22.4 27.4'],
@@ -149,10 +208,7 @@ export function playerSvg(color: string, dir: Dir, step: 0 | 1 | 2) {
      <g stroke="${color}" stroke-width="4.4" stroke-linecap="round">${legs.map((d) => `<path d="${d}"/>`).join('')}</g>
      <circle cx="16" cy="13.5" r="12" fill="${INK}"/><circle cx="16" cy="13.5" r="10.9" fill="#fff"/><circle cx="16" cy="13.5" r="9.3" fill="${color}"/>
      <ellipse cx="12.4" cy="8.8" rx="3.2" ry="1.9" fill="#fff" opacity=".35" transform="rotate(-30 12.4 8.8)"/>
-     <g transform="rotate(${ANGLES[dir]} 16 13.5)">
-       <g fill="#fff" stroke="${INK}" stroke-width=".8"><circle cx="20.3" cy="9.9" r="2.6"/><circle cx="20.3" cy="17.1" r="2.6"/></g>
-       <circle cx="21.2" cy="9.9" r="1.3" fill="${INK}"/><circle cx="21.2" cy="17.1" r="1.3" fill="${INK}"/>
-     </g>`,
+     ${dir === null ? '' : `<g transform="rotate(${ANGLES[dir]} 16 13.5)">${eyes(13.5)}</g>`}`,
   );
 }
 

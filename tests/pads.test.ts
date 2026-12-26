@@ -50,6 +50,42 @@ class Hold {
   }
 }
 
+describe('a controller in bomb plant mode', () => {
+  const read = (hold: Hold) => {
+    hold.tick(); // so that the pad has seen it
+    return hold.pad.sampleSoldier(DEFAULT_PAD);
+  };
+
+  it('moves and aims in any direction, and says how far the right stick leans', () => {
+    const hold = new Hold();
+    expect(read(hold)).toMatchObject({ move: null, look: null, fire: false, use: false, change: 0 });
+    hold.axes = [0.6, -0.5, -0.3, 0.8];
+    const { move, look, lean } = read(hold);
+    expect([move, look]).toEqual([expect.closeTo(Math.atan2(-0.5, 0.6)), expect.closeTo(Math.atan2(0.8, -0.3))]);
+    expect(lean).toBeGreaterThan(0.7);
+    hold.axes = [0, 0, 1, 0];
+    expect(read(hold)).toMatchObject({ move: null, look: 0, lean: 1 });
+    hold.axes = [0, 0, 0.4, 0];
+    expect(read(hold).lean).toBeLessThan(0.3);
+  });
+
+  it('holds the trigger and the interact button', () => {
+    const hold = new Hold();
+    const [fire] = DEFAULT_PAD.buttons.fire;
+    const [take] = DEFAULT_PAD.buttons.take;
+    hold.down.set(fire, 1).set(take, 1);
+    const held = [1, 2, 3].map(() => {
+      const { fire: isFiring, use } = hold.pad.sampleSoldier(DEFAULT_PAD);
+      hold.pad.read({ axes: hold.axes, buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: hold.down.get(i) === 1, touched: false, value: hold.down.get(i) ?? 0 })) });
+      return isFiring && use;
+    });
+    expect(held.slice(1)).toEqual([true, true]);
+    hold.down.clear();
+    read(hold);
+    expect(read(hold)).toMatchObject({ fire: false, use: false });
+  });
+});
+
 describe('a controller', () => {
   it('walks with the left stick, in the direction it leans the most', () => {
     const hold = new Hold();

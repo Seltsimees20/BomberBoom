@@ -8,7 +8,7 @@ import type { SfxName } from './names';
 const GAP: Partial<Record<SfxName, number>> = { explosion: 0.045, blockPlace: 0.05, playerMove: 0.03 };
 
 /** These play a little higher or lower each time, so many in a row do not sound like a machine. */
-const VARIED: SfxName[] = ['explosion', 'shootGun', 'playerMove', 'blockPlace'];
+const VARIED: SfxName[] = ['explosion', 'shootGun', 'shootRifle', 'hurt', 'playerMove', 'blockPlace'];
 
 class Audio {
   private ctx: AudioContext | null = null;

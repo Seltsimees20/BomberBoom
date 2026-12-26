@@ -1,5 +1,5 @@
 import { BRICK_HP, CELLS, GRID_H as H, GRID_W as W } from './constants';
-import { FLOOR, WALL, brick, isBrick } from './types';
+import { FLOOR, USUAL, WALL, brick, isBorder, isBrick, type Board } from './types';
 
 export type Point = { x: number; y: number };
 /** Returns '#' wall, 'B' brick or ' ' floor for every tile inside the outer border. */
@@ -107,16 +107,14 @@ export const MAPS: MapDef[] = [
 
 export const spawnsFor = (map: number): Point[] => MAPS[map].spawns ?? SPAWNS;
 
-export const isBorder = (x: number, y: number) => x <= 0 || y <= 0 || x >= W - 1 || y >= H - 1;
-
 /** Clears the start tile and the four around it, so nobody is walled in. */
-export function clearSpawn(tiles: Uint8Array, at: Point, changed?: (i: number) => void) {
+export function clearSpawn(board: Board, at: Point, changed?: (i: number) => void) {
   for (const [dx, dy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
     const x = at.x + dx;
     const y = at.y + dy;
-    const i = y * W + x;
-    if (isBorder(x, y) || tiles[i] === FLOOR) continue;
-    tiles[i] = FLOOR;
+    const i = y * board.width + x;
+    if (isBorder(board, x, y) || board.tiles[i] === FLOOR) continue;
+    board.tiles[i] = FLOOR;
     changed?.(i);
   }
 }
@@ -126,11 +124,11 @@ export function buildTiles(map: number, starts: Point[], random: () => number): 
   const tiles = new Uint8Array(CELLS);
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
-      const c = isBorder(x, y) ? '#' : MAPS[map].layout(x, y, random);
+      const c = isBorder(USUAL, x, y) ? '#' : MAPS[map].layout(x, y, random);
       tiles[y * W + x] = c === '#' ? WALL : c === 'B' ? brick(BRICK_HP) : FLOOR;
     }
   }
-  for (const start of starts) clearSpawn(tiles, start);
+  for (const start of starts) clearSpawn({ ...USUAL, tiles }, start);
   return tiles;
 }
 

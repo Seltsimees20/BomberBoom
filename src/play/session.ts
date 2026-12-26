@@ -1,9 +1,10 @@
 // What the screens need from a running game, whether this computer hosts it or not.
 
-import { BLAST_TICKS, DT, VORTEX_PULL } from '../game/constants';
+import { BLAST_TICKS, DT, TPS, VORTEX_PULL } from '../game/constants';
 import type { LiveRules } from '../game/modes';
+import { ROUND_TICKS, siteName, type Job, type Refusal } from '../game/plant';
 import { stepLength, type Arena, type Offer } from '../game/player';
-import type { BlastKind, Dir, GameEvent, Item, Point, ShotKind, StrikeKind } from '../game/types';
+import { BEFORE_START, type BlastKind, type Board, type Dir, type Ending, type GameEvent, type Item, type Plant, type Point, type ShotKind, type Soldier, type StrikeKind } from '../game/types';
 
 /** The crosshair of one of the players. */
 export interface Spot extends Point {
@@ -11,13 +12,13 @@ export interface Spot extends Point {
 }
 
 /** Everything needed to draw one picture. */
-export interface Frame {
+export interface Frame extends Board {
   tick: number;
-  tiles: Uint8Array;
   items: Item[];
   bombs: { x: number; y: number; fuse: number; hot: boolean; owner: number }[];
   charges: { x: number; y: number; owner: number }[];
-  shots: { kind: ShotKind; x: number; y: number; dir: Dir }[];
+  /** In bomb plant mode with the angle, and how far they have come so far. */
+  shots: { kind: ShotKind; x: number; y: number; dir: Dir; angle?: number; flown?: number }[];
   strikes: { kind: StrikeKind; x: number; y: number; sx: number; sy: number; ex: number; ey: number; owner: number }[];
   vortexes: { x: number; y: number; left: number }[];
   blasts: { kind: BlastKind; tiles: number[]; age: number }[];
@@ -31,6 +32,10 @@ export interface Frame {
   pointers: Spot[];
   /** The tiles that our kamikazes would reach. */
   reach: number[];
+  /** Which map it is. */
+  map: number;
+  /** Only in bomb plant mode. */
+  plant: Plant | null;
 }
 
 export interface FramePlayer {
@@ -48,7 +53,13 @@ export interface FramePlayer {
   ax: number;
   ay: number;
   weapon: number;
+  /** Nothing can hurt them right now, because they have only just come back. */
+  isSafe: boolean;
+  soldier: SeenSoldier | null;
 }
+
+/** What everybody can know about a soldier. */
+export type SeenSoldier = Pick<Soldier, 'health' | 'money' | 'kit' | 'work' | 'aim' | 'reach'>;
 
 /** What the scoreboard and weapon bars show. */
 export interface Hud {
@@ -63,7 +74,22 @@ export interface Hud {
   winner: number | null;
   /** How many teams there are, 0 when everybody plays for themselves. */
   teams: number;
+  /** Whoever dies comes back, for as long as somebody from their team is still there. */
+  isWipeout: boolean;
   players: HudPlayer[];
+  plant: HudPlant | null;
+}
+
+/** Bomb plant mode: the clock, and the dynamite. */
+export interface HudPlant {
+  /** Whole seconds: until the round is over, or until it goes off. */
+  left: number;
+  carrier: number | null;
+  /** Where it has been planted. */
+  site: 'A' | 'B' | null;
+  isPractice: boolean;
+  /** How the round has ended. */
+  how: Ending | null;
 }
 
 export interface HudPlayer {
@@ -73,6 +99,8 @@ export interface HudPlayer {
   color: string;
   mine: boolean;
   alive: boolean;
+  /** Team wipeout: whole seconds until they are back. Null while they are here, and if they do not come back. */
+  back: number | null;
   weapon: number;
   ammo: number[];
   flame: number;
@@ -86,6 +114,11 @@ export interface HudPlayer {
   offer: Offer | null;
   /** Whether they have C4 somewhere on the floor. */
   hasCharges: boolean;
+  soldier: Pick<SeenSoldier, 'health' | 'money' | 'kit'> | null;
+  /** What the interact button does here if it is held. */
+  job: Job | null;
+  /** For everything there is to buy: why they cannot, or null if they can. */
+  wares: (Refusal | null)[];
 }
 
 export interface Session {
@@ -93,6 +126,8 @@ export interface Session {
   readonly map: number;
   /** Everybody looks at one big screen, see Room.party. */
   readonly party: boolean;
+  /** Bomb plant mode, on one of the big maps. */
+  readonly isPlant: boolean;
   /** Runs the game up to the given time (milliseconds, performance.now). */
   advance(now: number): void;
   /** Without what depends on our own mouse, keys and controllers. */
@@ -111,6 +146,20 @@ export type KeySource = (localIndex: number) => number;
 export type EventSink = (event: GameEvent) => void;
 
 export const COUNTDOWN_TICKS = 90;
+
+/** Before a round begins nobody moves. In bomb plant mode they can look around and choose a weapon by then. */
+export const frozen = (btn: number, isPlant: boolean) => (isPlant ? btn & BEFORE_START : 0);
+
+/** Team wipeout: the seconds until somebody is back, if they are waiting for it. */
+export const secondsUntil = (respawnAt: number, tick: number) => Math.max(0, Math.ceil((respawnAt - tick) / TPS));
+
+/** What is shown of the dynamite and the clock at this moment. */
+export function showPlant(plant: Plant | null, map: number, tick: number, how: Ending | null): HudPlant | null {
+  if (!plant) return null;
+  const { carrier, end, isPractice, x, y } = plant;
+  const left = Math.max(0, Math.ceil(((end ?? ROUND_TICKS) - Math.max(0, tick)) / TPS));
+  return { left, carrier, site: end === null ? null : siteName(map, x, y), isPractice, how };
+}
 
 /** Keeps the picture steady when a position jumps, and slides it over to the new place. */
 class Glide {

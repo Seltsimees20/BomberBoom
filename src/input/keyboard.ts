@@ -3,7 +3,7 @@
 // Num Lock on or off. (In the first version Player 4's number pad never worked at all.)
 
 import { MAX_LOCAL, TPS } from '../game/constants';
-import { BTN_FIRE, BTN_FREE, BTN_LOOK_AHEAD, BTN_NEXT, BTN_PACE, BTN_PREV, BTN_SECOND, BTN_STEP, BTN_TAKE, btnElse, btnLook, btnStepToo, btnTile, btnWeapon, type Dir } from '../game/types';
+import { BTN_FIRE, BTN_FREE, BTN_LOOK_AHEAD, BTN_NEXT, BTN_PACE, BTN_PREV, BTN_SECOND, BTN_STEP, BTN_TAKE, btnElse, btnLook, btnStepToo, btnTile, btnWeapon, type Dir, type Orders } from '../game/types';
 
 export interface PlayerKeys {
   up: string;
@@ -19,6 +19,13 @@ export interface PlayerKeys {
   nextWeapon: string;
   /** The walk button: they move at another speed for as long as it is held. */
   pace: string;
+}
+
+/** What somebody does with their keys or their controller in one tick of bomb plant mode. */
+export interface Sampled extends Omit<Orders, 'aim' | 'reach'> {
+  /** Where the look keys or the right stick point, and for a stick how far. Null: they are not in use. */
+  look: number | null;
+  lean?: number;
 }
 
 const DIRECTIONS = ['up', 'down', 'left', 'right'] as const;
@@ -66,6 +73,8 @@ export class Keyboard {
   private shot: { tile: number | null } | null = null;
   /** A right click since the last tick. */
   private rightClick = false;
+  /** The mouse button is still down. */
+  private isShooting = false;
 
   down(code: string) {
     if (this.held.includes(code)) return;
@@ -88,6 +97,11 @@ export class Keyboard {
   /** A click, or the tap of a finger: fires at once. */
   shoot(tile: number | null) {
     this.shot = { tile };
+    this.isShooting = true;
+  }
+
+  stopShooting() {
+    this.isShooting = false;
   }
 
   /** A right click: secondary fire. */
@@ -121,6 +135,7 @@ export class Keyboard {
     this.mouse = this.shot = null;
     this.rest = STILL;
     this.rightClick = false;
+    this.isShooting = false;
   }
 
   /** Forgets presses nobody used, but not keys still held. For coming back from a pause. */
@@ -191,6 +206,45 @@ export class Keyboard {
     const pointed = (tile === null ? 0 : btnTile(tile)) | (shot ? BTN_FIRE : 0) | (rightClick ? BTN_SECOND : 0);
     const look = isAhead ? BTN_LOOK_AHEAD : btnLook(dir || mouse?.dir || 0);
     return BTN_FREE | walk.dir | btnElse(walk.across) | look | steps | pointed | this.actions([walkKeys, lookKeys], weapons);
+  }
+
+  /**
+   * One tick of input for bomb plant mode, where people move in any direction and hold the fire button down.
+   * `sets` are the keys of this player: the first one to move with, and if there is another one that is for
+   * aiming. The mouse belongs to whoever is alone here, `hasMouse`.
+   */
+  sampleSoldier(sets: PlayerKeys[], weapons: string[][], hasMouse: boolean): Sampled {
+    const wayOf = (keys: PlayerKeys | undefined) => {
+      if (!keys) return null;
+      const { found } = this.directions(keys);
+      const has = (dir: Dir) => Number(found.some((f) => f.dir === dir));
+      const [x, y] = [has(4) - has(3), has(2) - has(1)];
+      return x || y ? Math.atan2(y, x) : null;
+    };
+    const isDown = (action: 'pace' | 'action' | 'take') => sets.some((k) => this.held.includes(k[action]));
+    const move = wayOf(sets[0]);
+    const look = wayOf(sets[1]);
+    this.rest = this.shot ? 0 : this.rest + 1;
+    if (look !== null) this.leaveMouse();
+    const isClick = hasMouse && (this.shot !== null || this.isShooting);
+    const isRightClick = hasMouse && this.rightClick;
+    this.shot = null;
+    this.rightClick = false;
+    const btn = this.actions(sets, weapons);
+    return {
+      move,
+      look,
+      fire: isClick || isDown('action') || (btn & BTN_FIRE) !== 0,
+      second: isRightClick || (btn & BTN_SECOND) !== 0,
+      use: isDown('take') || (btn & BTN_TAKE) !== 0,
+      pace: isDown('pace'),
+      change: (btn >> 4) & 15,
+    };
+  }
+
+  /** Whether the mouse has been lying still for a while. */
+  get isResting() {
+    return this.rest > STILL;
   }
 
   /** Everything besides the directions. */

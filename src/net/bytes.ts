@@ -27,6 +27,9 @@ export class Writer {
   i32(v: number) {
     this.view.setInt32(this.room(4), v);
   }
+  f32(v: number) {
+    this.view.setFloat32(this.room(4), v);
+  }
   f64(v: number) {
     this.view.setFloat64(this.room(8), v);
   }
@@ -54,6 +57,9 @@ export class Reader {
   }
   i32() {
     return this.view.getInt32((this.at += 4) - 4);
+  }
+  f32() {
+    return this.view.getFloat32((this.at += 4) - 4);
   }
   f64() {
     return this.view.getFloat64((this.at += 8) - 8);

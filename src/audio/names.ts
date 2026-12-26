@@ -23,6 +23,13 @@ export const SFX = [
   'throw',
   'flashbang',
   'ringing',
+  'shootRifle',
+  'hurt',
+  'buy',
+  'smoke',
+  'beep',
+  'planted',
+  'defused',
 ] as const;
 
 export type SfxName = (typeof SFX)[number];

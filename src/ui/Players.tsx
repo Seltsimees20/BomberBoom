@@ -4,7 +4,9 @@ import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from '
 import { createPortal } from 'react-dom';
 import { app } from '../app/app';
 import { useStore } from '../app/store';
+import { LEVELS } from '../game/bots';
 import { MAX_LOCAL, MAX_PLAYERS } from '../game/constants';
+import { SIDES, lineUpSides } from '../game/plant';
 import { TEAMS, TEAM_COUNTS, lineUp, teamSize } from '../game/teams';
 import type { Hand } from '../input/hands';
 import type { Room, Seat } from '../play/messages';
@@ -13,7 +15,14 @@ import { isTouch } from './TouchPad';
 import { Button, Face, Panel } from './parts';
 
 /** Everybody's start and colour, in the order of the seats. */
-export const startsOf = (room: Room) => lineUp(room.map, room.teams, room.seats.map((seat) => seat.team));
+export const startsOf = ({ map, plant, teams, seats }: Room) => {
+  const teamOf = seats.map((seat) => seat.team);
+  return plant ? lineUpSides(plant.map, teamOf) : lineUp(map, teams, teamOf);
+};
+
+/** What the teams are called and look like: in bomb plant mode they are the two sides. */
+const teamsOf = ({ plant, teams }: Room) =>
+  plant ? SIDES.map(({ name, colors }) => ({ name, colors, title: name })) : TEAMS.slice(0, teams).map(({ name, colors }) => ({ name, colors, title: `${name} team` }));
 
 const winsText = (wins: number) => `${wins} ${wins === 1 ? 'win' : 'wins'}`;
 
@@ -87,9 +96,10 @@ function useDrag(find: (id: number, x: number, y: number) => Target | null, drop
 export function Players({ room, me }: { room: Room; me: number }) {
   const { hands } = useStore(app.state);
   const host = me === 0;
-  const { seats, teams } = room;
+  const { seats, teams, game } = room;
   const mine = seats.filter((seat) => seat.computer === me);
   const open = MAX_PLAYERS - seats.length;
+  const hasSpaceForPeople = seats.filter((seat) => seat.bot === null).length < MAX_PLAYERS; // bots make way
   const low = seats.length + teams > 5;
   const starts = startsOf(room);
 
@@ -138,29 +148,35 @@ export function Players({ room, me }: { room: Room; me: number }) {
       isPartner={drag?.target?.partner?.id === seat.id}
     />
   );
-  const others = TEAMS.slice(0, teams).flatMap((_, team) => (mine.length === 0 || team === mine[0].team ? [] : [team]));
+  const shown = teamsOf(room);
+  const others = shown.flatMap((_, team) => (mine.length === 0 || team === mine[0].team ? [] : [team]));
 
   return (
     <Panel title="Players" side={<span className="text-xs text-gray-400">{`${seats.length} of ${MAX_PLAYERS}`}</span>}>
-      <TeamPicker room={room} host={host} />
+      {!room.plant && <TeamPicker room={room} host={host} />}
+      {game === 'wipeout' && (
+        <p className="mb-3 text-[10px] leading-4 text-gray-300">
+          {`Whoever dies comes back after ${teams === 4 ? '5 seconds' : '5 to 10 seconds'}, as long as somebody from their team is still alive. When a whole team is dead at once, it is out.`}
+        </p>
+      )}
       {teams > 0 ? (
         <div className="grid grid-cols-[minmax(0,1fr)] gap-1.5 select-none">
-          {TEAMS.slice(0, teams).map(({ name, colors: [color] }, team) => (
+          {shown.map(({ name, title, colors: [color] }, team) => (
             <section
               key={name}
-              aria-label={`${name} team`}
+              aria-label={title}
               data-team={team}
               className={`bg-gray-950/70 pl-1.5 ${drag?.target?.team === team && !drag.target.partner ? 'outline-4 -outline-offset-4 outline-yellow-400' : ''}`}
               style={{ boxShadow: `inset 6px 0 0 ${color}` }}
             >
-              <div className="flex h-8 items-center gap-2 pr-1 pl-2.5 text-[10px] whitespace-nowrap sm:gap-3">
-                <h3 style={{ color }}>{`${name} team`}</h3>
+              <div className="flex min-h-8 flex-wrap items-center gap-x-2 gap-y-1 py-1 pr-1 pl-2.5 text-[10px] whitespace-nowrap sm:gap-x-3">
+                <h3 style={{ color }}>{title}</h3>
                 <span className="text-gray-400">{`${membersOf(team).length} of ${size}`}</span>
-                {room.teamWins[team] > 0 && <span className="text-yellow-300">{winsText(room.teamWins[team])}</span>}
+                {!room.plant && room.teamWins[team] > 0 && <span className="text-yellow-300">{winsText(room.teamWins[team])}</span>}
                 {others.includes(team) && hasSpace(team) && (
                   <button
                     type="button"
-                    aria-label={`Join the ${name} team`}
+                    aria-label={room.plant ? `Join the ${name}` : `Join the ${name} team`}
                     className="ml-auto h-6 bg-gray-700 px-3 text-white hover:bg-gray-600"
                     onClick={() => {
                       app.click();
@@ -209,16 +225,26 @@ export function Players({ room, me }: { room: Room; me: number }) {
           )}
         </ul>
       )}
-      {host && (teams ? room.teamWins : seats.map((seat) => seat.wins)).some((wins) => wins > 0) && (
+      {host && !room.plant && (teams ? room.teamWins : seats.map((seat) => seat.wins)).some((wins) => wins > 0) && (
         <Button className="mt-3 w-full" onClick={() => app.resetScore()}>
           Reset score
         </Button>
       )}
-      {!isTouch && (
-        <Button className="mt-3 w-full" disabled={mine.length >= MAX_LOCAL || open === 0} onClick={() => app.addLocalPlayer()}>
-          {hands.some((hand) => hand !== null) ? 'Add player' : 'Add player on this keyboard'}
-        </Button>
+      {host && seats.some((seat) => seat.bot !== null) && (
+        <p className="mt-2 text-[10px] leading-4 text-gray-400">Click Easy, Normal or Hard to change how well a bot plays.</p>
       )}
+      <div className="mt-3 flex gap-2 empty:hidden">
+        {!isTouch && (
+          <Button className="flex-[2] !px-2" disabled={mine.length >= MAX_LOCAL || !hasSpaceForPeople} onClick={() => app.addLocalPlayer()}>
+            {hands.some((hand) => hand !== null) ? 'Add player' : 'Add player on this keyboard'}
+          </Button>
+        )}
+        {host && game === 'last' && (
+          <Button className="flex-1 !px-2" disabled={open === 0} onClick={() => app.addBot()}>
+            Add bot
+          </Button>
+        )}
+      </div>
     </Panel>
   );
 }
@@ -230,7 +256,7 @@ function TeamPicker({ room, host }: { room: Room; host: boolean }) {
     <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
       <div role="radiogroup" aria-label="Teams" className="flex items-center gap-1.5">
         <span className="mr-2 text-xs text-yellow-300">Teams</span>
-        {TEAM_COUNTS.map((teams) => (
+        {TEAM_COUNTS.filter((teams) => teams > 0 || room.game === 'last').map((teams) => (
           <button
             key={teams}
             type="button"
@@ -292,15 +318,16 @@ interface SeatRowProps {
 function SeatRow({ seat, color, room, me, low, hand, onChangeHand, onGrab, isGone, isPartner }: SeatRowProps) {
   const host = me === 0;
   const own = seat.computer === me;
-  const first = room.seats.find((other) => other.computer === seat.computer) === seat;
+  const isBot = seat.bot !== null;
+  const first = !isBot && room.seats.find((other) => other.computer === seat.computer) === seat;
   const ping = room.pings[seat.computer];
   const note =
-    seat.computer === 0 && first && room.seats.some((other) => other.computer !== 0)
+    seat.computer === 0 && first && room.seats.some((other) => other.computer > 0)
       ? 'host'
       : seat.computer !== 0 && first && ping !== undefined
         ? `${ping} ms${room.relayed.includes(seat.computer) ? ', relay' : ''}`
         : '';
-  const removable = seat.computer === 0 ? host && !first : host || (own && !first);
+  const removable = seat.computer <= 0 ? host && !first : host || (own && !first);
   const button = `grid shrink-0 place-items-center text-xs text-white ${low ? 'size-6' : 'size-7'}`;
   return (
     <li
@@ -323,6 +350,7 @@ function SeatRow({ seat, color, room, me, low, hand, onChangeHand, onGrab, isGon
           {own && first && room.host && <span className="text-gray-400"> (you)</span>}
         </span>
       </span>
+      {isBot && <LevelPicker seat={seat} host={host} />}
       {hand !== undefined && <HandSign hand={hand} onChange={onChangeHand} className={button} />}
       {!room.teams && seat.wins > 0 && <span className="text-[10px] text-yellow-300">{winsText(seat.wins)}</span>}
       {note && <span className="text-[10px] text-gray-400">{note}</span>}
@@ -341,6 +369,28 @@ function SeatRow({ seat, color, room, me, low, hand, onChangeHand, onGrab, isGon
         </button>
       )}
     </li>
+  );
+}
+
+/** How well a bot plays. A click takes the next level. */
+function LevelPicker({ seat, host }: { seat: Seat; host: boolean }) {
+  const level = seat.bot!;
+  const { name } = LEVELS[level];
+  const color = ['text-green-300', 'text-yellow-300', 'text-red-300'][level];
+  if (!host) return <span className={`text-[10px] ${color}`}>{name}</span>;
+  return (
+    <button
+      type="button"
+      aria-label={`${seat.name} plays: ${name}. Change`}
+      title="Click for the next level"
+      className={`h-6 w-[68px] shrink-0 bg-gray-700 text-[10px] hover:bg-gray-600 ${color}`}
+      onClick={() => {
+        app.click();
+        app.setLevel(seat, (level + 1) % LEVELS.length);
+      }}
+    >
+      {name}
+    </button>
   );
 }
 

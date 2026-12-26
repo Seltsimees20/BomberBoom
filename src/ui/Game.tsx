@@ -1,25 +1,29 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
 import { app, choicesOf } from '../app/app';
-import { settings } from '../app/settings';
+import { DEFAULT_PLANT, settings } from '../app/settings';
 import { useStore } from '../app/store';
 import { audio } from '../audio/audio';
-import { GRID_H, GRID_W, INFINITE, WEAPON, WEAPONS, isAimed } from '../game/constants';
+import { DT, GRID_H, GRID_W, INFINITE, WALK_SPEED, WEAPON, WEAPONS, isAimed } from '../game/constants';
 import { kamikazeTiles, mapName } from '../game/engine';
+import { DYNAMITE_TICKS, GRENADES, GRENADE_SLOT, GUN_SLOT, armName } from '../game/plant';
 import { blocksLeft, isReady } from '../game/player';
 import { hasSwaps } from '../game/shop';
+import { BIG_MAPS } from '../game/sites';
 import { TEAMS } from '../game/teams';
-import type { Dir, Point } from '../game/types';
+import { inGrid, tileAt, type Dir, type Point } from '../game/types';
 import { keyName, moveKeys } from '../input/keyboard';
 import { HostSession } from '../play/host';
+import type { Room } from '../play/messages';
 import type { Frame, Hud, HudPlayer, Session, Spot } from '../play/session';
-import { sight } from '../play/sight';
-import { Renderer } from '../render/renderer';
+import { Camera, sight, sightAlong, toBoard } from '../play/sight';
+import { Renderer, isHidden } from '../render/renderer';
 import { ICONS } from '../render/sprites';
+import { Cover, Dynamite, Hints, PlantBar, PlantFeed, PlantNews, PlantOverlay, Radar, canShop, dollars } from './Plant';
 import { FireButtons, LookPad, WalkPad, isTouch } from './TouchPad';
 import { Glyph, type GlyphName } from './Glyph';
 import { padButton, padStick, takeName, useDevices } from './devices';
 import { COLUMN, GAP, PAD, THUMB, useLayout, type Arrangement } from './layout';
-import { canFullscreen, toggleFullscreen, useWindowScale } from './screen';
+import { canFullscreen, toggleFullscreen } from './screen';
 import { Button, Face, Icon, Unlimited } from './parts';
 
 /** How long the last explosion stays in view before the result covers it. */
@@ -49,7 +53,8 @@ export function Game({ session }: { session: Session }) {
   const { mouseOwner } = app;
   const pointing = mouseOwner === null ? undefined : mine[mouseOwner];
   const hasThumbs = isTouch && mouseOwner !== null && !devices[mouseOwner]?.pad;
-  const cells = 1 + Math.max(0, ...mine.map((p) => p.loadout.length));
+  const { plant } = hud;
+  const cells = plant ? 4 : 1 + Math.max(0, ...mine.map((p) => p.loadout.length));
   const { kind, tile, scale, rows } = useLayout({ locals: mine.length, rivals: others.length, cells, touch: hasThumbs });
   const part = (area: string, className: string, children: ReactNode, style: CSSProperties = {}) => (
     <div key={area} className={`min-w-0 ${className}`} style={{ gridArea: area, ...style }}>
@@ -58,8 +63,14 @@ export function Game({ session }: { session: Session }) {
   );
   const column = { width: COLUMN * scale };
   const fireButtons = (flat: boolean) => (
-    <FireButtons flat={flat} c4={hasC4(pointing)} offer={room && hasSwaps(room) ? (pointing?.offer?.kind ?? null) : undefined} />
+    <FireButtons
+      flat={flat}
+      c4={hasC4(pointing)}
+      offer={plant || (room && hasSwaps(room)) ? (pointing?.offer?.kind ?? null) : undefined}
+      job={plant ? (pointing?.job ?? null) : undefined}
+    />
   );
+  const radar = plant && <Radar session={session} />;
   // A big screen without a player of its own has nothing to wait for.
   const watching = mine.length === 0 && room?.seats.some((seat) => seat.computer === me) && (
     <p className="bg-gray-800 p-[.8em] text-center text-[1em] leading-[1.8] text-yellow-200">You are watching. You play from the next round.</p>
@@ -92,6 +103,7 @@ export function Game({ session }: { session: Session }) {
         part('left', 'flex flex-col gap-[.8em]', <>
           {watching}
           {mine.map((p) => <Weapons key={p.slot} player={p} look="column" first />)}
+          {radar}
           <Rivals players={others} look="column" />
           <Tools session={session} hud={hud} />
         </>, column)}
@@ -102,27 +114,31 @@ export function Game({ session }: { session: Session }) {
             ? mine.map((p) => <Weapons key={p.slot} player={p} look="column" first />)
             : mine.map((p, i) => i % 2 === 0 && <Weapons key={p.slot} player={p} look="grid" first={i === first} onBuy={() => app.openBuyMenu(i)} />)}
           {mine.length > 1 && <Rivals players={others.filter((_, i) => i % 2 === 0)} look="column" />}
+          {radar}
         </>, column)}
       {kind === 'thumbs' &&
         part('left', 'flex flex-col justify-between gap-[.8em]', <>
           <Rivals players={others} look="names" />
-          <WalkPad />
+          <WalkPad isFree={plant !== null} />
         </>, { width: THUMB })}
 
-      <Board key="board" session={session} hud={hud} tile={tile} />
+      <Board key="board" session={session} hud={hud} tile={tile} hasRadar={plant !== null && (kind === 'stack' || kind === 'thumbs')} />
 
       {kind === 'sides' &&
         part('right', 'flex flex-col gap-[.8em]', <>
           {mine.map((p, i) => i % 2 === 1 && <Weapons key={p.slot} player={p} look="grid" first={i === first} onBuy={() => app.openBuyMenu(i)} />)}
           <Rivals players={mine.length > 1 ? others.filter((_, i) => i % 2 === 1) : others} look={mine.length > 1 ? 'column' : 'cards'} />
-          <p className="mt-auto text-center text-[.9em] leading-[1.6] text-gray-500">{mapName(session.map)}</p>
+          <p className="mt-auto text-center text-[.9em] leading-[1.6] text-gray-500">{plant ? BIG_MAPS[session.map].name : mapName(session.map)}</p>
           <Tools session={session} hud={hud} />
         </>, column)}
       {kind === 'thumbs' &&
         part('right', 'flex flex-col items-center justify-between gap-[.8em]', <>
-          <p className="pt-[.4em] text-center text-yellow-200">{pointing?.alive ? inHand(pointing) : ''}</p>
+          <p className="grid justify-items-center gap-[.5em] pt-[.4em] text-center text-yellow-200">
+            {pointing?.alive ? inHand(pointing) : ''}
+            {pointing?.soldier && <SoldierLine player={pointing} soldier={pointing.soldier} />}
+          </p>
           <div className="grid justify-items-center gap-2">
-            <LookPad />
+            <LookPad isFree={plant !== null} />
             {fireButtons(true)}
           </div>
         </>, { width: THUMB })}
@@ -135,22 +151,25 @@ export function Game({ session }: { session: Session }) {
         </>)}
       {kind === 'stack' && hasThumbs && mine.length > 0 &&
         part('thumbs', 'flex items-end justify-between px-2', <>
-          <WalkPad />
+          <WalkPad isFree={plant !== null} />
           {fireButtons(false)}
-          <LookPad />
+          <LookPad isFree={plant !== null} />
         </>)}
     </main>
   );
 }
 
 /** How many more blocks a player has to break before they can use a weapon that they have. */
-const blocksToGo = (p: HudPlayer, weapon: number) => (p.ammo[weapon] > 0 ? blocksLeft(p, weapon) : 0);
+const blocksToGo = (p: HudPlayer, weapon: number) => (p.ammo[weapon] > 0 && !p.soldier ? blocksLeft(p, weapon) : 0);
+
+/** In bomb plant mode some have another name. */
+const nameOf = (p: HudPlayer, weapon: number) => (p.soldier ? armName(weapon) : WEAPONS[weapon].name);
 
 /** The weapon in a player's hand, or what it takes to use it. In some modes they start with nothing at all. */
 function inHand(p: HudPlayer) {
   const blocks = blocksToGo(p, p.weapon);
   if (blocks > 0) return blocks === 1 ? '1 block to go' : `${blocks} blocks to go`;
-  return p.loadout.includes(p.weapon) ? WEAPONS[p.weapon].name : '';
+  return p.loadout.includes(p.weapon) ? nameOf(p, p.weapon) : '';
 }
 
 /** Whether this player has any use for secondary fire. */
@@ -179,14 +198,14 @@ const NUDGE = 10;
 const TREMBLE = 4;
 
 /** Whether this player holds a weapon with a crosshair that can go anywhere on the board. */
-const hasCrosshair = (p: HudPlayer) => isAimed(p.weapon) && isReady(p, p.weapon);
+const hasCrosshair = (p: HudPlayer) => !p.soldier && isAimed(p.weapon) && isReady(p, p.weapon);
 
 /**
  * Aiming with the mouse, for whoever is alone at the keyboard: the player looks towards it, and a click
  * fires. On phones a finger places the crosshair, and fires when it lets go.
  */
-function usePointer(session: Session, canvas: { current: HTMLCanvasElement | null }) {
-  /** Where the mouse or finger is, in tiles from the top left corner of the board. */
+function usePointer(session: Session, canvas: { current: HTMLCanvasElement | null }, camera: Camera) {
+  /** Where the mouse or finger is, in tiles from the top left corner of the picture. */
   const at = useRef<{ x: number; y: number } | null>(null);
   const isFinger = useRef(false);
   const lastDir = useRef<Dir>(0);
@@ -208,18 +227,22 @@ function usePointer(session: Session, canvas: { current: HTMLCanvasElement | nul
     at.current.x = Math.max(0, Math.min(GRID_W - 0.01, at.current.x));
     at.current.y = Math.max(0, Math.min(GRID_H - 0.01, at.current.y));
   };
+  /** The same from the top left corner of the board. */
+  const spot = () => at.current && toBoard(camera.view, at.current);
   const tile = () => {
-    if (!at.current) return null;
-    const x = Math.floor(at.current.x);
-    const y = Math.floor(at.current.y);
-    return x >= 0 && y >= 0 && x < GRID_W && y < GRID_H ? y * GRID_W + x : null;
+    const point = spot();
+    const board = session.frame(performance.now());
+    if (!point || !inGrid(board, Math.floor(point.x), Math.floor(point.y))) return null;
+    return tileAt(board, Math.floor(point.x), Math.floor(point.y));
   };
   /** Up, down, left or right, whichever is closest. 0 when the mouse is on the player. */
   const direction = (): Dir => {
     const p = session.frame(performance.now()).players[me()?.slot ?? -1];
-    if (!p || !at.current) return 0;
-    const dx = at.current.x - 0.5 - p.x;
-    const dy = at.current.y - 0.5 - p.y;
+    const point = spot();
+    if (!p || !point) return 0;
+    const dx = point.x - 0.5 - p.x;
+    const dy = point.y - 0.5 - p.y;
+    if (session.isPlant) app.aimMouse(dx, dy);
     if (Math.max(Math.abs(dx), Math.abs(dy)) < 0.45) return 0;
     // Near a diagonal, stick to the direction there is, so that the player does not twitch.
     const isSideways = Math.abs(dx) * (lastDir.current > 2 ? 1.1 : 1 / 1.1) > Math.abs(dy);
@@ -245,21 +268,25 @@ function usePointer(session: Session, canvas: { current: HTMLCanvasElement | nul
       follow(e);
       const p = me();
       if (e.button === 2) return p && app.shootSecond();
+      if (!p) camera.next(); // whoever is out looks at the next one
       if (!p || (hasCrosshair(p) && tile() === null)) return; // there is nothing beside the board
       app.point(direction(), tile());
       app.shoot(tile());
     };
+    const release = (e: globalThis.PointerEvent) => e.button === 0 && app.stopShooting();
     addEventListener('pointermove', move);
     addEventListener('pointerdown', press);
+    addEventListener('pointerup', release);
     return () => {
       removeEventListener('pointermove', move);
       removeEventListener('pointerdown', press);
+      removeEventListener('pointerup', release);
     };
   }, [session]);
 
   return {
     /** Where the crosshair belongs, on the board, if the mouse or a finger moves it. */
-    place: () => (tile() !== null && (isFinger.current || app.followsMouse) ? at.current : null),
+    place: () => (tile() !== null && (isFinger.current || app.followsMouse) ? spot() : null),
     /** Runs with every picture: the player may have walked past the mouse. */
     update: () => at.current && !isFinger.current && app.turn(direction()),
     events: {
@@ -273,7 +300,8 @@ function usePointer(session: Session, canvas: { current: HTMLCanvasElement | nul
         if (e.pointerType === 'mouse') return;
         follow(e);
         const p = me();
-        if (p && hasCrosshair(p) && tile() !== null) app.shoot(tile());
+        if (!p) camera.next();
+        else if (hasCrosshair(p) && tile() !== null) app.shoot(tile());
         at.current = null;
       },
       onPointerCancel: () => (at.current = null),
@@ -290,8 +318,15 @@ function withCrosshairs(frame: Frame, players: HudPlayer[], place: Point | null)
     .forEach((me, i) => {
       const { slot } = me;
       const p = frame.players[slot];
-      if (!me.freeLook || !me.alive || !p) return;
       const mouse = i === app.mouseOwner ? place : null;
+      if (p?.soldier) {
+        if (!me.alive) return;
+        if (mouse && app.followsMouse) seen.pointers = [...seen.pointers, { slot, x: mouse.x - 0.5, y: mouse.y - 0.5 }];
+        const isGun = me.weapon === me.loadout[GUN_SLOT] && me.ammo[me.weapon] > 0;
+        if (isGun) seen.sights = [...seen.sights, { slot, ...sightAlong(frame, p, (q) => isHidden(frame, q)) }];
+        return;
+      }
+      if (!me.freeLook || !me.alive || !p) return;
       if (hasCrosshair(me)) {
         if (!mouse) return;
         // The game knows it too, but a moment later.
@@ -303,7 +338,7 @@ function withCrosshairs(frame: Frame, players: HudPlayer[], place: Point | null)
       if (!isReady(me, me.weapon)) return;
       const target = sight(frame, { ...p, weapon: me.weapon });
       if (target) seen.sights = [...seen.sights, { slot, ...target }];
-      if (me.weapon === WEAPON.kamikaze) seen.reach = [...seen.reach, ...kamikazeTiles(frame.tiles, Math.round(p.x), Math.round(p.y)).all.slice(1)];
+      if (me.weapon === WEAPON.kamikaze) seen.reach = [...seen.reach, ...kamikazeTiles(frame, Math.round(p.x), Math.round(p.y)).all.slice(1)];
     });
   return seen;
 }
@@ -313,9 +348,13 @@ function withCrosshairs(frame: Frame, players: HudPlayer[], place: Point | null)
 const ownCrosshairs = ({ players, pointers, sights }: Frame): Spot[] =>
   [...new Map([...sights, ...pointers].map((spot) => [spot.slot, spot])).values()].filter(({ slot }) => players[slot].mine);
 
-function Board({ session, hud, tile }: { session: Session; hud: Hud; tile: number }) {
+function Board({ session, hud, tile, hasRadar }: { session: Session; hud: Hud; tile: number; hasRadar: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  const pointer = usePointer(session, canvas);
+  const [camera] = useState(() => new Camera());
+  const pointer = usePointer(session, canvas, camera);
+  const [watched, setWatched] = useState<string | null>(null);
+  /** So much of the map is in view that nobody needs a small picture of it. */
+  const [isWide, setWide] = useState(false);
   const renderer = useRef<Renderer | null>(null);
   const size = useRef(tile);
   size.current = tile;
@@ -327,23 +366,31 @@ function Board({ session, hud, tile }: { session: Session; hud: Hud; tile: numbe
   useEffect(() => {
     renderer.current = new Renderer(canvas.current!);
     app.onEffect = renderer.current.effect;
+    app.ear = (at, far) => camera.loudness(at, far);
     resize();
-    const steps = footsteps();
+    const steps = session.isPlant ? softFootsteps(camera) : footsteps();
+    const beep = beeper(camera);
+    const isShared = session.party && session instanceof HostSession;
     let id = 0;
     const loop = () => {
       id = requestAnimationFrame(loop);
       const now = performance.now();
       session.advance(now);
       pointer.update();
-      const frame = withCrosshairs(session.frame(now), session.hud().players, pointer.place());
+      const picture = session.frame(now);
+      const view = camera.follow(picture, now, isShared);
+      const frame = withCrosshairs(picture, session.hud().players, pointer.place());
       if (session.party) session.share(ownCrosshairs(frame));
-      renderer.current!.draw(frame, now);
+      renderer.current!.beat = beep(frame, now);
+      renderer.current!.draw(frame, now, view);
       steps(frame);
+      setWatched(camera.watching(picture)?.name ?? null);
+      setWide(view.width > 1.6 * GRID_W);
     };
     loop();
     return () => {
       cancelAnimationFrame(id);
-      app.onEffect = null;
+      app.onEffect = app.ear = null;
     };
   }, [session]);
   useEffect(resize, [tile]);
@@ -357,13 +404,62 @@ function Board({ session, hud, tile }: { session: Session; hud: Hud; tile: numbe
         aria-label="Game board"
         {...pointer.events}
       />
-      <Offers players={hud.players} tile={tile} party={session.party} />
-      <KeyHint hud={hud} tile={tile} />
-      <KillFeed players={hud.players} tile={tile} />
-      <Score hud={hud} tile={tile} />
-      <Overlay session={session} hud={hud} tile={tile} />
+      {hud.plant ? (
+        <>
+          {hasRadar && !isWide && <Radar session={session} className="pointer-events-none !absolute top-[.6em] left-[.6em] w-[24%] opacity-85" />}
+          <PlantBar hud={hud} tile={tile} />
+          <PlantFeed players={hud.players} tile={tile} />
+          <Hints hud={hud} tile={tile} />
+          <PlantNews hud={hud} tile={tile} />
+          {watched && (
+            <p className="pointer-events-none absolute inset-x-0 bottom-[3%] text-center leading-[1.8] text-gray-200" style={{ fontSize: Math.max(8, tile * 0.3) }}>
+              <span className="bg-gray-950/85 px-[.9em] py-[.5em]">{`You are out. Watching ${watched}`}</span>
+            </p>
+          )}
+          <PlantOverlay session={session} hud={hud} />
+        </>
+      ) : (
+        <>
+          <Offers players={hud.players} tile={tile} party={session.party} />
+          <KeyHint hud={hud} tile={tile} />
+          <KillFeed players={hud.players} tile={tile} />
+          {hud.isWipeout ? <WipeoutScore hud={hud} tile={tile} /> : <Score hud={hud} tile={tile} />}
+          <Comeback hud={hud} tile={tile} />
+          <Overlay session={session} hud={hud} tile={tile} />
+        </>
+      )}
     </div>
   );
+}
+
+/** On a big map steps tell you that somebody is close by. Whoever holds the walk button makes none. */
+function softFootsteps(camera: Camera) {
+  const { speed } = app.state.get().room?.plant ?? DEFAULT_PLANT;
+  const last = new Map<number, { x: number; y: number; tick: number }>();
+  return (frame: Frame) => {
+    for (const p of frame.players) {
+      const from = last.get(p.slot);
+      const far = from ? Math.hypot(from.x - p.x, from.y - p.y) : 0;
+      if (from && far < 0.8) continue;
+      last.set(p.slot, { x: p.x, y: p.y, tick: frame.tick });
+      const isFast = from && far / Math.max(1, frame.tick - from.tick) > WALK_SPEED * speed * DT * 0.85;
+      if (isFast && p.alive) audio.play('playerMove', camera.loudness(p, 18));
+    }
+  };
+}
+
+/** The dynamite beeps, faster and faster. Tells how long ago that was, in seconds. */
+function beeper(camera: Camera) {
+  let last = -Infinity;
+  return ({ plant, tick }: Frame, now: number) => {
+    if (!plant || plant.end === null || plant.isOver) return Infinity;
+    const left = Math.max(0, (plant.end - tick) / DYNAMITE_TICKS);
+    if (now - last > 120 + 900 * left) {
+      last = now;
+      audio.play('beep', Math.max(0.15, camera.loudness(plant, 40)));
+    }
+    return (now - last) / 1000;
+  };
 }
 
 /** Which team, or without teams which player, has won how many rounds. Whoever left the room is not in
@@ -401,13 +497,66 @@ function Score({ hud, tile }: { hud: Hud; tile: number }) {
   );
 }
 
+/** Team wipeout, in the same place: who is there in every team, who comes back when, and the rounds they have won. */
+function WipeoutScore({ hud, tile }: { hud: Hud; tile: number }) {
+  const score = useScore(hud);
+  if (hud.players.length < 2) return null;
+  return (
+    <ul
+      aria-label="Teams"
+      className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-center gap-x-[1.2em] overflow-hidden leading-none whitespace-nowrap"
+      style={{ height: tile, fontSize: Math.max(7, tile * 0.32) }}
+    >
+      {score.map(({ id: team, name, color, wins }) => {
+        const members = hud.players.filter((p) => p.team === team);
+        const isOut = members.every((p) => !p.alive);
+        return (
+          <li key={team} aria-label={`${name} team${isOut ? ', out' : ''}`} className={`flex h-full items-center gap-[.35em] bg-gray-950/85 px-[.7em] ${isOut ? 'opacity-45' : ''}`} style={{ boxShadow: `inset 0 -.25em 0 ${color}` }}>
+            {members.map((p) => (
+              <span key={p.slot} title={p.name} className="relative grid size-[2.1em] place-items-center">
+                <Face color={p.color} className={`size-full ${p.alive ? '' : 'opacity-30 grayscale'}`} />
+                {p.back !== null && <span className="absolute text-[.95em] text-white">{p.back}</span>}
+              </span>
+            ))}
+            <span className="ml-[.3em] text-[1.2em] text-white">{wins}</span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** Team wipeout: when our own players are back. While one of them still plays, this would be in the way. */
+function Comeback({ hud: { players, isWipeout, winner }, tile }: { hud: Hud; tile: number }) {
+  const mine = players.filter((p) => p.mine);
+  const dead = mine.filter((p) => !p.alive);
+  if (!isWipeout || players.length < 2 || winner !== null || dead.length === 0 || dead.length < mine.length) return null;
+  return (
+    <ul className="pointer-events-none absolute inset-x-0 top-[38%] grid justify-items-center gap-[.6em] text-center leading-[1.4]" style={{ fontSize: Math.max(8, tile * 0.42) }}>
+      {dead.map((p) => (
+        <li key={p.slot} className="border-[.17em] bg-gray-950/90 px-[1.2em] py-[.7em]" style={{ borderColor: p.color, color: p.color }}>
+          {p.back === null
+            ? 'Your team is out'
+            : `${mine.length > 1 ? `${p.name} is` : 'You are'} back in ${p.back}`}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Whether the computer plays this one. A bot that has made way for somebody still plays until the round is over. */
+function isBot(room: Room | null, { slot, alive }: HudPlayer) {
+  const seat = room?.seats.find(({ id }) => id === room.lineup[slot]);
+  return seat ? seat.bot !== null : alive;
+}
+
 /** What the take key would pick up, and what it would put down for it, above the player who stands there. A big
  *  screen shows it for everybody, as far as this computer knows it. */
 function Offers({ players, tile, party }: { players: HudPlayer[]; tile: number; party: boolean }) {
   const devices = useDevices();
   const mine = players.filter((p) => p.mine);
   return players
-    .filter((p) => p.mine || party)
+    .filter((p) => (p.mine || party) && !p.soldier)
     .map((p) => {
       const { slot, offer, color } = p;
       if (!offer) return null;
@@ -507,10 +656,11 @@ function footsteps() {
 }
 
 /** Buy menu, sound, full screen, pause. */
-function Tools({ session, hud: { buyTime, players } }: { session: Session; hud: Hud }) {
+function Tools({ session, hud: { buyTime, players, plant } }: { session: Session; hud: Hud }) {
   const { muted, controls } = useStore(settings);
   const host = session instanceof HostSession;
   const isPlaying = players.some((p) => p.mine);
+  const isTimeToBuy = plant ? players.some((p) => p.mine && canShop(p)) : buyTime > 0 && Number.isFinite(buyTime);
   const tool = (glyph: GlyphName, label: string, key: string, onClick: () => void, isBright = false) => (
     <Button
       key={label}
@@ -525,7 +675,7 @@ function Tools({ session, hud: { buyTime, players } }: { session: Session; hud: 
   );
   return (
     <div className="flex w-[10.8em] shrink-0 gap-[.4em] self-center text-[1em]">
-      {isPlaying && tool('cart', 'Buy menu', controls.buy, () => app.openBuyMenu(), buyTime > 0 && Number.isFinite(buyTime))}
+      {isPlaying && tool('cart', 'Buy menu', controls.buy, () => app.openBuyMenu(), isTimeToBuy)}
       {tool(muted ? 'soundOff' : 'soundOn', muted ? 'Sound on' : 'Sound off', controls.mute, () => settings.update({ muted: !muted }))}
       {canFullscreen && tool('screen', 'Full screen', '', toggleFullscreen)}
       {tool(host ? 'pause' : 'menu', host ? 'Pause' : 'Menu', controls.pause, () => app.pause(true))}
@@ -533,9 +683,12 @@ function Tools({ session, hud: { buyTime, players } }: { session: Session; hud: 
   );
 }
 
-/** Everybody who plays on another computer. */
+/** Everybody who plays on another computer. In bomb plant mode the other side does not show what it has. */
 function Rivals({ players, look }: { players: HudPlayer[]; look: 'row' | 'column' | 'cards' | 'names' }) {
+  const { session } = useStore(app.state);
   const row = look === 'row';
+  const mine = session?.isPlant ? session.hud().players.filter((p) => p.mine) : [];
+  const isSecret = (p: HudPlayer) => mine.length > 0 && mine.every((q) => q.team !== p.team);
   return (
     <ul className={row ? 'flex min-w-0 flex-1 gap-[.5em]' : 'grid gap-[.3em]'}>
       {players.map((p) => (
@@ -545,14 +698,14 @@ function Rivals({ players, look }: { players: HudPlayer[]; look: 'row' | 'column
             look === 'names' ? 'h-[1.6em]' : 'bg-gray-800 px-[.5em]'
           } ${row ? '@container h-[2.8em] max-w-[17em] flex-1 justify-center' : look === 'cards' ? 'h-[4em]' : look === 'column' ? 'h-[2.4em]' : ''}`}
           style={look === 'names' ? { color: p.color } : { boxShadow: row ? `inset 0 -.3em 0 ${p.color}` : `inset .3em 0 0 ${p.color}`, paddingLeft: row ? undefined : '.8em' }}
-          title={p.alive ? `${p.name}: ${WEAPONS[p.weapon].name}` : `${p.name}: eliminated`}
+          title={!p.alive ? `${p.name}: eliminated` : isSecret(p) ? p.name : `${p.name}: ${nameOf(p, p.weapon)}`}
         >
           {look !== 'names' && <Face color={p.color} className={`${look === 'cards' ? 'size-[2.4em]' : 'size-[1.8em]'} shrink-0`} />}
           <span className={`grid min-w-0 flex-1 gap-[.5em] leading-[1.2] ${row ? '@max-[72px]:hidden' : ''}`}>
             <span className={`truncate text-[.9em] ${p.alive ? '' : 'line-through'}`}>{p.name}</span>
-            {look === 'cards' && p.alive && <span className="truncate text-[.7em] text-gray-400">{WEAPONS[p.weapon].name}</span>}
+            {look === 'cards' && p.alive && !isSecret(p) && <span className="truncate text-[.7em] text-gray-400">{nameOf(p, p.weapon)}</span>}
           </span>
-          {row && p.alive && <Icon name={ICONS[p.weapon]} className="hidden size-[1.8em] shrink-0 lg:block" />}
+          {row && p.alive && !isSecret(p) && <Icon name={ICONS[p.weapon]} className="hidden size-[1.8em] shrink-0 lg:block" />}
         </li>
       ))}
     </ul>
@@ -640,14 +793,14 @@ function Weapons({ player: p, look, rows, first, onBuy }: WeaponsProps) {
   const cells = (
     <ul
       className={`${big ? 'grid gap-[.4em]' : shape.list} ${p.alive ? '' : 'opacity-40 grayscale'}`}
-      style={big ? { gridTemplateColumns: `repeat(${Math.ceil((p.loadout.length + 1) / rows)}, minmax(0, 1fr))` } : undefined}
+      style={big ? { gridTemplateColumns: `repeat(${Math.ceil((p.loadout.length + (p.soldier ? 0 : 1)) / rows)}, minmax(0, 1fr))` } : undefined}
     >
       {p.loadout.map((weapon, place) =>
         weapon === null
           ? emptyCell(place)
-          : cell(WEAPONS[weapon].id, <Icon name={ICONS[weapon]} className={`${icon} shrink-0`} />, p.ammo[weapon], WEAPONS[weapon].name, place, blocksToGo(p, weapon)),
+          : cell(ICONS[weapon], <Icon name={ICONS[weapon]} className={`${icon} shrink-0`} />, p.ammo[weapon], nameOf(p, weapon), place, blocksToGo(p, weapon)),
       )}
-      {cell('flame', <Icon name="flame" className={`${icon} shrink-0`} />, p.flame, 'Blast size')}
+      {!p.soldier && cell('flame', <Icon name="flame" className={`${icon} shrink-0`} />, p.flame, 'Blast size')}
     </ul>
   );
   if (look === 'strip') return cells;
@@ -660,13 +813,14 @@ function Weapons({ player: p, look, rows, first, onBuy }: WeaponsProps) {
         </span>
         <span className={`truncate ${tall ? 'min-h-[1.4em]' : ''} ${p.alive ? 'text-yellow-200' : 'text-red-400'}`}>
           {/* A few words more than the name of a weapon, but the column stays as narrow as it is. */}
-          <span className={look === 'column' && blocksToGo(p, p.weapon) > 0 ? 'text-[.72em]' : ''}>{p.alive ? inHand(p) : 'Eliminated'}</span>
+          <span className={look === 'column' && inHand(p).length > 10 ? 'text-[.72em]' : ''}>{p.alive ? inHand(p) : p.back === null ? 'Eliminated' : `Back in ${p.back}`}</span>
         </span>
+        {p.soldier && <SoldierLine player={p} soldier={p.soldier} />}
         {onBuy && (
           <button
             type="button"
             aria-label={`Buy menu of ${p.name}`}
-            title="Change the loadout"
+            title={p.soldier ? 'Buy' : 'Change the loadout'}
             className={`absolute top-0 right-0 grid w-[2.6em] place-items-center bg-gray-700 text-white hover:bg-gray-600 ${tall ? 'h-[2.8em]' : 'h-[1.6em]'}`}
             onClick={(e) => {
               app.click();
@@ -680,6 +834,32 @@ function Weapons({ player: p, look, rows, first, onBuy }: WeaponsProps) {
       </div>
       {cells}
     </section>
+  );
+}
+
+/** Bomb plant mode: health, money, and what else they carry. */
+function SoldierLine({ player: { loadout, ammo, slot }, soldier: { health, money, kit } }: { player: HudPlayer; soldier: NonNullable<HudPlayer['soldier']> }) {
+  const { session } = useStore(app.state);
+  const others = GRENADES.filter((kind) => ammo[kind] > 0 && kind !== loadout[GRENADE_SLOT]);
+  const hasIt = session?.hud().plant?.carrier === slot;
+  return (
+    <span className="flex flex-wrap items-center gap-x-[.9em] gap-y-[.3em]">
+      <span className="text-green-400" aria-label="Money">
+        {dollars(money)}
+      </span>
+      <span className={health > 60 ? 'text-gray-100' : health > 30 ? 'text-yellow-300' : 'text-red-400'} aria-label="Health">
+        {`+${Math.max(0, health)}`}
+      </span>
+      {(kit || hasIt || others.length > 0) && (
+        <span className="flex gap-[.3em]">
+          {hasIt && <Dynamite className="size-[1.6em]" />}
+          {kit && <Icon name="kit" className="size-[1.6em]" />}
+          {others.map((kind) => (
+            <Icon key={kind} name={ICONS[kind]} className="size-[1.6em]" />
+          ))}
+        </span>
+      )}
+    </span>
   );
 }
 
@@ -796,12 +976,14 @@ function Overlay({ session, hud, tile }: { session: Session; hud: Hud; tile: num
             </Button>
             <Button onClick={() => app.go('settings')}>Settings</Button>
             <Button onClick={() => app.go('modes')}>Mode and speeds</Button>
+            <Button onClick={() => app.go('help')}>How to play</Button>
             <Button onClick={() => app.backToLobby()}>Lobby</Button>
           </div>
         ) : (
           <div className="grid w-64 gap-3">
             <p className="mb-2 text-xs text-gray-300">{room?.host} paused the game</p>
             <Button onClick={() => app.go('settings')}>Settings</Button>
+            <Button onClick={() => app.go('help')}>How to play</Button>
             <Button look="leave" onClick={() => app.leaveRoom()}>
               Leave game
             </Button>
@@ -819,6 +1001,7 @@ function Overlay({ session, hud, tile }: { session: Session; hud: Hud; tile: num
             Keep playing
           </Button>
           <Button onClick={() => app.go('settings')}>Settings</Button>
+          <Button onClick={() => app.go('help')}>How to play</Button>
           <Button look="leave" onClick={() => app.leaveRoom()}>
             Leave game
           </Button>
@@ -832,6 +1015,24 @@ function Overlay({ session, hud, tile }: { session: Session; hud: Hud; tile: num
         <p className="text-base leading-8 text-yellow-300">Waiting for {room?.host}...</p>
         <p className="text-xs text-gray-300">The connection dropped out for a moment.</p>
       </Cover>
+    );
+  }
+  const people = hud.players.filter((p) => !isBot(room, p));
+  if (hud.winner === null && started && people.length > 0 && people.length < hud.players.length && people.every((p) => !p.alive)) {
+    // Nobody has to wait until the bots are done with each other.
+    return (
+      <div data-layer className="absolute inset-x-0 bottom-[9%] flex justify-center">
+        <div className="flex items-center gap-4 border-4 border-gray-700 bg-gray-950/90 py-2.5 pr-2.5 pl-5 text-xs text-gray-200">
+          Only bots are left.
+          {host ? (
+            <Button look="go" data-main onClick={() => app.play()}>
+              New round
+            </Button>
+          ) : (
+            <span className="pr-2.5 text-gray-400">{`${room?.host} can start a new round.`}</span>
+          )}
+        </div>
+      </div>
     );
   }
   if (!started || go) {
@@ -887,14 +1088,3 @@ function FinalScore({ hud, host }: { hud: Hud; host: boolean }) {
   );
 }
 
-/** Covers the whole window, and grows with it. */
-function Cover({ children }: { children: ReactNode }) {
-  const scale = useWindowScale();
-  return (
-    <div data-layer className="fixed inset-0 z-30 grid cursor-default place-items-center bg-black/70">
-      <div className="flex flex-col items-center gap-7 p-4 text-center" style={{ transform: `scale(${scale})` }}>
-        {children}
-      </div>
-    </div>
-  );
-}

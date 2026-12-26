@@ -38,10 +38,19 @@ const MARGIN = 14;
 /** Phones and narrow windows get the same menus in one column, to scroll through. */
 const NARROW = 760;
 
-/** `height` is what the menu normally needs. Only a longer one makes everything smaller. */
-export function Arena({ height, isWide = false, children }: { height: number; isWide?: boolean; children: ReactNode }) {
+interface ArenaProps {
+  /** What the menu normally needs. Only a longer one makes everything smaller. */
+  height: number;
+  isWide?: boolean;
+  /** For something to read: it never gets smaller, and you scroll through it. */
+  isLong?: boolean;
+  children: ReactNode;
+}
+
+export function Arena({ height, isWide = false, isLong = false, children }: ArenaProps) {
   const [width, room] = useWindow(() => `${innerWidth} ${innerHeight}`).split(' ').map(Number);
   const flat = isTouch || width < NARROW;
+  const isFree = flat || isLong;
   const full = isWide && width >= 1100 && width > room * 1.3 ? WIDE : WIDTH;
   const content = useRef<HTMLDivElement>(null);
   const [needed, setNeeded] = useState(height);
@@ -50,10 +59,24 @@ export function Arena({ height, isWide = false, children }: { height: number; is
     const observer = new ResizeObserver(() => setNeeded(content.current!.offsetHeight));
     observer.observe(content.current);
     return () => observer.disconnect();
-  }, [flat]);
+  }, [isFree]);
 
-  if (flat) return <div className="arena grid place-items-center px-3 py-6">{children}</div>;
   const around = 2 * (WALL + MARGIN);
+  if (isFree) {
+    // Unlike what is below, this keeps things in place that stay at the top while the rest scrolls.
+    const zoom = flat ? 1 : limit(Math.min(width / (full + around), room / (height + around)), 1, 3);
+    return (
+      <div className={`arena grid px-3 ${isLong ? 'content-start justify-items-center py-3' : 'place-items-center py-6'}`} style={{ zoom, minHeight: `${100 / zoom}dvh` }}>
+        {isLong ? (
+          <div className="w-full" style={{ maxWidth: full }}>
+            {children}
+          </div>
+        ) : (
+          children
+        )}
+      </div>
+    );
+  }
   const k = limit(Math.min(width / (full + around), room / (needed + around)), 0.62, 3);
   return (
     <div className="arena grid place-items-center" style={{ borderWidth: WALL * k, borderImageWidth: `${WALL * k}px`, backgroundSize: `${WALL * k}px ${WALL * k}px` }}>

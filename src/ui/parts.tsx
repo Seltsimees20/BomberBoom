@@ -228,6 +228,17 @@ export function Panel({ title, side, children, className = '' }: { title?: strin
   );
 }
 
+/** The names of keys, each of them as a key. */
+export const Keys = ({ names }: { names: string[] }) => (
+  <>
+    {names.map((name, i) => (
+      <kbd key={i} className="mr-1 inline-block bg-gray-700 px-1.5 py-0.5 text-white">
+        {name}
+      </kbd>
+    ))}
+  </>
+);
+
 export const Icon = ({ name, className = '' }: { name: SpriteName; className?: string }) => (
   <img src={spriteUrl(name)} alt="" draggable={false} className={className} />
 );

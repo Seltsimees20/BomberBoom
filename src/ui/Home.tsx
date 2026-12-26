@@ -42,6 +42,9 @@ export function Home() {
             </Button>
           </div>
         )}
+        <Button look="brick" onClick={() => app.go('help')}>
+          How to play
+        </Button>
         <div className={`grid gap-3 ${canFullscreen ? 'grid-cols-3' : 'grid-cols-2'}`}>
           <Button className="!px-2" onClick={() => app.go('settings')}>
             Settings

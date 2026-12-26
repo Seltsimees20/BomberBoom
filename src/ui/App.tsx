@@ -8,6 +8,7 @@ import { Modes } from './Modes';
 import { Popups } from './Popups';
 import { RoomBrowser } from './Search';
 import { Settings } from './Settings';
+import { Tutorial } from './Tutorial';
 import { Arena } from './screen';
 
 export function App() {
@@ -20,6 +21,10 @@ export function App() {
       ) : screen === 'settings' ? (
         <Arena height={760} isWide>
           <Settings />
+        </Arena>
+      ) : screen === 'help' ? (
+        <Arena height={800} isLong>
+          <Tutorial />
         </Arena>
       ) : room && screen === 'lobby' ? (
         <Arena height={760}>

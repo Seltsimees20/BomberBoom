@@ -1,17 +1,27 @@
 // Messages on the reliable channel between the host and a guest, sent as JSON.
 
 import type { Rules } from '../game/modes';
-import type { Bomb, Charge, GameEvent, Item, Player, Shot, Strike, Vortex } from '../game/types';
+import type { Match } from '../game/plant';
+import type { Bomb, Charge, GameEvent, Item, Plant, Player, Shot, Strike, Vortex } from '../game/types';
 
 /** Bumped whenever old and new versions of the game could not play together. */
-export const PROTOCOL = 12;
+export const PROTOCOL = 14;
+
+/** last: the last player or team that is still alive wins. wipeout: the same with teams, but whoever dies comes back
+ *  after a while, as long as somebody from their team is still there. plant: bomb plant mode, see plant.ts. */
+export type GameKind = 'last' | 'wipeout' | 'plant';
+
+/** The computer of a bot. It is nobody's own, and the host's does the thinking. */
+export const NOBODY = -1;
 
 export interface Seat {
   /** Stays the same for as long as this player is in the room. */
   id: number;
   name: string;
-  /** 0 is the host, guests count up from 1. */
+  /** 0 is the host, guests count up from 1. For a bot it is NOBODY. */
   computer: number;
+  /** How well the computer plays, see LEVELS in bots.ts. Null: a person does. */
+  bot: number | null;
   /** Counts from 0. Below 0 there is none (yet). */
   team: number;
   /** Rounds won without teams. */
@@ -30,6 +40,9 @@ export interface Room {
   /** The game mode, and what the host has made of it. */
   mode: number;
   rules: Rules;
+  game: GameKind;
+  /** Everything that belongs to bomb plant mode, if that is played. */
+  plant: PlantRoom | null;
   /** How many teams, 0 for none. */
   teams: number;
   friendlyFire: boolean;
@@ -51,11 +64,23 @@ export interface Room {
   relayed: number[];
 }
 
+export interface PlantRoom {
+  /** Which of the big maps. */
+  map: number;
+  /** Whoever wins so many rounds first wins the match. */
+  target: number;
+  speed: number;
+  pace: number;
+  /** Null until it begins. */
+  match: Match | null;
+}
+
 export interface WorldCopy {
   tick: number;
   map: number;
   teams: number;
   friendlyFire: boolean;
+  isWipeout: boolean;
   party: boolean;
   rules: Rules;
   tiles: number[];
@@ -66,6 +91,7 @@ export interface WorldCopy {
   strikes: Strike[];
   vortexes: Vortex[];
   items: Item[];
+  plant: Plant | null;
   winner: number | null;
 }
 
@@ -84,4 +110,6 @@ export type FromGuest =
   | { t: 'orders'; orders: number[][] }
   /** One of their own players would like to change teams. */
   | { t: 'team'; seat: number; team: number }
+  /** Bomb plant mode: one of their players, counting from 0, buys something. */
+  | { t: 'buy'; player: number; item: number }
   | { t: 'bye' };

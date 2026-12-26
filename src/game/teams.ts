@@ -2,7 +2,7 @@
 //
 // Everything counts for whole teams. Without teams everybody is simply a team of their own.
 
-import { MAX_PLAYERS, PLAYER_COLORS } from './constants';
+import { BACK_TICKS, MAX_PLAYERS, PLAYER_COLORS } from './constants';
 import { spawnsFor } from './maps';
 
 /** One shade for each player in a team, so that you can tell them apart. */
@@ -56,6 +56,19 @@ interface Sides {
 /** Whether something of one player can hurt another one. What is your own can always hurt you. */
 export const canHurt = ({ players, friendlyFire }: Sides, by: number, slot: number) =>
   friendlyFire || by === slot || players[by]?.team !== players[slot].team;
+
+/** Team wipeout: how long it takes until this player is back, in ticks. 5 seconds in a team of two, 10 in one of four. */
+export const backAfter = (players: { team: number }[], slot: number) => BACK_TICKS * players.filter((p) => p.team === players[slot].team).length;
+
+interface Wipeout {
+  isWipeout: boolean;
+  winner: number | null;
+  players: { team: number; alive: boolean }[];
+}
+
+/** Team wipeout: whether this team still gets its players back. That takes somebody who is still there. */
+export const isAwaited = ({ isWipeout, winner, players }: Wipeout, team: number) =>
+  isWipeout && winner === null && players.some((p) => p.alive && p.team === team);
 
 export const teamsLeft = (players: { team: number; alive: boolean }[]) =>
   new Set(players.filter((p) => p.alive).map((p) => p.team)).size;

@@ -18,6 +18,10 @@ export const WALK_SPEED = 8; // tiles per second
 export const SPEEDS = { min: 0.1, max: 3 };
 export const TURN_DELAY = ms(100); // several players at one keyboard turn first, then step
 export const RESPAWN_TICKS = ms(1500); // practice mode only
+/** Team wipeout: the more there are in a team, the longer it takes until somebody is back. */
+export const BACK_TICKS = ms(2500); // for each of them
+/** And for so long nothing can hurt them. */
+export const SAFE_TICKS = ms(2000);
 /** Buy time: what you change in the buy menu this long after the start still counts for this round. */
 export const BUY_TICKS = ms(10_000);
 

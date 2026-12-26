@@ -1,10 +1,12 @@
 // Runs the real game. Used for local games (no guests) and by the player who hosts online.
 
 import { DT, TPS } from '../game/constants';
-import { buyTime, changeLoadout, changeRules, createWorld, removePlayer, shotSpeed, stepWorld, strikeSpeed, type GameOptions, type Seat } from '../game/engine';
+import { buyItem, buyTime, changeLoadout, changeRules, createWorld, removePlayer, shotSpeed, stepWorld, strikeSpeed, type GameOptions, type Seat } from '../game/engine';
 import type { LiveRules, Rules } from '../game/modes';
+import { FREEZE_TICKS, REST_TICKS, SPEED, WARES, gunOffer, jobOf, refusal } from '../game/plant';
 import { offerFor, strikePosition } from '../game/player';
-import { DX, DY, type GameEvent, type Point, type TickInput, type World } from '../game/types';
+import { isAwaited } from '../game/teams';
+import { DX, DY, type Ending, type GameEvent, type Point, type TickInput, type World } from '../game/types';
 import { decodeKeys, encodeSnapshot, type KeyTick } from '../net/packets';
 import {
   BlastList,
@@ -12,6 +14,9 @@ import {
   Follower,
   Mover,
   farthest,
+  frozen,
+  secondsUntil,
+  showPlant,
   type EventSink,
   type Frame,
   type Hud,
@@ -42,6 +47,12 @@ interface Guest {
   sent: number;
 }
 
+/** Plays instead of a person: looks at the world in every tick, and says which buttons it presses. */
+export interface Mind {
+  slot: number;
+  think(w: World): number;
+}
+
 /** Ticks from one update to the next. */
 const UPDATE_EVERY = 2;
 const UPDATE_EVERY_VIA_RELAY = 3;
@@ -60,13 +71,23 @@ export interface HostOptions extends GameOptions {
   party?: boolean;
   keys: KeySource;
   onEvent: EventSink;
-  onEnd: (winner: number) => void;
+  onEnd: (winner: number, how?: Ending) => void;
+  /** The players that nobody plays. */
+  bots?: Mind[];
+  /** A board of its own instead of one of the maps, for the tutorial. */
+  world?: World;
+  /** Bomb plant mode: it is time for the next round. */
+  onRested?: () => void;
 }
+
+/** Somebody who only tries it out does not want to wait. */
+const SHORT_FREEZE = 3 * TPS;
 
 export class HostSession implements Session {
   readonly round: number;
   readonly map: number;
   readonly party: boolean;
+  readonly isPlant: boolean;
   readonly world: World;
   private guests = new Map<number, Guest>();
   private movers: Mover[];
@@ -77,14 +98,20 @@ export class HostSession implements Session {
   private last: number | null = null;
   private behind = 0;
   private paused = false;
+  private how: Ending | null = null;
+  /** The tick at which the round was over. */
+  private overAt = Infinity;
+  private bots: Mind[];
 
   constructor(private options: HostOptions) {
     this.round = options.round;
     this.map = options.map;
     this.party = options.party ?? false;
-    this.world = createWorld(options.map, options.rules, options.seats, options.seed, options);
-    this.world.tick = -COUNTDOWN_TICKS;
+    this.world = options.world ?? createWorld(options.map, options.rules, options.seats, options.seed, options);
+    this.isPlant = this.world.plant !== null;
+    if (!options.world) this.world.tick = -(!this.isPlant ? COUNTDOWN_TICKS : options.seats.length > 1 ? FREEZE_TICKS : SHORT_FREEZE);
     this.movers = this.world.players.map((p) => new Mover(p.x, p.y, !options.mine.includes(p.slot)));
+    this.bots = options.bots ?? [];
   }
 
   // --- Guests ---------------------------------------------------------------
@@ -135,6 +162,12 @@ export class HostSession implements Session {
     slots.forEach((slot, i) => orders[i] && changeLoadout(this.world, slot, orders[i]));
   }
 
+  /** Bomb plant mode: a player at this computer, or at that of a guest, buys something. */
+  buy(computer: number, index: number, item: number) {
+    const slots = computer === 0 ? this.options.mine : (this.guests.get(computer)?.slots ?? []);
+    if (slots[index] !== undefined) this.publish(buyItem(this.world, slots[index], item));
+  }
+
   /** The guests hear of it with the room. */
   setRules(rules: LiveRules) {
     changeRules(this.world, rules);
@@ -147,6 +180,7 @@ export class HostSession implements Session {
       map: w.map,
       teams: w.teams,
       friendlyFire: w.friendlyFire,
+      isWipeout: w.isWipeout,
       party: this.party,
       rules: w.rules,
       tiles: [...w.tiles],
@@ -157,6 +191,7 @@ export class HostSession implements Session {
       strikes: w.strikes,
       vortexes: w.vortexes,
       items: w.items,
+      plant: w.plant,
       winner: w.winner,
     };
   }
@@ -188,9 +223,10 @@ export class HostSession implements Session {
 
     this.options.mine.forEach((slot, i) => {
       const btn = this.options.keys(i);
-      inputs[slot] = [{ btn: ready ? btn : 0, view: w.tick + 1 }];
+      inputs[slot] = [{ btn: ready ? btn : frozen(btn, this.isPlant), view: w.tick + 1 }];
     });
 
+    for (const bot of this.bots) inputs[bot.slot] = [{ btn: ready ? bot.think(w) : 0, view: w.tick + 1 }];
     for (const g of this.guests.values()) {
       // Normally one tick of keys per tick of game. If some piled up, catch up gently.
       const due = g.queue.splice(0, g.queue.length > 12 ? 4 : g.queue.length > 4 ? 2 : 1);
@@ -198,7 +234,7 @@ export class HostSession implements Session {
         g.ack = due[due.length - 1].seq;
         g.quiet = 0;
         g.slots.forEach((slot, i) => {
-          inputs[slot] = due.map((t) => ({ btn: t.view >= 0 ? (t.btns[i] ?? 0) : 0, view: t.view }));
+          inputs[slot] = due.map((t) => ({ btn: t.view >= 0 ? (t.btns[i] ?? 0) : frozen(t.btns[i] ?? 0, this.isPlant), view: t.view }));
         });
       } else if (++g.quiet > QUIET_TICKS) {
         for (const slot of g.slots) inputs[slot] = [{ btn: 0, view: w.tick - (QUIET_TICKS >> 1) }];
@@ -210,6 +246,7 @@ export class HostSession implements Session {
     w.players.forEach((p, i) => this.movers[i].step(p.x, p.y, reach));
     this.moveCursors();
     this.publish(events);
+    if (this.isPlant && w.tick === this.overAt + REST_TICKS) this.options.onRested?.();
 
     for (const g of this.guests.values()) {
       if (w.tick % (g.pipe.viaRelay ? UPDATE_EVERY_VIA_RELAY : UPDATE_EVERY) === 0) this.sendUpdate(g);
@@ -236,7 +273,10 @@ export class HostSession implements Session {
       if (e[0] === 'blast') this.blasts.add(e[1], e[2], w.tick);
       if (isPrivate(e) && !this.options.mine.includes(e[2])) continue;
       this.options.onEvent(e);
-      if (e[0] === 'end') this.options.onEnd(e[1]);
+      if (e[0] !== 'end') continue;
+      this.how = e[2] ?? null;
+      this.overAt = w.tick;
+      this.options.onEnd(e[1], e[2]);
     }
   }
 
@@ -258,11 +298,17 @@ export class HostSession implements Session {
     const tick = w.tick - 1 + alpha;
     return {
       tick,
+      width: w.width,
+      height: w.height,
       tiles: w.tiles,
       items: w.items,
       bombs: w.bombs.map((b) => ({ x: b.x, y: b.y, fuse: b.fuse + 1 - alpha, hot: b.hot, owner: b.owner })),
       charges: w.charges,
       shots: w.shots.map((s) => {
+        if (s.angle !== undefined) {
+          const back = Math.min(s.flown ?? 0, (1 - alpha) * SPEED[s.kind]! * DT);
+          return { kind: s.kind, dir: s.dir, x: s.x - Math.cos(s.angle) * back, y: s.y - Math.sin(s.angle) * back, angle: s.angle, flown: (s.flown ?? 0) - back };
+        }
         const back = (1 - alpha) * shotSpeed(s.kind) * DT;
         return { kind: s.kind, dir: s.dir, x: s.x - DX[s.dir] * back, y: s.y - DY[s.dir] * back };
       }),
@@ -272,7 +318,9 @@ export class HostSession implements Session {
       vortexes: w.vortexes.filter((v) => w.tick <= v.t1).map((v) => ({ x: v.x, y: v.y, left: v.t1 - tick })),
       blasts: this.blasts.visible(tick),
       friendlyFire: w.friendlyFire,
-      players: w.players.map((p, i) => ({ ...p, ...this.movers[i].at(alpha), mine: this.options.mine.includes(p.slot) })),
+      players: w.players.map((p, i) => ({ ...p, ...this.movers[i].at(alpha), mine: this.options.mine.includes(p.slot), isSafe: w.tick < p.safeUntil })),
+      map: w.map,
+      plant: w.plant,
       party: this.party,
       sights: [],
       pointers: [...this.followers].map(([slot, follower]) => ({ slot, ...follower.at(alpha) })),
@@ -289,6 +337,8 @@ export class HostSession implements Session {
       buyTime: Math.ceil(buyTime(w.online, w.tick)),
       winner: w.winner,
       teams: w.teams,
+      isWipeout: w.isWipeout,
+      plant: showPlant(w.plant, w.map, w.tick, this.how),
       players: w.players.map((p) => ({
         slot: p.slot,
         team: p.team,
@@ -296,6 +346,7 @@ export class HostSession implements Session {
         color: p.color,
         mine: this.options.mine.includes(p.slot),
         alive: p.alive,
+        back: !p.alive && isAwaited(w, p.team) && Number.isFinite(p.respawnAt) ? secondsUntil(p.respawnAt, w.tick) : null,
         weapon: p.weapon,
         ammo: p.ammo,
         flame: p.flame,
@@ -303,8 +354,11 @@ export class HostSession implements Session {
         broken: p.broken,
         loadout: p.loadout,
         chosen: p.chosen,
-        offer: p.alive ? offerFor(p, w.items) : null,
+        offer: !p.alive ? null : p.soldier ? gunOffer(w, p) : offerFor(w, p),
         hasCharges: w.charges.some((c) => c.owner === p.slot),
+        soldier: p.soldier && { health: p.soldier.health, money: p.soldier.money, kit: p.soldier.kit },
+        job: p.alive ? jobOf(w, p) : null,
+        wares: p.soldier && this.options.mine.includes(p.slot) ? WARES.map((ware) => refusal(w, p, ware)) : [],
       })),
     };
   }

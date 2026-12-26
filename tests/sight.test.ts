@@ -1,13 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { GRID_H, GRID_W, WEAPON } from '../src/game/constants';
-import { isBorder } from '../src/game/maps';
-import { BTN_FIRE, DX, DY, FLOOR, WALL, brick, type Dir, type World } from '../src/game/types';
+import { BTN_FIRE, DX, DY, FLOOR, USUAL, WALL, brick, isBorder, type Dir, type World } from '../src/game/types';
 import type { Frame, FramePlayer } from '../src/play/session';
 import { blinded, inView, sees, sight } from '../src/play/sight';
 import { DOWN, LEFT, RIGHT, UP, at, place, run, world } from './helpers';
 
 /** The picture of a world, as far as the crosshair cares. */
-const picture = (w: World) => ({ tiles: w.tiles, bombs: w.bombs, charges: w.charges, players: w.players, friendlyFire: w.friendlyFire }) as unknown as Frame;
+const picture = (w: World) => ({ width: w.width, height: w.height, tiles: w.tiles, bombs: w.bombs, charges: w.charges, players: w.players, friendlyFire: w.friendlyFire }) as unknown as Frame;
 const look = (w: World) => sight(picture(w), w.players[0] as unknown as FramePlayer);
 
 /** Fires, and follows the shot until it is gone. Returns the crosshair and the last tile of the shot. */
@@ -51,7 +50,7 @@ describe('the crosshair of weapons that shoot straight ahead', () => {
       const { dir } = me;
       const further = (end.x - target.x) * DX[dir] + (end.y - target.y) * DY[dir];
       const player = w.players.find((p) => p !== me && p.x === seen.x && p.y === seen.y);
-      if (isBorder(end.x, end.y)) {
+      if (isBorder(USUAL, end.x, end.y)) {
         hits.ends++;
         expect([0, 1], label).toContain(further); // on the wall itself, or on the tile in front of it
       } else {
@@ -148,9 +147,9 @@ describe('seeing a flashbang', () => {
       for (let n = 0; n < 1500; n++) {
         const [a, b] = [free[rnd(free.length)], free[rnd(free.length)]];
         const line = [a % GRID_W, Math.floor(a / GRID_W), b % GRID_W, Math.floor(b / GRID_W)] as const;
-        const answer = sees(tiles, ...line);
+        const answer = sees({ ...USUAL, tiles }, ...line);
         const [x, y, toX, toY] = line;
-        expect(sees(tiles, toX, toY, x, y), `${map}: ${line} and back`).toBe(answer);
+        expect(sees({ ...USUAL, tiles }, toX, toY, x, y), `${map}: ${line} and back`).toBe(answer);
         const truth = slowly(tiles, ...line);
         if (truth !== null) expect(answer, `${map}: ${line}`).toBe(truth);
         seen[answer ? 'yes' : 'no']++;
@@ -162,12 +161,12 @@ describe('seeing a flashbang', () => {
   it('does not go diagonally between two blocks that touch, but past one of them', () => {
     const { tiles } = world(1);
     tiles[at(11, 8)] = brick(5);
-    expect(sees(tiles, 10, 8, 11, 9)).toBe(true);
+    expect(sees({ ...USUAL, tiles }, 10, 8, 11, 9)).toBe(true);
     tiles[at(10, 9)] = WALL;
-    expect(sees(tiles, 10, 8, 11, 9)).toBe(false);
-    expect(inView(tiles, 10, 8)).toContain(at(1, 1));
-    expect(inView(tiles, 10, 8)).not.toContain(at(25, 8));
-    expect(inView(tiles, 11, 8)).toEqual([]); // inside a brick
+    expect(sees({ ...USUAL, tiles }, 10, 8, 11, 9)).toBe(false);
+    expect(inView({ ...USUAL, tiles }, 10, 8)).toContain(at(1, 1));
+    expect(inView({ ...USUAL, tiles }, 10, 8)).not.toContain(at(25, 8));
+    expect(inView({ ...USUAL, tiles }, 11, 8)).toEqual([]); // inside a brick
   });
 
   it('blinds whoever has a clear view of it, from the front, from behind and from the side', () => {

@@ -6,8 +6,10 @@
 import { MAX_PLAYERS } from '../game/constants';
 import { MAPS } from '../game/maps';
 import { MODES } from '../game/modes';
+import { BIG_MAPS } from '../game/sites';
 import { TEAM_COUNTS } from '../game/teams';
 import { isValidName } from '../net/mailbox';
+import type { GameKind } from '../play/messages';
 
 /** Roughly where somebody is, to guess how long a message between two people takes. */
 export interface Place {
@@ -28,6 +30,9 @@ export interface OpenRoom {
   /** Every round takes another map. */
   random: boolean;
   mode: number;
+  game: GameKind;
+  /** In bomb plant mode, which is all that counts then: the number of the big map. */
+  plant: number | null;
   /** 0 when there are none. */
   teams: number;
   /** 0 when it is just a big screen so far, see Room.party. */
@@ -101,8 +106,9 @@ const isCount = (n: unknown, below: number) => typeof n === 'number' && Number.i
 
 /** Anybody can shout anything, so only what makes sense gets on the list. */
 function isOpenRoom(s: Partial<OpenRoom>): s is OpenRoom {
-  const { host, code, map, random, mode, teams, players, playing, place } = s;
+  const { host, code, map, random, mode, game, plant, teams, players, playing, place } = s;
   if (typeof host !== 'string' || !isValidName(host) || typeof code !== 'string' || !/^[a-z0-9]{1,20}$/.test(code)) return false;
+  if (game === 'plant' ? !isCount(plant, BIG_MAPS.length) : plant !== null || (game !== 'last' && game !== 'wipeout')) return false;
   if (!isCount(map, MAPS.length) || !isCount(mode, MODES.length) || !isCount(players, MAX_PLAYERS + 1)) return false;
   if (!TEAM_COUNTS.some((count) => count === teams) || typeof playing !== 'boolean' || typeof random !== 'boolean' || typeof place !== 'object' || place === null) return false;
   const { center, country, zone, echo } = place as Partial<Place>;
@@ -118,10 +124,10 @@ export class RoomList {
     const s = shout as Partial<OpenRoom> & { k?: unknown };
     if (s.k === 'gone') this.forget(String(s.host));
     if (s.k !== 'room' || !isOpenRoom(s)) return;
-    const { host, code, map, random, mode, teams, players, playing, place } = s;
+    const { host, code, map, random, mode, game, plant, teams, players, playing, place } = s;
     const name = host.toLowerCase();
     if (!this.rooms.has(name) && this.rooms.size >= MAX_LISTED) return;
-    this.rooms.set(name, { room: { host, code, map, random, mode, teams, players, playing, place }, at: now });
+    this.rooms.set(name, { room: { host, code, map, random, mode, game, plant, teams, players, playing, place }, at: now });
   }
 
   forget(host: string) {

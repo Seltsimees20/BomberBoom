@@ -2,8 +2,8 @@
 // key presses are repeated until the host confirms them, and a snapshot is the full picture
 // of everything that moves in ways a guest cannot work out alone.
 
-import { GRID_H, GRID_W, WEAPONS } from '../game/constants';
-import type { Dir, Player, Point, World } from '../game/types';
+import type { Dir, Plant, Player, Point, Soldier, World } from '../game/types';
+import type { SeenSoldier } from '../play/session';
 import { Reader, Writer } from './bytes';
 
 const KEYS = 1;
@@ -12,12 +12,12 @@ const SCALE = 1024; // positions are sent in 1/1024 of a tile
 /** Stands for an empty slot. */
 const NOTHING = 255;
 
-/** For crosshairs, which can be up to half a tile further out than the middle of the outermost tiles. */
+/** For crosshairs. */
 const writePoint = (w: Writer, { x, y }: Point) => {
-  w.u16(Math.max(0, Math.min(GRID_W, x + 0.5)) * SCALE);
-  w.u16(Math.max(0, Math.min(GRID_H, y + 0.5)) * SCALE);
+  w.f32(x);
+  w.f32(y);
 };
-const readPoint = (r: Reader): Point => ({ x: r.u16() / SCALE - 0.5, y: r.u16() / SCALE - 0.5 });
+const readPoint = (r: Reader): Point => ({ x: r.f32(), y: r.f32() });
 
 function open(data: ArrayBuffer, kind: number) {
   const r = new Reader(data);
@@ -99,13 +99,14 @@ export interface SeenPlayer {
   ay: number;
   /** Where their crosshair is, if this is a party and it does not belong to a weapon at ax/ay. */
   cursor: Point | null;
+  soldier: SeenSoldier | null;
 }
 
 /** Everything the owner's computer needs to carry on predicting this player. */
 export type OwnPlayer = Pick<
   Player,
   | 'slot' | 'alive' | 'moving' | 'aiming' | 'freeLook' | 'dir' | 'weapon' | 'x' | 'y' | 'tx' | 'ty'
-  | 'turnWait' | 'ax' | 'ay' | 'broken' | 'flame' | 'ammo' | 'loadout' | 'chosen'
+  | 'turnWait' | 'ax' | 'ay' | 'broken' | 'flame' | 'ammo' | 'loadout' | 'chosen' | 'soldier'
 >;
 
 export interface Snapshot {
@@ -119,6 +120,32 @@ export interface Snapshot {
   own: OwnPlayer[];
   /** Bombs that a vortex is moving. */
   bombs: Map<number, { x: number; y: number }>;
+  /** Bomb plant mode: the dynamite. */
+  plant: Pick<Plant, 'carrier' | 'x' | 'y' | 'end' | 'isOver'> | null;
+}
+
+/** For the parts of a soldier that are only needed by their own computer. */
+const HIDDEN = { wait: 0, wish: 0, firing: false, using: false, isDone: false };
+const AIM_STEPS = 1024 / (2 * Math.PI);
+
+function writeSoldier(w: Writer, s: Soldier | null, isOwn: boolean) {
+  w.u8(s ? 1 | (mask([s.kit, s.firing, s.using, s.isDone]) << 1) : 0);
+  if (!s) return;
+  w.u8(Math.max(0, s.health));
+  w.u16(s.money);
+  w.u16(s.work);
+  w.u16(Math.round(s.aim * AIM_STEPS) & 1023);
+  w.u8(Math.round(s.reach * 8));
+  if (!isOwn) return;
+  w.u8(s.wait);
+  w.u8(s.wish);
+}
+
+function readSoldier(r: Reader, isOwn: boolean): Soldier | null {
+  const bits = r.u8();
+  if (!bits) return null;
+  const seen = { kit: (bits & 2) !== 0, health: r.u8(), money: r.u16(), work: r.u16(), aim: r.u16() / AIM_STEPS, reach: r.u8() / 8 };
+  return isOwn ? { ...seen, firing: (bits & 4) !== 0, using: (bits & 8) !== 0, isDone: (bits & 16) !== 0, wait: r.u8(), wish: r.u8() } : { ...seen, ...HIDDEN };
 }
 
 const flags = (p: Player) => mask([p.alive, p.moving, p.aiming, p.freeLook]);
@@ -127,37 +154,45 @@ const flags = (p: Player) => mask([p.alive, p.moving, p.aiming, p.freeLook]);
 export function encodeSnapshot(round: number, world: World, ack: number, sent: number, ownSlots: number[], cursors?: Map<number, Point>) {
   const w = new Writer();
   const position = (v: number) => w.u16(Math.max(0, Math.min(65535, Math.round(v * SCALE))));
+  // The big maps are too wide for that.
+  const place = world.plant ? (v: number) => w.f32(v) : position;
   w.u8(SNAP);
   w.u8(round);
   w.i32(world.tick);
   w.u32(ack);
   w.u32(sent);
 
+  w.u8(world.plant ? 1 : 0);
   w.u8(world.players.length);
   for (const p of world.players) {
     const cursor = cursors?.get(p.slot);
     w.u8(p.slot | (flags(p) << 4));
-    w.u8(p.dir | (cursor ? 8 : 0) | (p.weapon << 4));
-    position(p.x);
-    position(p.y);
+    w.u8(p.dir | (cursor ? 8 : 0));
+    w.u8(p.weapon);
+    place(p.x);
+    place(p.y);
     w.u8(p.ax);
     w.u8(p.ay);
     if (cursor) writePoint(w, cursor);
+    writeSoldier(w, p.soldier, false);
   }
 
   w.u8(ownSlots.length);
   for (const slot of ownSlots) {
     const p = world.players[slot];
     w.u8(p.slot | (flags(p) << 4));
-    w.u8(p.dir | (p.weapon << 4));
+    w.u8(p.dir);
+    w.u8(p.weapon);
     for (const v of [p.x, p.y, p.tx, p.ty]) w.f64(v);
     for (const v of [p.turnWait, p.ax, p.ay, Math.min(255, p.broken)]) w.u8(v);
     w.u16(p.flame);
+    w.u8(p.ammo.length);
     for (const amount of p.ammo) w.u16(amount);
     for (const weapons of [p.loadout, p.chosen]) {
       w.u8(weapons.length);
       for (const weapon of weapons) w.u8(weapon ?? NOTHING);
     }
+    writeSoldier(w, p.soldier, true);
   }
 
   const adrift = world.bombs.filter((b) => b.adrift);
@@ -166,6 +201,15 @@ export function encodeSnapshot(round: number, world: World, ack: number, sent: n
     w.u32(b.id);
     position(b.x);
     position(b.y);
+  }
+
+  const { plant } = world;
+  w.u8(plant ? mask([true, plant.carrier !== null, plant.end !== null, plant.isOver]) : 0);
+  if (plant) {
+    w.u8(plant.carrier ?? 0);
+    w.u8(plant.x);
+    w.u8(plant.y);
+    w.i32(plant.end ?? 0);
   }
   return w.done();
 }
@@ -187,17 +231,19 @@ export function decodeSnapshot(data: ArrayBuffer): Snapshot {
       aiming: (a & 64) !== 0,
       freeLook: (a & 128) !== 0,
       dir: (b & 7) as Dir,
-      weapon: b >> 4,
+      weapon: r.u8(),
     };
     return { state, hasCursor: (b & 8) !== 0 };
   };
 
   const list = () => Array.from({ length: r.u8() }, () => r.u8());
+  const isBig = r.u8() === 1;
+  const place = () => (isBig ? r.f32() : r.u16() / SCALE);
 
   const players: SeenPlayer[] = [];
   for (let n = r.u8(); n > 0; n--) {
     const { state, hasCursor } = head();
-    players.push({ ...state, x: r.u16() / SCALE, y: r.u16() / SCALE, ax: r.u8(), ay: r.u8(), cursor: hasCursor ? readPoint(r) : null });
+    players.push({ ...state, x: place(), y: place(), ax: r.u8(), ay: r.u8(), cursor: hasCursor ? readPoint(r) : null, soldier: readSoldier(r, false) });
   }
   const own: OwnPlayer[] = [];
   for (let n = r.u8(); n > 0; n--) {
@@ -212,12 +258,19 @@ export function decodeSnapshot(data: ArrayBuffer): Snapshot {
       ay: r.u8(),
       broken: r.u8(),
       flame: r.u16(),
-      ammo: WEAPONS.map(() => r.u16()),
+      ammo: Array.from({ length: r.u8() }, () => r.u16()),
       loadout: list().map((weapon) => (weapon === NOTHING ? null : weapon)),
       chosen: list(),
+      soldier: readSoldier(r, true),
     });
   }
   const bombs = new Map<number, { x: number; y: number }>();
   for (let n = r.u16(); n > 0; n--) bombs.set(r.u32(), { x: r.u16() / SCALE, y: r.u16() / SCALE });
-  return { round, tick, ack, sent, players, own, bombs };
+
+  const state = r.u8();
+  const readPlant = () => {
+    const [carrier, x, y, end] = [r.u8(), r.u8(), r.u8(), r.i32()];
+    return { carrier: state & 2 ? carrier : null, x, y, end: state & 4 ? end : null, isOver: (state & 8) !== 0 };
+  };
+  return { round, tick, ack, sent, players, own, bombs, plant: state ? readPlant() : null };
 }

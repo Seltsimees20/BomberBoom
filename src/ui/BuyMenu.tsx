@@ -1,20 +1,24 @@
 // The buy menu: all weapons in five columns, and the slots of the loadout below them. Two weapons that
 // are clicked one after the other trade places. That also goes with number keys: the column, the
 // weapon, and then the slot. The first slot is only for the bomb.
+//
+// In bomb plant mode everything has its price instead: a click or a number key buys at once.
 
 import { useEffect, useRef, useState, type CSSProperties, type DragEvent } from 'react';
 import { app } from '../app/app';
 import { settings } from '../app/settings';
 import { useStore } from '../app/store';
-import { DEFAULT_ORDER, INFINITE, MAX_LOCAL, PLAYER_COLORS, WEAPON, WEAPONS, needsOwnScreen } from '../game/constants';
+import { DEFAULT_ORDER, INFINITE, MAX_LOCAL, PLAYER_COLORS, TPS, WEAPON, WEAPONS, needsOwnScreen } from '../game/constants';
 import { loadoutFor } from '../game/engine';
 import { MODES } from '../game/modes';
+import { KIT, MARKET_TICKS, MOST, RIFLE, WARES, armName, type Refusal, type Ware } from '../game/plant';
 import { ABOUT, SHOP, slotsOf, trade } from '../game/shop';
 import { keyName } from '../input/keyboard';
 import { HostSession } from '../play/host';
-import type { Session } from '../play/session';
+import type { HudPlayer, Session } from '../play/session';
 import { ICONS } from '../render/sprites';
 import { Glyph } from './Glyph';
+import { dollars } from './Plant';
 import { startsOf } from './Players';
 import { isTouch } from './TouchPad';
 import { Button, Face, Icon, Unlimited } from './parts';
@@ -29,7 +33,7 @@ export function useLoadouts() {
 }
 
 export function BuyMenu() {
-  const { buying } = useStore(app.state);
+  const { buying, session } = useStore(app.state);
   const scale = useWindowScale();
   if (buying === null) return null;
   return (
@@ -44,7 +48,7 @@ export function BuyMenu() {
     >
       <div className="pointer-events-none grid min-h-full place-items-center p-3">
         <div className="pointer-events-auto w-full max-w-[980px]" style={{ transform: isTouch ? undefined : `scale(${scale})` }}>
-          <Shop key={buying} player={buying} />
+          {session?.isPlant ? <Market key={buying} session={session} player={buying} /> : <Shop key={buying} player={buying} />}
         </div>
       </div>
     </div>
@@ -300,6 +304,169 @@ function Shop({ player }: { player: number }) {
           ))}
         </ol>
       </div>
+    </div>
+  );
+}
+
+// --- Bomb plant mode ------------------------------------------------------------------
+
+/** Four next to each other, or on a phone held upright three rows. */
+const SHELVES = [
+  { name: 'Guns, slot 2', items: [RIFLE, WEAPON.rocket], place: 'col-span-2 @2xl:col-span-1' },
+  { name: 'Slot 3', items: [WEAPON.c4], place: '' },
+  { name: 'Grenades, slot 4', items: WARES.map(({ item }) => item).slice(3, 6), place: 'order-1 col-span-2 @2xl:order-none @2xl:col-span-1' },
+  { name: 'Gear', items: [KIT], place: '' },
+];
+
+const WHY_NOT: Record<Refusal, string> = {
+  side: 'Only counter-terrorists need this.',
+  screen: 'Only when everybody has a screen of their own.',
+  full: 'You have as much of it as you can carry.',
+  time: 'Buy time is over.',
+  place: 'You can only buy where you start.',
+  money: 'You do not have enough money.',
+};
+
+const has = ({ ammo, soldier }: HudPlayer, item: number) => (item === KIT ? Number(soldier?.kit ?? false) : (ammo[item] ?? 0));
+
+function useBuyers(session: Session) {
+  const read = () => {
+    const { players, countdown, winner } = session.hud();
+    return { mine: players.filter((p) => p.mine), countdown: Math.ceil(countdown), isOver: winner !== null };
+  };
+  const [state, setState] = useState(read);
+  useEffect(() => {
+    let shown = '';
+    const timer = setInterval(() => {
+      const next = read();
+      const text = JSON.stringify(next);
+      if (text === shown) return;
+      shown = text;
+      setState(structuredClone(next));
+    }, 60);
+    return () => clearInterval(timer);
+  }, [session]);
+  return state;
+}
+
+function Market({ session, player }: { session: Session; player: number }) {
+  const { mine, countdown } = useBuyers(session);
+  const [seen, setSeen] = useState<Ware | null>(null);
+  const [refused, setRefused] = useState<Refusal | null>(null);
+  const p = mine[player];
+
+  const buy = (nth: number) => {
+    const ware = WARES[nth];
+    if (!ware || !p) return;
+    setSeen(ware);
+    const why = p.wares[nth] ?? null;
+    setRefused(why);
+    if (why) return;
+    app.buy(player, ware.item);
+  };
+  useEffect(() => {
+    const press = (e: KeyboardEvent) => {
+      const key = /^(?:Digit|Numpad)([1-9])$/.exec(e.code)?.[1];
+      if (key && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) buy(Number(key) - 1);
+    };
+    addEventListener('keydown', press);
+    return () => removeEventListener('keydown', press);
+  });
+  if (!p) return null;
+  const closed = p.wares.find((why) => why === 'time' || why === 'place');
+
+  return (
+    <div className="@container border-4 border-gray-700 bg-gray-900 p-2.5 sm:p-4 short:p-2">
+      <div className="mb-3 flex flex-wrap items-center gap-x-5 gap-y-2 short:mb-1.5">
+        <h2 className="text-base text-yellow-300">Buy</h2>
+        {mine.length > 1 && (
+          <div role="radiogroup" aria-label="Who buys" className="flex flex-wrap gap-1.5">
+            {mine.map(({ name, color }, i) => (
+              <button
+                key={i}
+                type="button"
+                role="radio"
+                aria-checked={i === player}
+                className={`flex items-center gap-2 border-2 py-1 pr-3 pl-1.5 text-[10px] ${i === player ? 'border-yellow-400 bg-gray-700 text-white' : 'border-gray-700 bg-gray-800 text-gray-300 hover:bg-gray-700'}`}
+                onClick={() => {
+                  app.click();
+                  app.openBuyMenu(i);
+                }}
+              >
+                <Face color={color} className="size-5" />
+                {name}
+              </button>
+            ))}
+          </div>
+        )}
+        <span aria-label="Money" className="text-lg text-green-400">
+          {dollars(p.soldier?.money ?? 0)}
+        </span>
+        <span role="timer" className={`text-[10px] ${closed ? 'text-orange-300' : 'text-gray-300'}`}>
+          {closed ? WHY_NOT[closed] : countdown > 0 ? `The round starts in ${countdown}` : `Until ${MARKET_TICKS / TPS} seconds after the start`}
+        </span>
+        <Button look="go" className="ml-auto short:!py-1" data-main data-back onClick={() => app.closeBuyMenu()}>
+          Done
+        </Button>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2.5 @2xl:grid-cols-[2fr_1fr_3fr_1fr] short:gap-1.5">
+        {SHELVES.map(({ name, items, place }) => (
+          <section key={name} aria-label={name} className={`bg-gray-950/60 p-1.5 short:p-1 ${place}`}>
+            <h3 className="mb-1.5 px-1 text-[10px] text-gray-400 short:mb-1">{name}</h3>
+            <div className="grid gap-1.5 short:gap-1" style={{ gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }}>
+              {items.map((item) => {
+                const nth = WARES.findIndex((ware) => ware.item === item);
+                const ware = WARES[nth];
+                const why = p.wares[nth] ?? null;
+                const amount = has(p, item);
+                return (
+                  <button
+                    key={item}
+                    type="button"
+                    data-first={nth === 0 ? '' : undefined}
+                    aria-label={`${armName(item)}, ${dollars(ware.price)}`}
+                    aria-disabled={why !== null}
+                    onPointerEnter={() => {
+                      setSeen(ware);
+                      setRefused(null);
+                    }}
+                    onFocus={() => setSeen(ware)}
+                    onClick={() => {
+                      app.click();
+                      buy(nth);
+                    }}
+                    className={`relative grid h-[128px] justify-items-center gap-1 border-4 px-1 pt-3 pb-2 text-[10px] leading-3 short:h-[94px] short:pt-1.5 short:pb-1 short:text-[8px] ${
+                      why === null
+                        ? 'border-gray-600 bg-gray-800 text-white hover:border-yellow-400'
+                        : why === 'full'
+                          ? 'border-yellow-600 bg-yellow-500/15 text-yellow-100'
+                          : 'border-gray-700 bg-gray-800 text-gray-300 opacity-45'
+                    }`}
+                  >
+                    {!isTouch && <span className="absolute top-1.5 left-2 text-yellow-400">{nth + 1}</span>}
+                    {amount > 0 && <span className="absolute top-1.5 right-2 text-yellow-200">{MOST[item] > 1 && item !== RIFLE ? `${amount} of ${MOST[item]}` : 'yours'}</span>}
+                    <Icon name={ICONS[item]} className="size-12 short:size-8" />
+                    <span className="self-end text-center">{armName(item)}</span>
+                    <span className={`text-xs short:text-[10px] ${why === 'money' ? 'text-red-400' : 'text-green-400'}`}>{dollars(ware.price)}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        ))}
+      </div>
+
+      <p role="status" className="mt-3 grid min-h-8 content-center text-[10px] leading-4 text-gray-300 short:my-1 short:min-h-6 short:text-[8px]">
+        {seen ? (
+          <span>
+            <span className="text-yellow-200">{`${armName(seen.item)}: `}</span>
+            {refused ? <span className="text-orange-300">{WHY_NOT[refused]}</span> : seen.about}
+          </span>
+        ) : (
+          'The bomb in slot 1 and the pistol in slot 2 are free. If you survive the round, you keep what you have bought.'
+        )}
+      </p>
     </div>
   );
 }

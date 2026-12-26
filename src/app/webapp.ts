@@ -47,8 +47,8 @@ const NEXT_TRY = 15_000;
 export async function prepareForOffline(tries = TRIES) {
   if (!('serviceWorker' in navigator)) return;
   try {
-    await navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' });
-    await store();
+    // Neither waits for the other: now and then a browser takes very long for the first one.
+    await Promise.all([navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }), store()]);
     // An installed app may ask the browser never to throw away what it has stored.
     if (matchMedia('(display-mode: standalone)').matches) await navigator.storage?.persist?.();
   } catch {

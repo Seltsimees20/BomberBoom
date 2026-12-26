@@ -1,4 +1,5 @@
 import type { SfxName } from '../audio/names';
+import { GRID_H, GRID_W } from './constants';
 import type { Rules } from './modes';
 
 /** 0 = standing still, then up, down, left, right. */
@@ -11,6 +12,29 @@ export interface Point {
   x: number;
   y: number;
 }
+
+// How the tiles of a board are numbered: row by row. Boards can have any size, so whatever works with the
+// number of a tile has to say which board it means. A world, an arena and a picture all know how big they are.
+
+export interface Grid {
+  width: number;
+  height: number;
+}
+
+export interface Board extends Grid {
+  tiles: Uint8Array;
+}
+
+/** The usual one. */
+export const USUAL: Grid = { width: GRID_W, height: GRID_H };
+
+/** The tile at a point, which can also be somewhere between the middles of two tiles. */
+export const tileAt = ({ width }: Grid, x: number, y: number) => Math.round(y) * width + Math.round(x);
+export const columnOf = ({ width }: Grid, i: number) => i % width;
+export const rowOf = ({ width }: Grid, i: number) => Math.floor(i / width);
+
+export const inGrid = ({ width, height }: Grid, x: number, y: number) => x >= 0 && y >= 0 && x < width && y < height;
+export const isBorder = ({ width, height }: Grid, x: number, y: number) => x <= 0 || y <= 0 || x >= width - 1 || y >= height - 1;
 
 // One byte per tile:
 //   0        floor
@@ -61,7 +85,38 @@ export interface Player {
   broken: number;
   /** Newest tick of the world this player had on screen (guests see it slightly late). */
   seen: number;
+  /** What they want to carry, for whenever they get something new: all weapons, the best first. */
+  order: number[];
+  /** Tick at which they come back, in practice and in Team wipeout. */
   respawnAt: number;
+  /** Nothing can hurt them before this tick, because they have only just come back. */
+  safeUntil: number;
+  /** Only in bomb plant mode, see plant.ts. */
+  soldier: Soldier | null;
+}
+
+/** What bomb plant mode has to know about a player, besides everything else. */
+export interface Soldier {
+  /** From 100 down. */
+  health: number;
+  /** In dollars. */
+  money: number;
+  /** Has a defuse kit. */
+  kit: boolean;
+  /** Ticks until they can fire again. */
+  wait: number;
+  /** For how many more ticks the last press of the fire button counts, if it came too early for that. */
+  wish: number;
+  /** Whether the fire button and the interact button were down in the last tick. */
+  firing: boolean;
+  using: boolean;
+  /** For how many ticks they have been planting or defusing. */
+  work: number;
+  /** They have just finished that, and have to let go of the interact button before they can do it again. */
+  isDone: boolean;
+  /** Where they aim, in radians and clockwise from the right, and how far a grenade would go. */
+  aim: number;
+  reach: number;
 }
 
 export interface Bomb {
@@ -76,6 +131,8 @@ export interface Bomb {
   hot: boolean;
   /** Being dragged by a vortex, or sliding back onto the grid. */
   adrift: boolean;
+  /** Bombs that set each other off have the same number here, and so do all those of a carpet bomb. */
+  chain?: number;
 }
 
 /** C4 on the floor. Everybody can walk over it. */
@@ -86,6 +143,8 @@ export interface Charge {
   owner: number;
   /** Ticks left once something has set it off. Until then: Infinity. */
   fuse: number;
+  /** See Bomb. */
+  chain?: number;
 }
 
 export const ShotKind = { Bullet: 0, Rocket: 1, Blockbuster: 2, BlockLayer: 3, Carpet: 4 } as const;
@@ -105,9 +164,16 @@ export interface Shot {
   wait: number;
   /** Blockbuster: bricks it already hit. */
   hit: number[];
+  /** Bomb plant mode: what it was fired with, in which direction, and how many ticks late the screen was of
+   *  whoever has fired it. */
+  weapon?: number;
+  angle?: number;
+  lag?: number;
+  /** How far it has come. */
+  flown?: number;
 }
 
-export const StrikeKind = { Plane: 0, Implosion: 1, Fortify: 2, Flash: 3 } as const;
+export const StrikeKind = { Plane: 0, Implosion: 1, Fortify: 2, Flash: 3, Frag: 4, Smoke: 5 } as const;
 export type StrikeKind = (typeof StrikeKind)[keyof typeof StrikeKind];
 
 export interface Strike {
@@ -138,10 +204,39 @@ export interface Item {
   kind: number;
   /** How much of it there is: one, or whatever was left when a player put it down. */
   n: number;
+  /** An explosion has brought it here, see Bomb. It is safe from the others of the same chain. */
+  chain?: number;
 }
 
-export type BlastKind = 'bomb' | 'rocket' | 'air' | 'kamikaze' | 'c4';
-export type DeathCause = BlastKind | 'gun' | 'left';
+/** Where a smoke grenade hides everything. */
+export interface Smoke {
+  id: number;
+  x: number;
+  y: number;
+  tiles: number[];
+  t0: number;
+  t1: number;
+}
+
+/** The dynamite of bomb plant mode, and what else is only there. */
+export interface Plant {
+  /** Who has the dynamite. Null: it lies at x, y. */
+  carrier: number | null;
+  x: number;
+  y: number;
+  /** The tick at which it goes off. Null until somebody has planted it. */
+  end: number | null;
+  /** It has been defused, or has gone off. */
+  isOver: boolean;
+  /** Somebody is alone and tries everything out, so they can plant it and defuse it too. */
+  isPractice: boolean;
+  smokes: Smoke[];
+}
+
+export type BlastKind = 'bomb' | 'rocket' | 'air' | 'kamikaze' | 'c4' | 'frag' | 'dynamite';
+export type DeathCause = BlastKind | 'gun' | 'rifle' | 'left';
+/** How a round of bomb plant mode ended. */
+export type Ending = 'dead' | 'time' | 'exploded' | 'defused';
 
 /** A blast that players still have to be checked against, see Player.seen. */
 export interface Hazard {
@@ -149,6 +244,8 @@ export interface Hazard {
   tiles: Set<number>;
   by: number;
   cause: DeathCause;
+  /** See Bomb. */
+  chain?: number;
 }
 
 /** Things that happened, for sound, effects and for sending to guests. */
@@ -161,7 +258,7 @@ export type GameEvent =
   | [type: 'bomb-', id: number]
   | [type: 'c4', id: number, x: number, y: number, owner: number]
   | [type: 'c4-', id: number]
-  | [type: 'shot', id: number, kind: ShotKind, x: number, y: number, dir: Dir, owner: number]
+  | [type: 'shot', id: number, kind: ShotKind, x: number, y: number, dir: Dir, owner: number, angle?: number]
   | [type: 'shot-', id: number]
   | [type: 'strike', strike: Strike]
   /** Shot down on the way. */
@@ -177,9 +274,19 @@ export type GameEvent =
   | [type: 'warp', slot: number, x0: number, y0: number, x1: number, y1: number]
   | [type: 'die', slot: number, by: number, cause: DeathCause, x: number, y: number]
   | [type: 'spawn', slot: number, x: number, y: number]
-  | [type: 'end', winner: number];
+  | [type: 'end', winner: number, how?: Ending]
+  // Only in bomb plant mode:
+  /** Hit by a bullet, but not dead. */
+  | [type: 'hurt', slot: number, by: number, x: number, y: number]
+  | [type: 'smoke', smoke: Smoke]
+  | [type: 'planted', slot: number, x: number, y: number]
+  | [type: 'defused', slot: number]
+  /** The dynamite has fallen down, or somebody has picked it up. */
+  | [type: 'dynamite', slot: number | null, x: number, y: number]
+  /** Somebody has bought this. */
+  | [type: 'bought', slot: number, item: number];
 
-export interface World {
+export interface World extends Board {
   tick: number;
   map: number;
   rules: Rules;
@@ -187,13 +294,14 @@ export interface World {
   teams: number;
   /** Whether you can hurt your own team. */
   friendlyFire: boolean;
+  /** Team wipeout: whoever dies comes back after a while, if somebody from their team is still there. */
+  isWipeout: boolean;
   /** People play at more than one computer, so that nobody can wait for somebody who is buying. */
   online: boolean;
   /** Everybody looks at a screen of their own, so that a flashbang makes sense. */
   ownScreens: boolean;
   /** How many different weapons everybody can carry. */
   slots: number;
-  tiles: Uint8Array;
   players: Player[];
   bombs: Bomb[];
   charges: Charge[];
@@ -208,6 +316,10 @@ export interface World {
   lastBlow: { tick: number; deaths: { slot: number; by: number[] }[] };
   /** Tiles that became free recently, and when. See isWalkable. */
   opened: Map<number, number>;
+  /** Only in bomb plant mode. */
+  plant: Plant | null;
+  /** Bomb plant mode: where everybody was in the last few ticks, by tick. */
+  trail: Map<number, Point[]>;
   /** The team that has won, -1 for a draw, null while playing. */
   winner: number | null;
   /** Tick of the most recent death. */
@@ -232,6 +344,7 @@ export interface World {
 //   29       secondary fire
 //   30       take what lies here, for a weapon that they put down
 //   31       the walk button is held
+// Bomb plant mode has numbers of its own, see below.
 export const BTN_FIRE = 8;
 export const BTN_NEXT = 1 << 4;
 export const BTN_PREV = 2 << 4;
@@ -262,4 +375,71 @@ export interface TickInput {
   btn: number;
   /** World tick the player was looking at when pressing. */
   view: number;
+}
+
+// One tick of input in bomb plant mode. Everybody moves and aims in any direction there, so the number means
+// something else:
+//   0 - 5    direction to move in, counting from 1 and clockwise from the right, in steps of 7.5 degrees
+//   6        the fire button is held
+//   7        secondary fire
+//   8        the interact button is held
+//   9        the walk button is held
+//   10 - 13  change of weapon, like above
+//   14 - 23  where they aim, in 1024 steps
+//   24 - 30  how far away that is, in eighths of a tile
+//   31       always set, so that the game can tell this from silence
+
+export interface Orders {
+  /** In radians, clockwise from the right. Null: they stand still. */
+  move: number | null;
+  fire: boolean;
+  second: boolean;
+  use: boolean;
+  pace: boolean;
+  /** 0: none, 1: the next weapon, 2: the previous one, and from 3 up a slot. */
+  change: number;
+  aim: number;
+  /** In tiles. */
+  reach: number;
+}
+
+const TURN = 2 * Math.PI;
+const MOVES = 48;
+const AIMS = 1024;
+const NEAR = 8;
+const FARTHEST = 127;
+
+/** What still counts before a round begins: looking around, and choosing a weapon. */
+export const BEFORE_START = (15 << 10) | (AIMS - 1) * (1 << 14) | (FARTHEST << 24) | (1 << 31);
+
+const step = (angle: number, steps: number) => ((Math.round((angle / TURN) * steps) % steps) + steps) % steps;
+
+export function packOrders({ move, fire, second, use, pace, change, aim, reach }: Orders) {
+  return (
+    (move === null ? 0 : 1 + step(move, MOVES)) |
+    (fire ? 1 << 6 : 0) |
+    (second ? 1 << 7 : 0) |
+    (use ? 1 << 8 : 0) |
+    (pace ? 1 << 9 : 0) |
+    ((change & 15) << 10) |
+    (step(aim, AIMS) << 14) |
+    (Math.max(0, Math.min(FARTHEST, Math.round(reach * NEAR))) << 24) |
+    (1 << 31)
+  );
+}
+
+/** Null for silence, when nothing has arrived for example. */
+export function readOrders(btn: number): Orders | null {
+  if (btn >= 0) return null;
+  const move = btn & 63;
+  return {
+    move: move === 0 ? null : ((move - 1) / MOVES) * TURN,
+    fire: (btn & (1 << 6)) !== 0,
+    second: (btn & (1 << 7)) !== 0,
+    use: (btn & (1 << 8)) !== 0,
+    pace: (btn & (1 << 9)) !== 0,
+    change: (btn >> 10) & 15,
+    aim: (((btn >> 14) & (AIMS - 1)) / AIMS) * TURN,
+    reach: ((btn >> 24) & FARTHEST) / NEAR,
+  };
 }

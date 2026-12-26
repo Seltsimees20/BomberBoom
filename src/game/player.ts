@@ -6,10 +6,7 @@
 
 import {
   AIM_AHEAD,
-  CELLS,
   DT,
-  GRID_H,
-  GRID_W,
   IMPLOSION_ARM_TICKS,
   INFINITE,
   ITEM_FLAME,
@@ -23,7 +20,6 @@ import {
   blocksBefore,
   isAimed,
 } from './constants';
-import { isBorder } from './maps';
 import type { LiveRules } from './modes';
 import {
   BTN_FIRE,
@@ -39,20 +35,28 @@ import {
   ShotKind,
   StrikeKind,
   WALL,
+  columnOf,
+  inGrid,
+  isBorder,
   isBrick,
+  rowOf,
+  tileAt,
+  type Board,
   type Bomb,
   type Charge,
   type Dir,
+  type Grid,
   type Item,
+  type Plant,
   type Player,
   type Strike,
   type Vortex,
 } from './types';
 import type { SfxName } from '../audio/names';
+import type { Job } from './plant';
 
 /** The part of the world a player can bump into or be moved by. */
-export interface Arena {
-  tiles: Uint8Array;
+export interface Arena extends Board {
   bombs: Pick<Bomb, 'x' | 'y' | 'owner'>[];
   charges: Pick<Charge, 'x' | 'y' | 'owner'>[];
   strikes: Strike[];
@@ -60,13 +64,17 @@ export interface Arena {
   /** Host only: when each recently cleared tile became free. */
   opened?: Map<number, number>;
   rules: Pick<LiveRules, 'speed' | 'pace'>;
+  /** Which one it is. In bomb plant mode that is one of the big maps. */
+  map: number;
+  plant: Plant | null;
 }
 
 /** Where a player's actions go: into the world on the host, into a prediction on a guest. */
 export interface Actions {
   sfx(name: SfxName): void;
   bomb(x: number, y: number): void;
-  shot(kind: ShotKind, x: number, y: number, dir: Dir): void;
+  /** In bomb plant mode it goes in any direction, in radians. */
+  shot(kind: ShotKind, x: number, y: number, dir: Dir, angle?: number): void;
   strike(kind: StrikeKind, sx: number, sy: number, ex: number, ey: number): void;
   warp(x0: number, y0: number, x1: number, y1: number): void;
   kamikaze(x: number, y: number): void;
@@ -75,10 +83,9 @@ export interface Actions {
   detonate(): void;
   /** Swap a weapon for what lies here, see offered. */
   take(): void;
+  /** Bomb plant mode: they have held the button for long enough. */
+  work(job: Job): void;
 }
-
-export const tileAt = (x: number, y: number) => Math.round(y) * GRID_W + Math.round(x);
-const inGrid = (x: number, y: number) => x >= 0 && y >= 0 && x < GRID_W && y < GRID_H;
 
 export const bombOn = <B extends { x: number; y: number }>(bombs: B[], gx: number, gy: number) =>
   bombs.find((b) => Math.round(b.x) === gx && Math.round(b.y) === gy);
@@ -87,19 +94,20 @@ export const bombOn = <B extends { x: number; y: number }>(bombs: B[], gx: numbe
  * A guest's screen runs slightly behind the host. If a brick broke a moment ago, it opens up
  * for that guest when their own screen (`view`) shows it, so both computers agree on the move.
  */
-export function isWalkable(arena: Arena, x: number, y: number, view: number) {
-  const gx = Math.round(x);
-  const gy = Math.round(y);
-  if (!inGrid(gx, gy)) return false;
-  const i = gy * GRID_W + gx;
-  return arena.tiles[i] === FLOOR && !((arena.opened?.get(i) ?? view) > view) && !bombOn(arena.bombs, gx, gy);
+export function isOpen(arena: Arena, x: number, y: number, view: number) {
+  if (!inGrid(arena, Math.round(x), Math.round(y))) return false;
+  const i = tileAt(arena, x, y);
+  return arena.tiles[i] === FLOOR && !((arena.opened?.get(i) ?? view) > view);
 }
 
+export const isWalkable = (arena: Arena, x: number, y: number, view: number) =>
+  isOpen(arena, x, y, view) && !bombOn(arena.bombs, Math.round(x), Math.round(y));
+
 const isWallAt = (arena: Arena, x: number, y: number) =>
-  !inGrid(Math.round(x), Math.round(y)) || arena.tiles[tileAt(x, y)] === WALL;
+  !inGrid(arena, Math.round(x), Math.round(y)) || arena.tiles[tileAt(arena, x, y)] === WALL;
 
 const isSolidAt = (arena: Arena, x: number, y: number) =>
-  isWallAt(arena, x, y) || isBrick(arena.tiles[tileAt(x, y)]);
+  isWallAt(arena, x, y) || isBrick(arena.tiles[tileAt(arena, x, y)]);
 
 export function strikePosition(s: Strike, tick: number, speed: number) {
   const dx = s.ex - s.sx;
@@ -270,16 +278,16 @@ function stroll(arena: Arena, p: Player, ways: Dir[], dragged: boolean, view: nu
 /** How far somebody walks in one tick, in tiles. */
 export const stepLength = ({ speed, pace }: Arena['rules'], isPacing: boolean) => WALK_SPEED * speed * (isPacing ? pace : 1) * DT;
 
-function moveCrosshair(p: Player, dir: Dir) {
-  p.ax = Math.max(0, Math.min(GRID_W - 1, p.ax + DX[dir]));
-  p.ay = Math.max(0, Math.min(GRID_H - 1, p.ay + DY[dir]));
+function moveCrosshair({ width, height }: Grid, p: Player, dir: Dir) {
+  p.ax = Math.max(0, Math.min(width - 1, p.ax + DX[dir]));
+  p.ay = Math.max(0, Math.min(height - 1, p.ay + DY[dir]));
 }
 
 /** Where a crosshair first appears: some way ahead, or in another direction if there is no room. */
-function startAiming(p: Player) {
+function startAiming(grid: Grid, p: Player) {
   const gx = Math.round(p.x);
   const gy = Math.round(p.y);
-  const hasRoom = (d: Dir) => !isBorder(gx + DX[d] * AIM_AHEAD, gy + DY[d] * AIM_AHEAD);
+  const hasRoom = (d: Dir) => !isBorder(grid, gx + DX[d] * AIM_AHEAD, gy + DY[d] * AIM_AHEAD);
   const dir = ([p.dir, 1, 2, 3, 4] as Dir[]).find(hasRoom) ?? 0;
   p.ax = gx + DX[dir] * AIM_AHEAD;
   p.ay = gy + DY[dir] * AIM_AHEAD;
@@ -335,7 +343,7 @@ function fire(arena: Arena, p: Player, view: number, act: Actions) {
       p.y = p.ty = p.ay;
       p.moving = false;
     } else if (p.weapon === WEAPON.flashbang) {
-      if (arena.tiles[p.ay * GRID_W + p.ax] !== FLOOR) return; // inside a block nobody would see it
+      if (arena.tiles[tileAt(arena, p.ax, p.ay)] !== FLOOR) return; // inside a block nobody would see it
       act.sfx('throw');
       act.strike(StrikeKind.Flash, p.x, p.y, p.ax, p.ay);
     } else if (p.weapon === WEAPON.airstrike) {
@@ -377,28 +385,35 @@ function switchWeapon(p: Player, change: number, act: Actions) {
 
 // --- Things on the floor ----------------------------------------------------
 
-const distance = (p: Player, { i }: Item) => Math.max(Math.abs((i % GRID_W) - p.x), Math.abs(Math.floor(i / GRID_W) - p.y));
+/** What lies where. */
+export interface Floor extends Grid {
+  items: Item[];
+}
+
+const distance = (grid: Grid, p: Player, { i }: Item) => Math.max(Math.abs(columnOf(grid, i) - p.x), Math.abs(rowOf(grid, i) - p.y));
 
 /** Whether they have this without an end, so that more of it is no use to them. */
 const hasPlenty = (p: Player, kind: number) => (kind === ITEM_FLAME ? p.flame : p.ammo[kind]) >= INFINITE;
 
 /** Everything a player touches and can use, the closest first. On the same tile that is the oldest: whatever
  *  is put down for something comes last, so that the take key goes round them all. */
-const inReach = (p: Player, items: Item[]) =>
-  items.filter((item) => distance(p, item) < PICKUP_DISTANCE && !hasPlenty(p, item.kind)).sort((a, b) => distance(p, a) - distance(p, b));
+const inReach = (floor: Floor, p: Player) =>
+  floor.items
+    .filter((item) => distance(floor, p, item) < PICKUP_DISTANCE && !hasPlenty(p, item.kind))
+    .sort((a, b) => distance(floor, p, a) - distance(floor, p, b));
 
 /** The empty slot for something that has no place of its own: the last one, so that everything else stays
  *  where it is wanted. Not above 0 if there is none, because the very first one is only for the bomb. */
 const emptySlot = (p: Player) => p.loadout.lastIndexOf(null);
 
 /** Whether they get this without a key: a bigger blast, more of what they carry, or something for an empty slot. */
-const isFree = (p: Player, kind: number) =>
+export const isFree = (p: Player, kind: number) =>
   kind === ITEM_FLAME || kind === WEAPON.bomb || p.loadout.includes(kind) || emptySlot(p) > 0;
 
 /** Picks up everything a player touches, unless there is no slot for it. Returns what that was. */
-export function collect(p: Player, items: Item[]) {
+export function collect(floor: Floor, p: Player) {
   const found: Item[] = [];
-  for (const item of inReach(p, items)) {
+  for (const item of inReach(floor, p)) {
     if (!isFree(p, item.kind)) continue;
     found.push(item);
     if (item.kind === ITEM_FLAME) {
@@ -419,8 +434,8 @@ export function collect(p: Player, items: Item[]) {
 
 /** What a player could swap one of their weapons for. The bomb always stays, so with a single slot there
  *  is nothing to swap. */
-export const offered = (p: Player, items: Item[]) =>
-  p.loadout.length > 1 ? inReach(p, items).find((item) => !isFree(p, item.kind)) : undefined;
+export const offered = (floor: Floor, p: Player) =>
+  p.loadout.length > 1 ? inReach(floor, p).find((item) => !isFree(p, item.kind)) : undefined;
 
 /** The slot for it: one whose weapon is used up, if there is any, starting from the last because the best
  *  weapons come first. Otherwise that of the weapon in hand, or the last one if that is the bomb. */
@@ -441,8 +456,8 @@ export interface Offer {
 }
 
 /** What the take key would do right now. */
-export function offerFor(p: Player, items: Item[]): Offer | null {
-  const item = offered(p, items);
+export function offerFor(floor: Floor, p: Player): Offer | null {
+  const item = offered(floor, p);
   if (!item) return null;
   const old = p.loadout[slotFor(p)]!;
   return { i: item.i, kind: item.kind, instead: p.ammo[old] > 0 ? old : null };
@@ -482,7 +497,7 @@ export function stepPlayer(arena: Arena, p: Player, btn: number, view: number, a
   const dir = (btn & 7) as Dir;
   const reach = stepLength(arena.rules, (btn & BTN_PACE) !== 0);
   if (!p.freeLook) {
-    if (p.aiming && btn & BTN_STEP) moveCrosshair(p, dir);
+    if (p.aiming && btn & BTN_STEP) moveCrosshair(arena, p, dir);
     walk(arena, p, p.aiming ? 0 : dir, pull !== null, view, reach); // while aiming: only finish the current step
     return;
   }
@@ -494,14 +509,14 @@ export function stepPlayer(arena: Arena, p: Player, btn: number, view: number, a
   const isAhead = (btn & (7 << 8)) === BTN_LOOK_AHEAD;
   const look = isAhead ? 0 : (((btn >> 8) & 7) as Dir);
   const tile = ((btn >>> 16) & 1023) - 1;
-  const isMouse = tile >= 0 && tile < CELLS;
+  const isMouse = tile >= 0 && tile < arena.tiles.length;
   if (isAimed(p.weapon) && isReady(p, p.weapon)) {
     if (isMouse) {
-      p.ax = tile % GRID_W;
-      p.ay = Math.floor(tile / GRID_W);
-    } else if (!p.aiming) startAiming(p);
-    if (btn & BTN_STEP) moveCrosshair(p, look);
-    moveCrosshair(p, ((btn >>> 26) & 7) as Dir);
+      p.ax = columnOf(arena, tile);
+      p.ay = rowOf(arena, tile);
+    } else if (!p.aiming) startAiming(arena, p);
+    if (btn & BTN_STEP) moveCrosshair(arena, p, look);
+    moveCrosshair(arena, p, ((btn >>> 26) & 7) as Dir);
     p.aiming = true;
   } else p.aiming = false;
 

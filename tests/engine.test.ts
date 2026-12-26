@@ -22,11 +22,38 @@ import {
   WEAPONS,
 } from '../src/game/constants';
 import { changeRules, createWorld, removePlayer, shotSpeed, stepWorld } from '../src/game/engine';
-import { MAPS, buildTiles, hasBlocks, isBorder, pickMap, spawnsFor } from '../src/game/maps';
+import { MAPS, buildTiles, hasBlocks, pickMap, spawnsFor } from '../src/game/maps';
 import { MODES, isRules, mapsFor, type Rules } from '../src/game/modes';
 import { blocksLeft, strikePosition } from '../src/game/player';
 import {
-  BTN_FIRE, BTN_FREE, BTN_LOOK_AHEAD, BTN_NEXT, BTN_PACE, BTN_PREV, BTN_SECOND, BTN_STEP, BTN_TAKE, DX, DY, FLOOR, ShotKind, StrikeKind, WALL, brick, btnElse, btnLook, btnStepToo, btnTile, btnWeapon, fort, isBrick, type Dir, type GameEvent, type World,
+  BTN_FIRE,
+  BTN_FREE,
+  BTN_LOOK_AHEAD,
+  BTN_NEXT,
+  BTN_PACE,
+  BTN_PREV,
+  BTN_SECOND,
+  BTN_STEP,
+  BTN_TAKE,
+  DX,
+  DY,
+  FLOOR,
+  ShotKind,
+  StrikeKind,
+  USUAL,
+  WALL,
+  brick,
+  btnElse,
+  btnLook,
+  btnStepToo,
+  btnTile,
+  btnWeapon,
+  fort,
+  isBorder,
+  isBrick,
+  type Dir,
+  type GameEvent,
+  type World,
 } from '../src/game/types';
 import { DOWN, EVERYTHING, LEFT, RIGHT, UP, at, mapIndex, of, place, rules, run, world } from './helpers';
 
@@ -43,7 +70,7 @@ describe('maps', () => {
     for (let m = 0; m < MAPS.length; m++) {
       const tiles = buildTiles(m, spawnsFor(m), crowded);
       for (let i = 0; i < tiles.length; i++) {
-        if (isBorder(i % GRID_W, Math.floor(i / GRID_W))) expect(tiles[i]).toBe(WALL);
+        if (isBorder(USUAL, i % GRID_W, Math.floor(i / GRID_W))) expect(tiles[i]).toBe(WALL);
       }
     }
   });
@@ -290,14 +317,14 @@ describe('walking with free look', () => {
     for (const look of [UP, DOWN, LEFT, RIGHT]) {
       for (let i = 0; i < GRID_W * GRID_H; i++) {
         const [x, y] = [i % GRID_W, Math.floor(i / GRID_W)];
-        if (isBorder(x, y)) continue;
+        if (isBorder(USUAL, x, y)) continue;
         const { w, p } = free(x, y, look);
         p.weapon = WEAPON.fortify;
         run(w, 1);
-        expect(isBorder(p.ax, p.ay), `${x}, ${y}`).toBe(false);
+        expect(isBorder(USUAL, p.ax, p.ay), `${x}, ${y}`).toBe(false);
         expect(Math.max(Math.abs(p.ax - x), Math.abs(p.ay - y))).toBeGreaterThan(Math.max(AIRSTRIKE_RADIUS, FORT_RADIUS));
         const ahead = { x: x + DX[look] * 5, y: y + DY[look] * 5 };
-        if (!isBorder(ahead.x, ahead.y)) expect([p.ax, p.ay]).toEqual([ahead.x, ahead.y]);
+        if (!isBorder(USUAL, ahead.x, ahead.y)) expect([p.ax, p.ay]).toEqual([ahead.x, ahead.y]);
       }
     }
   });
@@ -1394,6 +1421,71 @@ describe('items', () => {
       expect(before.length - w.items.length).toBeLessThan(6);
     });
 
+    describe('stay if the same row of bombs has brought them to light', () => {
+      /** A carpet bomb over these tiles, from left to right. Every block drops something. */
+      const carpet = (tiles: (i: number) => number) => {
+        const w = world(2);
+        place(w, 0, 1, 16);
+        place(w, 1, 28, 1);
+        w.rules = { ...w.rules, drops: 100 };
+        for (let n = 0; n < 12; n++) w.tiles[at(8 + n, 8)] = tiles(n);
+        w.shots.push({ id: w.nextId++, kind: ShotKind.Carpet, x: 7, y: 8, dir: RIGHT, owner: 0, hp: 2, clear: false, wait: 9, hit: [] });
+        return w;
+      };
+
+      it('when the bombs of a carpet lie on blocks that are still there', () => {
+        const w = carpet(() => brick(1));
+        const events = run(w, 5 * TPS);
+        expect(of(events, 'item')).toHaveLength(12);
+        expect(of(events, 'item-')).toEqual([]);
+        expect(w.items.map((item) => item.i % GRID_W).sort((a, b) => a - b)).toEqual([8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]);
+      });
+
+      it('also with walls in between, which stop the chain but not the carpet', () => {
+        const w = carpet((n) => (n % 2 ? WALL : brick(1)));
+        const events = run(w, 5 * TPS);
+        expect(of(events, 'bomb').length).toBeGreaterThan(9);
+        expect(of(events, 'item')).toHaveLength(6);
+        expect(of(events, 'item-')).toEqual([]);
+      });
+
+      it('and when somebody has set off bombs one after the other', () => {
+        const w = world(2);
+        place(w, 0, 1, 16);
+        place(w, 1, 28, 1);
+        w.rules = { ...w.rules, drops: 100 };
+        [10, 12, 14].forEach((x, n) => {
+          w.tiles[at(x, 7)] = brick(1);
+          w.bombs.push({ id: w.nextId++, x, y: 8, range: 4, owner: 0, fuse: n === 0 ? 1 : BOMB_FUSE, hot: false, adrift: false });
+        });
+        w.tiles[at(11, 7)] = brick(1);
+        w.charges.push({ id: w.nextId++, x: 11, y: 8, owner: 0, fuse: Infinity }); // reaches all of them once more
+        const events = run(w, TPS);
+        expect(of(events, 'blast')).toHaveLength(4);
+        expect(of(events, 'item')).toHaveLength(4);
+        expect(of(events, 'item-')).toEqual([]);
+      });
+
+      it('but not if another bomb goes off there', () => {
+        const w = carpet(() => brick(1));
+        run(w, 5 * TPS);
+        w.bombs.push({ id: w.nextId++, x: 13, y: 8, range: 3, owner: 0, fuse: 1, hot: false, adrift: false });
+        expect(of(run(w, 2), 'item-')).toHaveLength(7);
+        expect(w.items).toHaveLength(5);
+      });
+
+      it('and so does what somebody had who died in it', () => {
+        const w = carpet(() => FLOOR);
+        w.rules = { ...w.rules, drops: 0 };
+        place(w, 1, 12, 8);
+        const events = run(w, 5 * TPS);
+        expect(of(events, 'die').map((e) => e[1])).toEqual([1]);
+        const dropped = of(events, 'item').map((e) => e[1]);
+        expect(dropped.length).toBeGreaterThan(8);
+        expect(of(events, 'item-').filter((e) => dropped.includes(e[1]))).toEqual([]);
+      });
+    });
+
     it('are gone together with a block that was built on top of them, and what falls out of that is new', () => {
       const kinds = new Set<number>();
       for (let seed = 1; seed <= 30; seed++) {
@@ -1411,22 +1503,6 @@ describe('items', () => {
       expect(kinds.size).toBeGreaterThan(5);
     });
 
-    it('burn when the next bomb of a chain goes off, even if they have only just come out of a block', () => {
-      const w = world(2);
-      w.rules = { ...w.rules, drops: 100 };
-      place(w, 0, 1, 1);
-      place(w, 1, 28, 16);
-      w.tiles[at(14, 8)] = brick(5);
-      w.bombs.push({ id: w.nextId++, x: 12, y: 8, range: 2, owner: 0, fuse: 1, hot: false, adrift: false });
-      w.bombs.push({ id: w.nextId++, x: 12, y: 6, range: 2, owner: 0, fuse: 500, hot: false, adrift: false });
-      w.bombs.push({ id: w.nextId++, x: 14, y: 6, range: 2, owner: 0, fuse: 500, hot: false, adrift: false });
-      const first = run(w, 1);
-      const [[, id]] = of(first, 'item');
-      expect(w.items.map((item) => [item.id, item.i])).toEqual([[id, at(14, 8)]]);
-      const later = run(w, 2 * CHAIN_DELAY + 2);
-      expect(of(later, 'item-').map((e) => [e[1], e[2]])).toEqual([[id, -1]]);
-      expect([w.items, w.bombs]).toEqual([[], []]);
-    });
   });
 
   describe('of whoever dies', () => {

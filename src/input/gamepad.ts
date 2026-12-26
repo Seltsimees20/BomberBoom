@@ -19,6 +19,7 @@ import {
   type Dir,
   type Point,
 } from '../game/types';
+import type { Sampled } from './keyboard';
 
 export const PAD_ACTIONS = ['fire', 'second', 'take', 'prevWeapon', 'nextWeapon', 'pace', 'buy', 'pause'] as const;
 export type PadAction = (typeof PAD_ACTIONS)[number];
@@ -207,10 +208,34 @@ export class Pad {
     if (this.use(buttons.nextWeapon)) btn |= BTN_NEXT;
     else if (this.use(buttons.prevWeapon)) btn |= BTN_PREV;
     if (buttons.pace.some((button) => this.held[button])) btn |= BTN_PACE;
-    // What is left does nothing, or it is for a menu.
+    this.forget(map);
+    return btn;
+  }
+
+  /** Presses that nobody has used do nothing, or they are for a menu. */
+  private forget({ buttons }: PadMap) {
     const others = [...buttons.buy, ...buttons.pause, ...buttons.nextWeapon, ...buttons.prevWeapon];
     for (const button of this.pressed) if (!others.includes(button)) this.pressed.delete(button);
-    return btn;
+  }
+
+  /** The same for bomb plant mode, where the sticks point in any direction, and the fire button can be held. */
+  sampleSoldier(map: PadMap): Sampled {
+    const { buttons } = map;
+    const isDown = (list: number[]) => list.some((button) => this.held[button]);
+    const point = ({ x, y }: Point) => (Math.hypot(x, y) < DEAD ? null : Math.atan2(y, x));
+    const aim = this.stick(map.aim);
+    const sampled = {
+      move: point(this.direction(map)),
+      look: point(aim),
+      lean: Math.min(1, (Math.hypot(aim.x, aim.y) - DEAD) / (0.95 - DEAD)),
+      fire: this.use(buttons.fire) || isDown(buttons.fire),
+      second: this.use(buttons.second),
+      use: this.use(buttons.take) || isDown(buttons.take),
+      pace: isDown(buttons.pace),
+      change: this.use(buttons.nextWeapon) ? 1 : this.use(buttons.prevWeapon) ? 2 : 0,
+    };
+    this.forget(map);
+    return sampled;
   }
 
   /** One step through a menu, at this time in milliseconds. 0: none right now. */

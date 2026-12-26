@@ -3,6 +3,7 @@ import { app, choicesOf, type SentState } from '../app/app';
 import { settings } from '../app/settings';
 import { useStore } from '../app/store';
 import { GRID_H, GRID_W, MAX_LOCAL, MAX_PLAYERS, MAX_SLOTS } from '../game/constants';
+import { USUAL } from '../game/types';
 import { MAPS, buildTiles } from '../game/maps';
 import { mapsFor } from '../game/modes';
 import { hasSwaps, slotsOf } from '../game/shop';
@@ -17,10 +18,11 @@ import { useLoadouts } from './BuyMenu';
 import { Glyph } from './Glyph';
 import { DropChance, ModePicker, StartLine } from './Modes';
 import { NameField } from './NameField';
+import { BigMapPanel, GameBar, MatchPanel, PricePanel } from './Plant';
 import { Players, startsOf } from './Players';
 import { isTouch } from './TouchPad';
 import { padButton, padStick } from './devices';
-import { Button, Face, Icon, Panel, Switch } from './parts';
+import { Button, Face, Icon, Keys, Panel, Switch } from './parts';
 
 export function Lobby() {
   const { room, me } = useStore(app.state);
@@ -29,10 +31,32 @@ export function Lobby() {
   const mine = room.seats.filter((seat) => seat.computer === me).length;
   const hasKeys = !isTouch && mine > 0;
   const keys = hasKeys && <KeyHints room={room} />;
+  if (room.plant) {
+    const isFull = room.seats.length > 4; // then the players need more space than the keys
+    return (
+      <main className="@container flex w-full flex-col">
+        <GameBar room={room} host={host} />
+        <div className="grid flex-1 grid-cols-[minmax(0,1fr)] content-start items-start gap-5 @3xl:grid-cols-2">
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-5">
+            <Players room={room} me={me} />
+            <Invites room={room} host={host} />
+            {isFull ? <PricePanel /> : keys}
+          </div>
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-5">
+            <BigMapPanel plant={room.plant} host={host} />
+            <MatchPanel room={room} plant={room.plant} host={host} />
+            {isFull ? keys : <PricePanel />}
+          </div>
+        </div>
+        <StartBar room={room} host={host} isReady={room.seats.length > 0} />
+      </main>
+    );
+  }
   const loadouts = <Loadouts room={room} me={me} host={host} />;
   const isLeft = pickLeft(room, mine, host, hasKeys);
   return (
     <main className="@container flex w-full flex-col">
+      <GameBar room={room} host={host} />
       <div className="grid flex-1 grid-cols-[minmax(0,1fr)] content-start items-start gap-5 @3xl:grid-cols-2">
         <div className="grid grid-cols-[minmax(0,1fr)] gap-5">
           <Players room={room} me={me} />
@@ -47,22 +71,32 @@ export function Lobby() {
           {isLeft !== 'keys' && keys}
         </div>
       </div>
-      {/* Stays in view on small screens, so starting never needs scrolling. */}
-      <div className="sticky bottom-0 z-10 mt-4 flex items-stretch justify-between gap-5 border-t-4 border-gray-800 bg-soot py-3">
-        <Button className="px-6" onClick={() => app.leaveRoom()}>
-          Leave
-        </Button>
-        {host ? (
-          <Button look="go" big className="min-w-0 flex-1 sm:max-w-md" disabled={room.seats.length === 0 || (room.random && choicesOf(room).length === 0)} data-main onClick={() => app.play()}>
-            {room.seats.length === 1 ? 'Practice alone' : 'Start game'}
-          </Button>
-        ) : (
-          <p className="flex-1 py-4 text-right text-xs text-yellow-200">Waiting for {room.host} to start</p>
-        )}
-      </div>
+      <StartBar room={room} host={host} isReady={room.seats.length > 0 && !(room.random && choicesOf(room).length === 0)} />
     </main>
   );
 }
+
+/** Stays in view on small screens, so starting never needs scrolling. */
+const StartBar = ({ room, host, isReady }: { room: Room; host: boolean; isReady: boolean }) => (
+  <div className="sticky bottom-0 z-10 mt-4 flex items-stretch justify-between gap-5 border-t-4 border-gray-800 bg-soot py-3 max-sm:gap-2">
+    <div className="flex items-stretch gap-3 max-sm:gap-2">
+      <Button className="max-sm:!px-2.5 sm:px-6" onClick={() => app.leaveRoom()}>
+        Leave
+      </Button>
+      <Button className="max-sm:!px-2.5" onClick={() => app.go('help')}>
+        <span className="max-sm:hidden">How to play</span>
+        <span className="sm:hidden">Help</span>
+      </Button>
+    </div>
+    {host ? (
+      <Button look="go" big className="min-w-0 flex-1 max-sm:!px-1 max-sm:!text-xs sm:max-w-md" disabled={!isReady} data-main onClick={() => app.play()}>
+        {room.seats.length === 1 ? 'Practice alone' : room.plant ? 'Start match' : 'Start game'}
+      </Button>
+    ) : (
+      <p className="flex-1 py-4 text-right text-xs text-yellow-200">Waiting for {room.host} to start</p>
+    )}
+  </div>
+);
 
 /** Between two panels. */
 const GAP = 20;
@@ -295,7 +329,7 @@ export function MapPicture({ map, tile, room, className = '' }: { map: number; t
     let seed = 7;
     const starts = JSON.parse(players) as ReturnType<typeof startsOf>;
     const tiles = buildTiles(map, starts, () => (seed = (seed * 48271) % 2147483647) / 2147483647);
-    paintMap(ref.current, tiles, tile, starts);
+    paintMap(ref.current, { ...USUAL, tiles }, tile, starts);
   }, [map, tile, players]);
   return <canvas ref={ref} className={`block w-full ${className}`} style={{ imageRendering: 'pixelated' }} />;
 }
@@ -397,7 +431,11 @@ function KeyHints({ room }: { room: Room }) {
   const { controls } = useStore(settings);
   const { hands } = useStore(app.state);
   const keyboard = atKeyboard(hands);
-  const lastWeapon = controls.weapons.slice(0, slotsOf(room)).findLast((key) => key) ?? '';
+  const { plant } = room;
+  const slots = plant ? 4 : slotsOf(room);
+  const lastWeapon = controls.weapons.slice(0, slots).findLast((key) => key) ?? '';
+  const canTake = plant !== null || hasSwaps(room);
+  const take = plant ? 'Interact' : 'Take';
   const [walk, look] = controls.players;
   const isAlone = keyboard.length === 1;
   /** Controllers whose buttons have the same names share a line. */
@@ -441,9 +479,9 @@ function KeyHints({ room }: { room: Room }) {
               or <Keys names={[keyName(look.second)]} />
               or right click
             </li>
-            {hasSwaps(room) && (
+            {canTake && (
               <li>
-                Swap a weapon for one on the floor <Keys names={[keyName(walk.take)]} />
+                {plant ? 'Plant, defuse, take a gun: hold' : 'Swap a weapon for one on the floor'} <Keys names={[keyName(walk.take)]} />
               </li>
             )}
           </>
@@ -463,9 +501,9 @@ function KeyHints({ room }: { room: Room }) {
                 <span>
                   C4 <Keys names={[keyName(keys.second)]} />
                 </span>
-                {hasSwaps(room) && (
+                {canTake && (
                   <span>
-                    Take <Keys names={[keyName(keys.take)]} />
+                    {take} <Keys names={[keyName(keys.take)]} />
                   </span>
                 )}
                 <span>
@@ -474,11 +512,25 @@ function KeyHints({ room }: { room: Room }) {
               </li>
             );
           })}
-        {slotsOf(room) > 1 && keyboard.length > 0 && (
+        {slots > 1 && keyboard.length > 0 && (
           <li>
             Weapons <Keys names={[keyName(controls.weapons[0])]} />
             to <Keys names={[keyName(lastWeapon)]} />
             or <Keys names={[keyName(walk.prevWeapon), keyName(walk.nextWeapon)]} />
+          </li>
+        )}
+        {plant && keyboard.length > 0 && (
+          <li className="flex flex-wrap gap-x-4 gap-y-1">
+            <span>
+              Next grenade <Keys names={[keyName(lastWeapon)]} />
+              again
+            </span>
+            <span>
+              Buy menu <Keys names={[keyName(controls.buy)]} />
+            </span>
+            <span>
+              Score <Keys names={['Tab']} />
+            </span>
           </li>
         )}
         {pads.map(({ players, names }) => (
@@ -496,12 +548,12 @@ function KeyHints({ room }: { room: Room }) {
             <span>
               C4 <Keys names={[names.second]} />
             </span>
-            {hasSwaps(room) && (
+            {canTake && (
               <span>
-                Take <Keys names={[names.take]} />
+                {take} <Keys names={[names.take]} />
               </span>
             )}
-            {slotsOf(room) > 1 && (
+            {slots > 1 && (
               <span>
                 Weapons <Keys names={[names.prevWeapon, names.nextWeapon]} />
               </span>
@@ -521,12 +573,4 @@ function KeyHints({ room }: { room: Room }) {
   );
 }
 
-const Keys = ({ names }: { names: string[] }) => (
-  <>
-    {names.map((name, i) => (
-      <kbd key={i} className="mr-1 inline-block bg-gray-700 px-1.5 py-0.5 text-white">
-        {name}
-      </kbd>
-    ))}
-  </>
-);
+

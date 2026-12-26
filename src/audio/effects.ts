@@ -45,11 +45,18 @@ const TONES: Partial<Record<SfxName, Tone>> = {
   airstrikeConfirm: { wave: 'sine', from: 1500, volume: 0.2, length: 0.1 }, // followed by a whoosh
   placeC4: { wave: 'square', steps: [[1400, 0], [1900, 0.05]], volume: 0.06, length: 0.1 },
   ringing: { wave: 'sine', from: 3400, volume: 0.07, length: 3 },
+  hurt: { wave: 'square', from: 220, to: 90, volume: 0.2, length: 0.12 },
+  buy: { wave: 'triangle', steps: [[1318.5, 0], [1975.5, 0.07]], volume: 0.2, length: 0.22 },
+  beep: { wave: 'square', from: 2093, volume: 0.09, length: 0.09 },
+  planted: { wave: 'square', steps: [[880, 0], [880, 0.12], [1318.5, 0.24], [1318.5, 0.36]], volume: 0.16, length: 0.6 },
+  defused: { wave: 'triangle', steps: [[1046.5, 0], [783.99, 0.12], [1046.5, 0.24], [1568, 0.36]], volume: 0.3, length: 0.8 },
 };
 
 const BURSTS: Partial<Record<SfxName, Burst>> = {
   explosion: { length: 0.8, volume: 0.5, filter: 'lowpass', from: 1000, to: 100 },
   shootGun: { length: 0.1, volume: 0.3 },
+  shootRifle: { length: 0.07, volume: 0.26, filter: 'lowpass', from: 5200, to: 1800 },
+  smoke: { length: 1.1, volume: 0.22, filter: 'highpass', from: 2400, to: 900 },
   weaponEmpty: { length: 0.05, volume: 0.2, filter: 'bandpass', from: 4000 },
   throw: { length: 0.22, volume: 0.25, filter: 'bandpass', from: 500, to: 1800 },
   flashbang: { length: 0.45, volume: 0.4, filter: 'highpass', from: 700 },
