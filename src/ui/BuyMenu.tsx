@@ -310,16 +310,18 @@ function Shop({ player }: { player: number }) {
 
 // --- Bomb plant mode ------------------------------------------------------------------
 
-/** Four next to each other, or on a phone held upright three rows. */
+/** Next to each other, or in rows on a phone held upright. */
 const SHELVES = [
   { name: 'Guns, slot 2', items: [RIFLE, WEAPON.rocket], place: 'col-span-2 @2xl:col-span-1' },
-  { name: 'Slot 3', items: [WEAPON.c4], place: '' },
-  { name: 'Grenades, slot 4', items: WARES.map(({ item }) => item).slice(3, 6), place: 'order-1 col-span-2 @2xl:order-none @2xl:col-span-1' },
+  { name: 'Slot 3', items: [WEAPON.satchel], place: '' },
+  { name: 'Grenades, slot 4', items: WARES.map(({ item }) => item).slice(3, 6), place: 'order-1 col-span-full @2xl:order-none @2xl:col-span-1' },
   { name: 'Gear', items: [KIT], place: '' },
 ];
 
-const WHY_NOT: Record<Refusal, string> = {
-  side: 'Only counter-terrorists need this.',
+/** Whatever only the other side can buy is not shown at all. */
+type Reason = Exclude<Refusal, 'side'>;
+
+const WHY_NOT: Record<Reason, string> = {
   screen: 'Only when everybody has a screen of their own.',
   full: 'You have as much of it as you can carry.',
   time: 'Buy time is over.',
@@ -352,14 +354,14 @@ function useBuyers(session: Session) {
 function Market({ session, player }: { session: Session; player: number }) {
   const { mine, countdown } = useBuyers(session);
   const [seen, setSeen] = useState<Ware | null>(null);
-  const [refused, setRefused] = useState<Refusal | null>(null);
+  const [refused, setRefused] = useState<Reason | null>(null);
   const p = mine[player];
 
   const buy = (nth: number) => {
     const ware = WARES[nth];
-    if (!ware || !p) return;
+    const why = p?.wares[nth] ?? null;
+    if (!ware || !p || why === 'side') return;
     setSeen(ware);
-    const why = p.wares[nth] ?? null;
     setRefused(why);
     if (why) return;
     app.buy(player, ware.item);
@@ -374,6 +376,8 @@ function Market({ session, player }: { session: Session; player: number }) {
   });
   if (!p) return null;
   const closed = p.wares.find((why) => why === 'time' || why === 'place');
+  const isForUs = (item: number) => p.wares[WARES.findIndex((ware) => ware.item === item)] !== 'side';
+  const shelves = SHELVES.filter(({ items }) => items.some(isForUs));
 
   return (
     <div className="@container border-4 border-gray-700 bg-gray-900 p-2.5 sm:p-4 short:p-2">
@@ -410,8 +414,8 @@ function Market({ session, player }: { session: Session; player: number }) {
         </Button>
       </div>
 
-      <div className="grid grid-cols-2 gap-2.5 @2xl:grid-cols-[2fr_1fr_3fr_1fr] short:gap-1.5">
-        {SHELVES.map(({ name, items, place }) => (
+      <div className={`grid gap-2.5 short:gap-1.5 ${shelves.length > 3 ? 'grid-cols-2 @2xl:grid-cols-[2fr_1fr_3fr_1fr]' : 'grid-cols-3 @2xl:grid-cols-[2fr_1fr_3fr]'}`}>
+        {shelves.map(({ name, items, place }) => (
           <section key={name} aria-label={name} className={`bg-gray-950/60 p-1.5 short:p-1 ${place}`}>
             <h3 className="mb-1.5 px-1 text-[10px] text-gray-400 short:mb-1">{name}</h3>
             <div className="grid gap-1.5 short:gap-1" style={{ gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }}>

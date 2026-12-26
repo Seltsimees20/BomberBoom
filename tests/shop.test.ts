@@ -8,7 +8,7 @@ import { BTN_FIRE, BTN_NEXT, BTN_PREV, BTN_SECOND, BTN_TAKE, btnWeapon, type Wor
 import { at, mapIndex, of, place, rules, run } from './helpers';
 
 const USUAL = DEFAULT_ORDER.slice(0, LOADOUT_SIZE);
-const [BOMB, GUN, ROCKET, C4, TELEPORT, CARPET, FORTIFY] = DEFAULT_ORDER;
+const [BOMB, GUN, ROCKET, SATCHEL, TELEPORT, CARPET, FORTIFY] = DEFAULT_ORDER;
 const { kamikaze: KAMIKAZE, implosion: IMPLOSION, flashbang: FLASH, airstrike: STRIKE } = WEAPON;
 const start = (players = 2, mode = 'Normal', options: GameOptions = {}) =>
   createWorld(mapIndex('Empty Box'), rules(mode), Array.from({ length: players }, (_, i) => ({ name: `P${i}` })), 1, options);
@@ -24,9 +24,9 @@ describe('the buy menu', () => {
 
   it('lets two weapons trade places, whether both of them are carried or only one', () => {
     const out = trade(DEFAULT_ORDER, ROCKET, KAMIKAZE);
-    expect(out.slice(0, 6)).toEqual([BOMB, GUN, KAMIKAZE, C4, TELEPORT, CARPET]);
+    expect(out.slice(0, 6)).toEqual([BOMB, GUN, KAMIKAZE, SATCHEL, TELEPORT, CARPET]);
     expect(trade(out, KAMIKAZE, ROCKET)).toEqual(DEFAULT_ORDER);
-    expect(trade(DEFAULT_ORDER, CARPET, GUN).slice(0, 6)).toEqual([BOMB, CARPET, ROCKET, C4, TELEPORT, GUN]);
+    expect(trade(DEFAULT_ORDER, CARPET, GUN).slice(0, 6)).toEqual([BOMB, CARPET, ROCKET, SATCHEL, TELEPORT, GUN]);
   });
 
   it('gives you as many weapons as there are slots, and all of them if there is no limit', () => {
@@ -36,8 +36,8 @@ describe('the buy menu', () => {
     expect(loadout(WEAPONS.length)).toEqual(DEFAULT_ORDER);
     // A flashbang does nothing on a screen that everybody shares, so there the next weapon moves up.
     const order = trade(DEFAULT_ORDER, GUN, FLASH);
-    expect(loadout(6, true, order)).toEqual([BOMB, FLASH, ROCKET, C4, TELEPORT, CARPET]);
-    expect(loadout(6, false, order)).toEqual([BOMB, ROCKET, C4, TELEPORT, CARPET, FORTIFY]);
+    expect(loadout(6, true, order)).toEqual([BOMB, FLASH, ROCKET, SATCHEL, TELEPORT, CARPET]);
+    expect(loadout(6, false, order)).toEqual([BOMB, ROCKET, SATCHEL, TELEPORT, CARPET, FORTIFY]);
     expect(loadout(WEAPONS.length, false)).toHaveLength(WEAPONS.length - 1);
   });
 
@@ -130,10 +130,10 @@ describe('the airstrike', () => {
     expect([hard.players[0].loadout, hard.players[0].ammo[STRIKE]]).toEqual([[BOMB, null, null, null, null, STRIKE], 1]);
 
     const full = start(2);
-    const p = Object.assign(place(full, 0, 5, 5), { weapon: C4 });
+    const p = Object.assign(place(full, 0, 5, 5), { weapon: SATCHEL });
     drop(full);
     run(full, 1);
-    expect(offerFor(full, p)).toEqual({ i: at(5, 5), kind: STRIKE, instead: C4 });
+    expect(offerFor(full, p)).toEqual({ i: at(5, 5), kind: STRIKE, instead: SATCHEL });
     run(full, 1, () => [BTN_TAKE]);
     expect([p.loadout, p.weapon, p.ammo[STRIKE]]).toEqual([[BOMB, GUN, ROCKET, STRIKE, TELEPORT, CARPET], STRIKE, 1]);
     // It stays when the loadout changes, and is not there any more in the next round.
@@ -162,9 +162,9 @@ describe('changing the loadout in a round', () => {
     expect([q.loadout, q.chosen]).toEqual([other.slice(0, 6), other.slice(0, 6)]);
     // Putting them in another order is always fine.
     changeLoadout(w, 1, trade(other, GUN, KAMIKAZE));
-    expect(q.loadout).toEqual([BOMB, KAMIKAZE, ROCKET, C4, TELEPORT, GUN]);
+    expect(q.loadout).toEqual([BOMB, KAMIKAZE, ROCKET, SATCHEL, TELEPORT, GUN]);
     changeLoadout(w, 1, trade(other, BOMB, KAMIKAZE)); // only the bomb never moves
-    expect(q.loadout).toEqual([BOMB, KAMIKAZE, GUN, ROCKET, C4, TELEPORT]);
+    expect(q.loadout).toEqual([BOMB, KAMIKAZE, GUN, ROCKET, SATCHEL, TELEPORT]);
     changeLoadout(w, 7, other); // nobody there
   });
 
@@ -202,9 +202,9 @@ describe('changing the loadout in a round', () => {
       changeLoadout(w, 0, order);
       expect([p.loadout, p.chosen, p.ammo[FORTIFY]]).toEqual([USUAL, USUAL, 0]);
       // Something else can still go, although the menu still has the carpet bomb in it.
-      changeLoadout(w, 0, trade(order, C4, KAMIKAZE));
+      changeLoadout(w, 0, trade(order, SATCHEL, KAMIKAZE));
       expect(p.loadout).toEqual([BOMB, GUN, ROCKET, KAMIKAZE, TELEPORT, CARPET]);
-      expect([p.ammo[ROCKET], p.ammo[KAMIKAZE], p.ammo[C4], p.ammo[FORTIFY]]).toEqual([1, 1, 0, 0]);
+      expect([p.ammo[ROCKET], p.ammo[KAMIKAZE], p.ammo[SATCHEL], p.ammo[FORTIFY]]).toEqual([1, 1, 0, 0]);
     }
     // Never running out means never used.
     const infinite = online('Infinite');
@@ -237,8 +237,8 @@ describe('changing the loadout in a round', () => {
   it('works with any number of slots', () => {
     const w = start(2, 'Normal', { slots: 3 });
     const p = place(w, 0, 5, 5);
-    changeLoadout(w, 0, trade(DEFAULT_ORDER, GUN, C4));
-    expect([p.loadout, p.weapon]).toEqual([[BOMB, C4, ROCKET], BOMB]);
+    changeLoadout(w, 0, trade(DEFAULT_ORDER, GUN, SATCHEL));
+    expect([p.loadout, p.weapon]).toEqual([[BOMB, SATCHEL, ROCKET], BOMB]);
     const all = start(1, 'Normal', { slots: WEAPONS.length, online: true });
     for (const [n, weapon] of [...DEFAULT_ORDER.entries()].slice(1)) {
       run(all, 1, () => [btnWeapon(n)]);
@@ -346,7 +346,7 @@ describe('taking things from the floor', () => {
     drop(w, FORTIFY);
     expect(offerFor(w, p)).toEqual({ i: HERE, kind: FORTIFY, instead: GUN });
     const events = take(w);
-    expect(p.loadout).toEqual([BOMB, FORTIFY, ROCKET, C4, TELEPORT, CARPET]);
+    expect(p.loadout).toEqual([BOMB, FORTIFY, ROCKET, SATCHEL, TELEPORT, CARPET]);
     expect([p.weapon, p.ammo[FORTIFY], p.ammo[GUN]]).toEqual([FORTIFY, 1, 0]);
     expect(floor(w)).toEqual([[HERE, GUN, 17]]);
     expect(of(events, 'item-').map((e) => e.slice(2))).toEqual([[0, HERE, FORTIFY, 1]]);
@@ -373,7 +373,7 @@ describe('taking things from the floor', () => {
       take(w);
       expect([p.loadout[slot], p.weapon, w.items]).toEqual([kind, hand, []]);
     }
-    expect(p.loadout).toEqual([BOMB, GUN, IMPLOSION, C4, FORTIFY, KAMIKAZE]);
+    expect(p.loadout).toEqual([BOMB, GUN, IMPLOSION, SATCHEL, FORTIFY, KAMIKAZE]);
   });
 
   it('never puts down the bomb: with that in your hand, the last slot is the one', () => {
@@ -383,13 +383,13 @@ describe('taking things from the floor', () => {
     drop(w, FORTIFY);
     expect(offerFor(w, p)).toEqual({ i: HERE, kind: FORTIFY, instead: CARPET });
     take(w);
-    expect([p.loadout, p.weapon, p.ammo[BOMB]]).toEqual([[BOMB, GUN, ROCKET, C4, TELEPORT, FORTIFY], BOMB, 1]);
+    expect([p.loadout, p.weapon, p.ammo[BOMB]]).toEqual([[BOMB, GUN, ROCKET, SATCHEL, TELEPORT, FORTIFY], BOMB, 1]);
     expect(floor(w)).toEqual([[HERE, CARPET, 1]]);
     // Used up ones go first here as well.
     p.ammo[ROCKET] = 0;
     expect(offerFor(w, p)).toEqual({ i: HERE, kind: CARPET, instead: null });
     take(w);
-    expect([p.loadout, p.weapon, w.items]).toEqual([[BOMB, GUN, CARPET, C4, TELEPORT, FORTIFY], BOMB, []]);
+    expect([p.loadout, p.weapon, w.items]).toEqual([[BOMB, GUN, CARPET, SATCHEL, TELEPORT, FORTIFY], BOMB, []]);
     // With just one slot there is only the bomb.
     const one = start(2, 'Normal', { slots: 1 });
     const q = at5(one);
@@ -491,17 +491,17 @@ describe('taking things from the floor', () => {
     }
   });
 
-  it('still sets off C4 that lies around after you have put the rest down', () => {
+  it('still sets off a satchel that lies around after you have put the rest down', () => {
     const w = start();
     const p = at5(w);
-    p.weapon = C4;
+    p.weapon = SATCHEL;
     run(w, 1, () => [BTN_FIRE]);
     place(w, 0, 15, 12);
     drop(w, FORTIFY);
     take(w);
-    expect(p.loadout).not.toContain(C4);
+    expect(p.loadout).not.toContain(SATCHEL);
     const events = run(w, 3, (t) => [t === 0 ? BTN_SECOND : 0]);
-    expect(of(events, 'blast').map((e) => e[1])).toEqual(['c4']);
+    expect(of(events, 'blast').map((e) => e[1])).toEqual(['satchel']);
   });
 
   it('cannot be used to get two for one in the buy menu', () => {
@@ -512,10 +512,10 @@ describe('taking things from the floor', () => {
     take(w);
     // The rocket lies on the floor, so there is nothing to trade in for it.
     changeLoadout(w, 0, trade(DEFAULT_ORDER, ROCKET, KAMIKAZE));
-    expect([p.loadout, p.ammo[KAMIKAZE], p.ammo[ROCKET]]).toEqual([[BOMB, GUN, FORTIFY, C4, TELEPORT, CARPET], 0, 0]);
-    // The C4 is still there. Trading it in for another carpet bomb leaves its slot empty.
-    changeLoadout(w, 0, trade(DEFAULT_ORDER, C4, FORTIFY));
-    expect([p.loadout, p.ammo[FORTIFY], p.ammo[C4]]).toEqual([[BOMB, GUN, null, FORTIFY, TELEPORT, CARPET], 2, 0]);
+    expect([p.loadout, p.ammo[KAMIKAZE], p.ammo[ROCKET]]).toEqual([[BOMB, GUN, FORTIFY, SATCHEL, TELEPORT, CARPET], 0, 0]);
+    // The satchels are still there. Trading it in for another carpet bomb leaves its slot empty.
+    changeLoadout(w, 0, trade(DEFAULT_ORDER, SATCHEL, FORTIFY));
+    expect([p.loadout, p.ammo[FORTIFY], p.ammo[SATCHEL]]).toEqual([[BOMB, GUN, null, FORTIFY, TELEPORT, CARPET], 2, 0]);
     // And then the rocket is picked up by walking, into its own place.
     run(w, 1);
     expect([p.loadout[2], p.ammo[ROCKET], w.items]).toEqual([ROCKET, 2, []]);

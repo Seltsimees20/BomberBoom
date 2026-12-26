@@ -90,7 +90,7 @@ describe('the crosshair of weapons that shoot straight ahead', () => {
     const w = world(2);
     Object.assign(place(w, 0, 1, 5, 3), { weapon: WEAPON.gun });
     expect(look(w)).toEqual({ x: 0, y: 5 });
-    for (const weapon of [WEAPON.bomb, WEAPON.airstrike, WEAPON.fortify, WEAPON.teleport, WEAPON.implosion, WEAPON.kamikaze, WEAPON.c4, WEAPON.flashbang]) {
+    for (const weapon of [WEAPON.bomb, WEAPON.airstrike, WEAPON.fortify, WEAPON.teleport, WEAPON.implosion, WEAPON.kamikaze, WEAPON.satchel, WEAPON.flashbang]) {
       w.players[0].weapon = weapon;
       expect(look(w)).toBeNull();
     }
@@ -103,7 +103,7 @@ describe('the crosshair of weapons that shoot straight ahead', () => {
     expect(look(w)).toEqual({ x: GRID_W - 2, y: 5 });
   });
 
-  it('stops at C4 of your own side, but does not give away that of your enemies', () => {
+  it('stops at a satchel of your own side, but does not give away those of your enemies', () => {
     const w = world(4, { teams: 2 });
     Object.assign(place(w, 0, 3, 5, RIGHT), { weapon: WEAPON.gun });
     for (const slot of [1, 2, 3]) place(w, slot, 20, 12);

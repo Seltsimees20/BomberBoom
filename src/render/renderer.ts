@@ -2,9 +2,9 @@
 // repainted where a tile changed, so a full board with 8 players stays smooth.
 
 import { AIRSTRIKE_RADIUS, BOMB_FUSE, FORT_RADIUS, FORT_WALL, GRID_H, GRID_W, INFINITE, ITEM_FLAME, TPS, VORTEX_RADIUS, WEAPON, WEAPONS } from '../game/constants';
-import { COUNTER, FRAG, FRAG_RADIUS, RIFLE, SMOKE, SMOKE_RADIUS, TERRORISTS, armName, isThrown, ticksFor } from '../game/plant';
+import { COUNTER, FRAG, FRAG_RADIUS, RIFLE, SMOKE, SMOKE_RADIUS, TERRORISTS, armName, isThrown, partsOf, ticksFor } from '../game/plant';
 import { BIG_MAPS, Zone, type BigMap, type Colors } from '../game/sites';
-import { DX, DY, FLOOR, ShotKind, StrikeKind, WALL, columnOf, hpOf, isBrick, isFort, rowOf, tileAt, type BlastKind, type Board, type GameEvent, type Point } from '../game/types';
+import { DX, DY, FLOOR, ShotKind, StrikeKind, WALL, columnOf, hpOf, isBrick, isFort, rowOf, tileAt, type BlastKind, type Board, type Burst, type GameEvent, type Point } from '../game/types';
 import type { Frame, FramePlayer } from '../play/session';
 import { blinded, inView, type View } from '../play/sight';
 import { FACE, HOT_BOMB, ICONS, SPRITES, angleOf, dataUrl, playerSvg } from './sprites';
@@ -148,18 +148,24 @@ export function paintTile(ctx: CanvasRenderingContext2D, x: number, y: number, t
   ctx.stroke();
 }
 
+/** A square explosion in pieces that are as big as a tile. */
+function squaresOf({ x, y, reach }: Burst) {
+  const steps = Array.from({ length: 2 * reach + 1 }, (_, n) => n - reach);
+  return steps.flatMap((dy) => steps.flatMap((dx) => partsOf({ x: x + dx, y: y + dy, reach: 0, isCross: false })));
+}
+
 /** Fire colours from the outside in. */
 const FIRE: Record<BlastKind, [edge: string, middle: string, core: string]> = {
   bomb: ['#ea580c', '#facc15', '#fffbeb'],
   rocket: ['#b91c1c', '#f97316', '#fde68a'],
   air: ['#7f1d1d', '#dc2626', '#fca5a5'],
   kamikaze: ['#be123c', '#fb923c', '#ffffff'],
-  c4: ['#9a3412', '#fb923c', '#fef3c7'],
+  satchel: ['#9a3412', '#fb923c', '#fef3c7'],
   frag: ['#b45309', '#f59e0b', '#fef9c3'],
-  dynamite: ['#7f1d1d', '#f97316', '#ffffff'],
+  c4: ['#7f1d1d', '#f97316', '#ffffff'],
 };
 /** How much each of them shakes the board. */
-const SHAKES: Record<BlastKind, number> = { bomb: 0.3, rocket: 0.55, air: 0.8, kamikaze: 1, c4: 0.5, frag: 0.45, dynamite: 1 };
+const SHAKES: Record<BlastKind, number> = { bomb: 0.3, rocket: 0.55, air: 0.8, kamikaze: 1, satchel: 0.5, frag: 0.45, c4: 1 };
 
 const spots = new Map<BigMap, { name: 'A' | 'B'; x: number; y: number }[]>();
 /** In each bombsite the free place of 3 x 3 tiles that is closest to its middle. */
@@ -312,10 +318,12 @@ export class Renderer {
         this.scatter(columnOf(frame, e[1]), rowOf(frame, e[1]), colors, 5, 5, 0.11, 0.45);
         break;
       }
-      case 'blast':
-        if (this.isNear(columnOf(frame, e[2][0]), rowOf(frame, e[2][0]))) this.shake = Math.min(1, this.shake + SHAKES[e[1]]);
-        this.scatter(columnOf(frame, e[2][0]), rowOf(frame, e[2][0]), ['#fde047', '#f97316'], 6, 7, 0.07, 0.5);
+      case 'blast': {
+        const [, kind, [i], , { x, y } = { x: columnOf(frame, i), y: rowOf(frame, i) }] = e;
+        if (this.isNear(x, y)) this.shake = Math.min(1, this.shake + SHAKES[kind]);
+        this.scatter(x, y, ['#fde047', '#f97316'], 6, 7, 0.07, 0.5);
         break;
+      }
       case 'hurt':
         this.scatter(e[3], e[4], ['#ef4444', '#fca5a5', '#fff'], 8, 5, 0.09, 0.45);
         break;
@@ -417,7 +425,7 @@ export class Renderer {
     if (big) this.paintLetters(big);
     this.paintItems(frame);
     this.paintCharges(frame);
-    this.paintDynamite(frame);
+    this.paintC4(frame);
     this.paintBombs(frame);
     this.paintVortexes(frame);
     this.paintShots(frame);
@@ -502,10 +510,10 @@ export class Renderer {
   }
 
   /** On the floor, planted, or with the terrorist who has it. The others do not get to know who that is. */
-  private paintDynamite({ plant, players }: Frame) {
+  private paintC4({ plant, players }: Frame) {
     if (!plant || plant.isOver) return;
     const { ctx, t } = this;
-    const picture = this.sprite('dynamite', SPRITES.dynamite, 0.9);
+    const picture = this.sprite('c4', SPRITES.c4, 0.9);
     if (plant.carrier !== null) return;
     const { x, y } = plant;
     const isPlanted = plant.end !== null;
@@ -525,7 +533,7 @@ export class Renderer {
     this.rim(x, y, `rgba(239,68,68,${0.8 - beat * 2.4})`, 0.5 + beat * 3);
   }
 
-  /** How long ago the dynamite has beeped, in seconds. */
+  /** How long ago the C4 has beeped, in seconds. */
   beat = Infinity;
 
   /** Whoever is in there cannot be seen, only our own players. */
@@ -588,15 +596,15 @@ export class Renderer {
     ctx.globalAlpha = 1;
   }
 
-  /** Where the bombsites and the dynamite are, if they are out of sight. And how far the defusing is. */
+  /** Where the bombsites are, if they are out of sight. The C4 has no sign: whoever does not see it has to look
+   *  for it. And how far the defusing is. */
   private paintSigns(frame: Frame, { middles }: BigMap) {
     const { plant, players } = frame;
     if (!plant) return;
     const mine = players.filter((p) => p.mine);
     const isPlanted = plant.end !== null && !plant.isOver;
-    const isLying = plant.end === null && plant.carrier === null;
-    if (isPlanted || (isLying && !mine.some((p) => p.team === COUNTER))) this.sign(plant, null, isPlanted ? '#dc2626' : '#d97706');
-    if (!plant.isOver && !isPlanted) for (const { name, x, y } of middles) this.sign({ x, y }, name, LETTERS[name]);
+    if (!plant.isOver) for (const site of middles) this.sign(site);
+    if (isPlanted && !isHidden(frame, plant)) this.countdown(frame, plant, Math.max(0, Math.ceil((plant.end! - frame.tick) / TPS)));
 
     for (const p of players) {
       const { soldier } = p;
@@ -607,8 +615,17 @@ export class Renderer {
     }
   }
 
-  /** At the edge of the picture, pointing at something that is further out. */
-  private sign({ x, y }: Point, letter: string | null, color: string) {
+  /** The seconds that are left, above the C4. If somebody is right there, above their head. */
+  private countdown({ players }: Frame, { x, y }: Point, seconds: number) {
+    const { t } = this;
+    const { left, top, right, bottom } = this.edges;
+    if (x < left - 0.7 || x > right - 0.3 || y < top - 0.7 || y > bottom) return; // out of sight
+    const isCovered = players.some((p) => p.alive && Math.abs(p.x - x) < 1.1 && Math.abs(p.y - y + 0.3) < 1);
+    this.caption(`${seconds}`, (x + 0.5) * t, (y - (isCovered ? 1.05 : 0.22)) * t, Math.round(t * 0.42), seconds <= 10 ? '#f87171' : '#fff');
+  }
+
+  /** At the edge of the picture, pointing at a bombsite that is further out. */
+  private sign({ name, x, y }: BigMap['middles'][number]) {
     const { ctx, t } = this;
     const { left, top, right, bottom } = this.edges;
     const zoom = this.view.width / this.cols;
@@ -624,8 +641,8 @@ export class Renderer {
     ctx.save();
     ctx.translate((at.x + 0.5) * t, (at.y + 0.5) * t);
     ctx.scale(zoom, zoom);
-    ctx.globalAlpha = letter ? 0.85 : 1;
-    ctx.fillStyle = color;
+    ctx.globalAlpha = 0.85;
+    ctx.fillStyle = LETTERS[name];
     ctx.strokeStyle = '#0b0f17';
     ctx.lineWidth = Math.max(1.5, t * 0.06);
     ctx.save();
@@ -642,16 +659,11 @@ export class Renderer {
     ctx.arc(0, 0, t * 0.52, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-    if (letter) {
-      ctx.font = `${Math.round(t * 0.5)}px ${FONT}`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = '#fff';
-      ctx.fillText(letter, t * 0.03, t * 0.04);
-    } else {
-      const picture = this.sprite('dynamite', SPRITES.dynamite, 0.66);
-      if (picture) ctx.drawImage(picture, -picture.width / 2, -picture.height / 2);
-    }
+    ctx.font = `${Math.round(t * 0.5)}px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#fff';
+    ctx.fillText(name, t * 0.03, t * 0.04);
     ctx.restore();
   }
 
@@ -700,18 +712,18 @@ export class Renderer {
     }
   }
 
-  /** C4 is meant to be overlooked. Only your own, and that of your team, is easy to find again. */
+  /** Satchels are meant to be overlooked. Only your own, and those of your team, are easy to find again. */
   private paintCharges(frame: Frame) {
     const { ctx, t } = this;
     const mine = frame.players.filter((p) => p.mine);
-    const picture = this.sprite('c4', SPRITES.c4, 0.8);
+    const picture = this.sprite('satchel', SPRITES.satchel, 0.8);
     for (const c of frame.charges) {
       const isOurs = mine.length > 0 && mine.every((p) => p.team === frame.players[c.owner]?.team);
       this.put(picture, c.x, c.y, { alpha: isOurs ? 0.7 : 0.13 });
       if (!isOurs || Math.floor(this.seconds * 2) % 2) continue;
       ctx.fillStyle = '#f87171';
       ctx.beginPath();
-      ctx.arc((c.x + 0.44) * t, (c.y + 0.61) * t, t * 0.06, 0, Math.PI * 2);
+      ctx.arc((c.x + 0.705) * t, (c.y + 0.71) * t, t * 0.06, 0, Math.PI * 2);
       ctx.fill();
     }
   }
@@ -814,7 +826,8 @@ export class Renderer {
     }
   }
 
-  /** Fire fills its tiles, joins up with its neighbours, then thins out and fades. */
+  /** Fire fills its tiles, joins up with its neighbours, then thins out and fades. If it comes from between two
+   *  tiles, it is not in line with them, and only cut off where something has stopped it. */
   private paintBlasts(frame: Frame) {
     const { ctx, t } = this;
     const rect = (x0: number, y0: number, x1: number, y1: number) => {
@@ -826,13 +839,25 @@ export class Renderer {
       const burning = new Set(b.tiles);
       const thin = 0.03 + 0.42 * b.age ** 1.6;
       const beam = b.kind === 'bomb';
+      const { burst } = b;
+      ctx.save();
       ctx.globalAlpha = b.age < 0.4 ? 1 : 1 - (b.age - 0.4) / 0.6;
+      if (burst) {
+        ctx.beginPath();
+        for (const i of b.tiles) ctx.rect(columnOf(frame, i) * t, rowOf(frame, i) * t, t, t);
+        ctx.clip();
+      }
       FIRE[b.kind].forEach((color, layer) => {
         const inset = thin + layer * (0.14 + 0.05 * b.age);
         if (inset >= 0.5) return;
         ctx.fillStyle = color;
         // In a wide blast the inner fire stays in separate tiles, or it would be one flat block.
         const joined = beam || layer === 0;
+        if (burst) {
+          const parts = joined ? partsOf(burst) : squaresOf(burst);
+          for (const [left, top, right, bottom] of parts) rect(left + 0.5 + inset, top + 0.5 + inset, right + 0.5 - inset, bottom + 0.5 - inset);
+          return;
+        }
         for (const i of b.tiles) {
           const x = columnOf(frame, i);
           const y = rowOf(frame, i);
@@ -846,8 +871,8 @@ export class Renderer {
           } else rect(x + left, y + up, x + 1 - right, y + 1 - down);
         }
       });
+      ctx.restore();
     }
-    ctx.globalAlpha = 1;
   }
 
   private paintPlayer(p: FramePlayer, alpha = 1) {
@@ -886,7 +911,7 @@ export class Renderer {
       if (p.isSafe) this.rim(p.x, p.y, 'rgba(255,255,255,.75)', 0.62);
       const isFriend = mine.length === 0 || mine.some((q) => q.team === p.team);
       if (frame.plant?.carrier === p.slot && p.team === TERRORISTS && isFriend) {
-        this.put(this.sprite('dynamite', SPRITES.dynamite, 0.45), p.x + 0.34, p.y + 0.3);
+        this.put(this.sprite('c4', SPRITES.c4, 0.45), p.x + 0.34, p.y + 0.3);
       }
       const { soldier } = p;
       if (soldier && (soldier.health < 100 || p.mine) && !isHidden(frame, p)) {

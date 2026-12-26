@@ -356,9 +356,9 @@ function fire(arena: Arena, p: Player, view: number, act: Actions) {
     }
   } else if (p.weapon === WEAPON.kamikaze) {
     act.kamikaze(gx, gy);
-  } else if (p.weapon === WEAPON.c4) {
+  } else if (p.weapon === WEAPON.satchel) {
     if (arena.charges.some((c) => c.owner === p.slot && c.x === gx && c.y === gy)) return;
-    act.sfx('placeC4');
+    act.sfx('placeSatchel');
     act.charge(gx, gy);
   } else {
     act.sfx(p.weapon === WEAPON.gun ? 'shootGun' : 'shootRocket');

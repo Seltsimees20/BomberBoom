@@ -135,7 +135,7 @@ export interface Bomb {
   chain?: number;
 }
 
-/** C4 on the floor. Everybody can walk over it. */
+/** A satchel on the floor. Everybody can walk over it. */
 export interface Charge {
   id: number;
   x: number;
@@ -218,9 +218,9 @@ export interface Smoke {
   t1: number;
 }
 
-/** The dynamite of bomb plant mode, and what else is only there. */
+/** The C4 of bomb plant mode, and what else is only there. */
 export interface Plant {
-  /** Who has the dynamite. Null: it lies at x, y. */
+  /** Who has the C4. Null: it lies at x, y. */
   carrier: number | null;
   x: number;
   y: number;
@@ -233,7 +233,16 @@ export interface Plant {
   smokes: Smoke[];
 }
 
-export type BlastKind = 'bomb' | 'rocket' | 'air' | 'kamikaze' | 'c4' | 'frag' | 'dynamite';
+export type BlastKind = 'bomb' | 'rocket' | 'air' | 'kamikaze' | 'satchel' | 'frag' | 'c4';
+
+/** An explosion that begins anywhere, also between two tiles, see plant.ts. */
+export interface Burst extends Point {
+  /** So many tiles in every direction, and half a tile more. */
+  reach: number;
+  /** It only goes up, down, left and right. Otherwise it is a square. */
+  isCross: boolean;
+}
+
 export type DeathCause = BlastKind | 'gun' | 'rifle' | 'left';
 /** How a round of bomb plant mode ended. */
 export type Ending = 'dead' | 'time' | 'exploded' | 'defused';
@@ -242,6 +251,7 @@ export type Ending = 'dead' | 'time' | 'exploded' | 'defused';
 export interface Hazard {
   tick: number;
   tiles: Set<number>;
+  burst?: Burst;
   by: number;
   cause: DeathCause;
   /** See Bomb. */
@@ -256,8 +266,8 @@ export type GameEvent =
   | [type: 'hot', id: number, fuse: number]
   | [type: 'rest', id: number, x: number, y: number]
   | [type: 'bomb-', id: number]
-  | [type: 'c4', id: number, x: number, y: number, owner: number]
-  | [type: 'c4-', id: number]
+  | [type: 'satchel', id: number, x: number, y: number, owner: number]
+  | [type: 'satchel-', id: number]
   | [type: 'shot', id: number, kind: ShotKind, x: number, y: number, dir: Dir, owner: number, angle?: number]
   | [type: 'shot-', id: number]
   | [type: 'strike', strike: Strike]
@@ -267,7 +277,7 @@ export type GameEvent =
   | [type: 'vortex', vortex: Vortex]
   /** A flashbang went off. Who is blinded is up to each screen, see sight.ts. */
   | [type: 'flash', x: number, y: number, by: number]
-  | [type: 'blast', kind: BlastKind, tiles: number[], by: number]
+  | [type: 'blast', kind: BlastKind, tiles: number[], by: number, burst?: Burst]
   | [type: 'item', id: number, i: number, kind: number, n: number]
   /** Whoever picked it up. -1: nobody, a blast destroyed it. */
   | [type: 'item-', id: number, slot: number, i: number, kind: number, n: number]
@@ -281,8 +291,8 @@ export type GameEvent =
   | [type: 'smoke', smoke: Smoke]
   | [type: 'planted', slot: number, x: number, y: number]
   | [type: 'defused', slot: number]
-  /** The dynamite has fallen down, or somebody has picked it up. */
-  | [type: 'dynamite', slot: number | null, x: number, y: number]
+  /** The C4 has fallen down, or somebody has picked it up. */
+  | [type: 'c4', slot: number | null, x: number, y: number]
   /** Somebody has bought this. */
   | [type: 'bought', slot: number, item: number];
 

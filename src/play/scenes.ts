@@ -227,7 +227,7 @@ const swap: Scene = {
   cast: [
     {
       name: 'You',
-      has: { bomb: 1, gun: 25, c4: 2, teleport: 1, carpet: 1, blocklayer: 1 },
+      has: { bomb: 1, gun: 25, satchel: 2, teleport: 1, carpet: 1, blocklayer: 1 },
       *script(s) {
         s.hold = btnLook(4);
         s.say('Of what you carry you pick up everything', 'walk');
@@ -518,12 +518,12 @@ const kamikaze: Scene = {
   ],
 };
 
-const c4: Scene = {
+const satchel: Scene = {
   rows: draw(WIDE, [6, 5, '1'], [14, 5, '2'], [5, 3, '++++'], [5, 7, '++++']),
   cast: [
     {
       name: 'You',
-      has: { c4: 1 },
+      has: { satchel: 1 },
       *script(s) {
         s.say('Put it down. The others can hardly see it', 'fire');
         yield* wait(0.6);
@@ -587,8 +587,8 @@ const last: Scene = {
     '#3++  ++++  ++ 4#',
     '#################',
   ],
-  cast: [1, 2, 1, 2].map((bot, i) => ({ name: ['Blue', 'Red', 'Green', 'Orange'][i], bot, has: { bomb: 2, gun: 25, rocket: 1, c4: 1 }, flame: 2 })),
-  drops: ['bomb', 'gun', 'rocket', 'c4', 'flame'],
+  cast: [1, 2, 1, 2].map((bot, i) => ({ name: ['Blue', 'Red', 'Green', 'Orange'][i], bot, has: { bomb: 2, gun: 25, rocket: 1, satchel: 1 }, flame: 2 })),
+  drops: ['bomb', 'gun', 'rocket', 'satchel', 'flame'],
 };
 
 const wipeout: Scene = {
@@ -682,7 +682,7 @@ const planting: Scene = {
       outfit: { ...bareOutfit(800), gun: RIFLE },
       *script(s) {
         const [home, site, away] = [spot(16, 3), spot(6, 5), spot(-8, 8)];
-        s.say('You have the dynamite. Take it to bombsite A or B', 'walk');
+        s.say('You have the C4. Take it to bombsite A or B', 'walk');
         yield* stay(s, 0.6, home);
         yield* stroll(s, site, home);
         s.say('Hold the key for 3 seconds to plant it', 'use');
@@ -746,7 +746,7 @@ const defusing: Scene = {
 
 export const SCENES = {
   bomb, chain, hit, swap, move, last, wipeout, planting, defusing,
-  gun, rocket, blockbuster, blocklayer, carpet, airstrike, fortify, teleport, implosion, kamikaze, c4, flashbang,
+  gun, rocket, blockbuster, blocklayer, carpet, airstrike, fortify, teleport, implosion, kamikaze, satchel, flashbang,
 };
 export type SceneName = keyof typeof SCENES;
 

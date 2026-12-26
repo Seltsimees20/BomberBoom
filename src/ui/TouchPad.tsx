@@ -1,5 +1,5 @@
 // Buttons for phones and tablets: a pad to move with, one to look and aim with, and in between
-// fire, switching weapons, setting off C4 and taking things.
+// fire, switching weapons, setting off satchels and taking things.
 
 import { useRef, type PointerEvent, type ReactNode } from 'react';
 import { app } from '../app/app';
@@ -18,8 +18,8 @@ type Way = 'up' | 'down' | 'left' | 'right';
 interface FireButtonsProps {
   /** Side by side, to save height. */
   flat?: boolean;
-  /** There is C4 to set off, or to put down first. */
-  c4: boolean;
+  /** There is a satchel to set off, or to put down first. */
+  satchel: boolean;
   /** What lies here to be taken, if anything. Undefined: there never is, because everybody has everything. */
   offer?: number | null;
   /** Bomb plant mode: whether there is something to plant or to defuse here. */
@@ -27,7 +27,7 @@ interface FireButtonsProps {
 }
 
 /** Every button stays where it is, whether there is something to do for it or not: thumbs do not look. */
-export function FireButtons({ flat, c4, offer, job }: FireButtonsProps) {
+export function FireButtons({ flat, satchel, offer, job }: FireButtonsProps) {
   const small = flat ? 'h-[38px] w-8' : 'h-9 min-w-0 flex-1';
   const pairs = [
     <>
@@ -39,8 +39,8 @@ export function FireButtons({ flat, c4, offer, job }: FireButtonsProps) {
       </Press>
     </>,
     <>
-      <Press action="second" label="Set off C4" className={`grid place-items-center ${small} ${c4 ? '' : 'opacity-40'}`}>
-        <Icon name="c4" className="size-6" />
+      <Press action="second" label="Set off satchels" className={`grid place-items-center ${small} ${satchel ? '' : 'opacity-40'}`}>
+        <Icon name="satchel" className="size-6" />
       </Press>
       {offer !== undefined && (
         <Press
@@ -48,7 +48,7 @@ export function FireButtons({ flat, c4, offer, job }: FireButtonsProps) {
           label={job ? (job === 'plant' ? 'Plant' : 'Defuse') : offer === null ? 'Take' : `Take ${job === undefined ? WEAPONS[offer].name : armName(offer)}`}
           className={`grid place-items-center ${small} ${offer === null && !job ? 'opacity-40' : '!border-yellow-600 !bg-yellow-500'}`}
         >
-          {job ? <img src={dataUrl(SPRITES.dynamite)} alt="" className="size-6" /> : offer === null ? <Glyph name="take" className="size-4" /> : <Icon name={ICONS[offer]} className="size-6" />}
+          {job ? <img src={dataUrl(SPRITES.c4)} alt="" className="size-6" /> : offer === null ? <Glyph name="take" className="size-4" /> : <Icon name={ICONS[offer]} className="size-6" />}
         </Press>
       )}
     </>,

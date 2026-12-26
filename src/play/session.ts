@@ -4,7 +4,7 @@ import { BLAST_TICKS, DT, TPS, VORTEX_PULL } from '../game/constants';
 import type { LiveRules } from '../game/modes';
 import { ROUND_TICKS, siteName, type Job, type Refusal } from '../game/plant';
 import { stepLength, type Arena, type Offer } from '../game/player';
-import { BEFORE_START, type BlastKind, type Board, type Dir, type Ending, type GameEvent, type Item, type Plant, type Point, type ShotKind, type Soldier, type StrikeKind } from '../game/types';
+import { BEFORE_START, type BlastKind, type Board, type Burst, type Dir, type Ending, type GameEvent, type Item, type Plant, type Point, type ShotKind, type Soldier, type StrikeKind } from '../game/types';
 
 /** The crosshair of one of the players. */
 export interface Spot extends Point {
@@ -21,7 +21,7 @@ export interface Frame extends Board {
   shots: { kind: ShotKind; x: number; y: number; dir: Dir; angle?: number; flown?: number }[];
   strikes: { kind: StrikeKind; x: number; y: number; sx: number; sy: number; ex: number; ey: number; owner: number }[];
   vortexes: { x: number; y: number; left: number }[];
-  blasts: { kind: BlastKind; tiles: number[]; age: number }[];
+  blasts: { kind: BlastKind; tiles: number[]; burst?: Burst; age: number }[];
   players: FramePlayer[];
   friendlyFire: boolean;
   /** Whether everybody looks at this picture, see Room.party. Then it shows everybody's crosshair. */
@@ -80,7 +80,7 @@ export interface Hud {
   plant: HudPlant | null;
 }
 
-/** Bomb plant mode: the clock, and the dynamite. */
+/** Bomb plant mode: the clock, and the C4. */
 export interface HudPlant {
   /** Whole seconds: until the round is over, or until it goes off. */
   left: number;
@@ -112,7 +112,7 @@ export interface HudPlayer {
   chosen: number[];
   /** What the take key would do right now. */
   offer: Offer | null;
-  /** Whether they have C4 somewhere on the floor. */
+  /** Whether they have a satchel somewhere on the floor. */
   hasCharges: boolean;
   soldier: Pick<SeenSoldier, 'health' | 'money' | 'kit'> | null;
   /** What the interact button does here if it is held. */
@@ -153,7 +153,7 @@ export const frozen = (btn: number, isPlant: boolean) => (isPlant ? btn & BEFORE
 /** Team wipeout: the seconds until somebody is back, if they are waiting for it. */
 export const secondsUntil = (respawnAt: number, tick: number) => Math.max(0, Math.ceil((respawnAt - tick) / TPS));
 
-/** What is shown of the dynamite and the clock at this moment. */
+/** What is shown of the C4 and the clock at this moment. */
 export function showPlant(plant: Plant | null, map: number, tick: number, how: Ending | null): HudPlant | null {
   if (!plant) return null;
   const { carrier, end, isPractice, x, y } = plant;
@@ -263,16 +263,16 @@ export const between = (a: Point, b: Point, k: number): Point => ({ x: a.x + (b.
 
 /** Remembers blasts for as long as they are visible. */
 export class BlastList {
-  private list: { kind: BlastKind; tiles: number[]; t0: number }[] = [];
+  private list: { kind: BlastKind; tiles: number[]; burst?: Burst; t0: number }[] = [];
 
-  add(kind: BlastKind, tiles: number[], tick: number) {
-    this.list.push({ kind, tiles, t0: tick });
+  add([, kind, tiles, , burst]: GameEvent & ['blast', ...unknown[]], tick: number) {
+    this.list.push({ kind, tiles, burst, t0: tick });
   }
 
   visible(tick: number) {
     this.list = this.list.filter((b) => tick - b.t0 < BLAST_TICKS);
     return this.list
       .filter((b) => b.t0 <= tick)
-      .map((b) => ({ kind: b.kind, tiles: b.tiles, age: (tick - b.t0) / BLAST_TICKS }));
+      .map(({ kind, tiles, burst, t0 }) => ({ kind, tiles, burst, age: (tick - t0) / BLAST_TICKS }));
   }
 }

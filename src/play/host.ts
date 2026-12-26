@@ -270,7 +270,7 @@ export class HostSession implements Session {
     const forGuests = events.filter((e) => !isPrivate(e));
     if (forGuests.length > 0) for (const g of this.guests.values()) g.outbox.push([w.tick, forGuests]);
     for (const e of events) {
-      if (e[0] === 'blast') this.blasts.add(e[1], e[2], w.tick);
+      if (e[0] === 'blast') this.blasts.add(e, w.tick);
       if (isPrivate(e) && !this.options.mine.includes(e[2])) continue;
       this.options.onEvent(e);
       if (e[0] !== 'end') continue;
@@ -364,6 +364,6 @@ export class HostSession implements Session {
   }
 }
 
-const PRIVATE = ['weaponSwitch', 'weaponEmpty', 'placeC4'] as const;
+const PRIVATE = ['weaponSwitch', 'weaponEmpty', 'placeSatchel'] as const;
 /** Sounds that only matter to the person pressing the keys, or are nobody else's business. */
 const isPrivate = (e: GameEvent): e is ['sfx', (typeof PRIVATE)[number], number] => e[0] === 'sfx' && PRIVATE.some((name) => name === e[1]);

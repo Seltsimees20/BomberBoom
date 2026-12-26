@@ -125,7 +125,7 @@ describe('the films in the tutorial', () => {
       airstrike: [[1, 'air']],
       implosion: [[1, 'rocket'], [2, 'rocket']],
       kamikaze: [[0, 'kamikaze'], [1, 'kamikaze'], [2, 'kamikaze']],
-      c4: [[1, 'c4']],
+      satchel: [[1, 'satchel']],
     });
   });
 

@@ -156,7 +156,7 @@ export function Players({ room, me }: { room: Room; me: number }) {
       {!room.plant && <TeamPicker room={room} host={host} />}
       {game === 'wipeout' && (
         <p className="mb-3 text-[10px] leading-4 text-gray-300">
-          {`Whoever dies comes back after ${teams === 4 ? '5 seconds' : '5 to 10 seconds'}, as long as somebody from their team is still alive. When a whole team is dead at once, it is out.`}
+          {`Whoever dies comes back on a teammate after ${teams === 4 ? '5 seconds' : '5 to 10 seconds'}. When a whole team is dead at once, it is out.`}
         </p>
       )}
       {teams > 0 ? (
@@ -234,7 +234,7 @@ export function Players({ room, me }: { room: Room; me: number }) {
         <p className="mt-2 text-[10px] leading-4 text-gray-400">Click Easy, Normal or Hard to change how well a bot plays.</p>
       )}
       <div className="mt-3 flex gap-2 empty:hidden">
-        {!isTouch && (
+        {!isTouch && !room.plant && (
           <Button className="flex-[2] !px-2" disabled={mine.length >= MAX_LOCAL || !hasSpaceForPeople} onClick={() => app.addLocalPlayer()}>
             {hands.some((hand) => hand !== null) ? 'Add player' : 'Add player on this keyboard'}
           </Button>

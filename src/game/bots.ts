@@ -6,7 +6,7 @@
 // depends on its level.
 
 import {
-  AIRSTRIKE_RADIUS, BOMB_FUSE, BULLET_SPEED, C4_RADIUS, CHAIN_DELAY, CHAIN_REACTION, FLASH_TIME, INFINITE, ITEM_FLAME, LAYER_INTERVAL, PLANE_SPEED, ROCKET_RADIUS,
+  AIRSTRIKE_RADIUS, BOMB_FUSE, BULLET_SPEED, SATCHEL_RADIUS, CHAIN_DELAY, CHAIN_REACTION, FLASH_TIME, INFINITE, ITEM_FLAME, LAYER_INTERVAL, PLANE_SPEED, ROCKET_RADIUS,
   ROCKET_SPEED, TPS, VORTEX_RADIUS, WEAPON,
 } from './constants';
 import { crossTiles, kamikazeTiles, squareTiles } from './engine';
@@ -45,7 +45,7 @@ export interface Level {
 }
 
 const BASIC = [WEAPON.bomb, WEAPON.gun];
-const MORE = [...BASIC, WEAPON.rocket, WEAPON.c4, WEAPON.airstrike, WEAPON.carpet];
+const MORE = [...BASIC, WEAPON.rocket, WEAPON.satchel, WEAPON.airstrike, WEAPON.carpet];
 
 export const LEVELS: Level[] = [
   { name: 'Easy', patience: 12 * TPS, reaction: 48, careless: 0.12, pause: [80, 160], sight: 6, courage: 0.15, miss: 0, breath: Infinity, rest: 70, isSlow: true, isClever: false, weapons: BASIC },
@@ -58,7 +58,7 @@ export const LEVELS: Level[] = [
 
 /** What bots take along, the best first. They can do something with all of it. */
 export const BOT_ORDER = [
-  WEAPON.bomb, WEAPON.gun, WEAPON.rocket, WEAPON.c4, WEAPON.airstrike, WEAPON.carpet, WEAPON.teleport, WEAPON.implosion, WEAPON.kamikaze, WEAPON.flashbang, WEAPON.blockbuster,
+  WEAPON.bomb, WEAPON.gun, WEAPON.rocket, WEAPON.satchel, WEAPON.airstrike, WEAPON.carpet, WEAPON.teleport, WEAPON.implosion, WEAPON.kamikaze, WEAPON.flashbang, WEAPON.blockbuster,
   WEAPON.fortify, WEAPON.blocklayer,
 ];
 
@@ -233,10 +233,10 @@ export class Bot {
 
   private blasts(w: World, me: Player): Blast[] {
     const list: Blast[] = w.bombs.filter((b) => this.knows(w, b.id, b.owner)).map((b) => ({ x: b.x, y: b.y, time: b.fuse, range: b.range, isChain: true }));
-    // Its own C4 goes off as soon as it is out of the way. That of the others is hard to see.
+    // Its own satchels go off as soon as it is out of the way. Those of the others are hard to see.
     for (const c of w.charges) {
       if (c.owner !== this.slot && c.fuse === Infinity) continue;
-      list.push({ x: c.x, y: c.y, time: Math.min(c.fuse, 1.5 * TPS), radius: C4_RADIUS, isChain: true });
+      list.push({ x: c.x, y: c.y, time: Math.min(c.fuse, 1.5 * TPS), radius: SATCHEL_RADIUS, isChain: true });
     }
     for (const s of w.strikes) {
       if (s.kind !== StrikeKind.Plane || s.t1 <= w.tick || !this.knows(w, s.id, s.owner)) continue;
@@ -470,9 +470,9 @@ export class Bot {
     };
     const isMine = (p: Player) => !canHurt(w, this.slot, p.slot) || p.team === me.team;
 
-    // Its own C4: as soon as it is out of the way itself, and it is worth it.
+    // Its own satchel: as soon as it is out of the way itself, and it is worth it.
     const charges = w.charges.filter((c) => c.owner === this.slot && c.fuse === Infinity);
-    const isIn = (c: Point, p: Point) => Math.max(Math.abs(Math.round(p.x) - c.x), Math.abs(Math.round(p.y) - c.y)) <= C4_RADIUS;
+    const isIn = (c: Point, p: Point) => Math.max(Math.abs(Math.round(p.x) - c.x), Math.abs(Math.round(p.y) - c.y)) <= SATCHEL_RADIUS;
     if (charges.length > 0 && !charges.some((c) => isIn(c, me)) && !w.players.some((p) => p !== me && p.alive && isMine(p) && charges.some((c) => isIn(c, p)))) return BTN_SECOND;
 
     if (w.tick < this.ready) return 0;
@@ -549,20 +549,20 @@ export class Bot {
     return null;
   }
 
-  /** Bombs and C4, next to blocks and next to other players. */
+  /** Bombs and satchels, next to blocks and next to other players. */
   private layDown(w: World, me: Player, here: number, enemies: Player[], has: (weapon: number) => boolean, use: (weapon: number, more: number, isBig?: boolean) => number, isBrave: boolean, isRested: boolean, isFriendIn: (tiles: number[]) => boolean): number {
     const [x, y] = [columnOf(w, here), rowOf(w, here)];
     if (Math.abs(me.x - x) + Math.abs(me.y - y) > 0.35 || w.bombs.some((b) => tileAt(w, b.x, b.y) === here)) return 0;
     const cross = crossTiles(w, x, y, me.flame);
-    const square = squareTiles(w, x, y, C4_RADIUS);
+    const square = squareTiles(w, x, y, SATCHEL_RADIUS);
     const isReached = (tiles: number[]) => enemies.some((p) => tiles.includes(tileAt(w, p.x, p.y)));
     const bricks = (tiles: number[]) => tiles.filter((i) => isBrick(w.tiles[i])).length;
     const isDown = w.bombs.filter((b) => b.owner === this.slot).length;
     const isAtWork = this.goal === null || this.goal.path.length === 0;
 
-    if (has(WEAPON.c4) && w.charges.every((c) => c.owner !== this.slot) && ((isAtWork && bricks(square) >= 5) || (isBrave && isReached(square)))) {
-      const c4 = { x, y, time: 1.5 * TPS, radius: C4_RADIUS, isChain: true };
-      if (this.canPlace(w, me, here, [c4])) return this.after(w, use(WEAPON.c4, 0));
+    if (has(WEAPON.satchel) && w.charges.every((c) => c.owner !== this.slot) && ((isAtWork && bricks(square) >= 5) || (isBrave && isReached(square)))) {
+      const satchel = { x, y, time: 1.5 * TPS, radius: SATCHEL_RADIUS, isChain: true };
+      if (this.canPlace(w, me, here, [satchel])) return this.after(w, use(WEAPON.satchel, 0));
     }
     const isWorthIt = (isAtWork && bricks(cross) > 0) || (isReached(cross) && (isBrave || this.random() < this.level.courage / 12));
     if (has(WEAPON.bomb) && isDown < me.ammo[WEAPON.bomb] && isWorthIt && !isFriendIn(cross) && this.canPlace(w, me, here)) return this.after(w, use(WEAPON.bomb, 0));

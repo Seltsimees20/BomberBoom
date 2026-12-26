@@ -25,7 +25,7 @@ const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds
 export const canShop = ({ wares }: HudPlayer) => wares.some((why) => why === null || why === 'money');
 export const dollars = (amount: number) => `$${amount.toLocaleString('en-US')}`;
 
-export const Dynamite = ({ className = '' }: { className?: string }) => <img src={dataUrl(SPRITES.dynamite)} alt="Dynamite" draggable={false} className={className} />;
+export const C4Picture = ({ className = '' }: { className?: string }) => <img src={dataUrl(SPRITES.c4)} alt="C4" draggable={false} className={className} />;
 
 // --- In the lobby -----------------------------------------------------------------------
 
@@ -42,15 +42,15 @@ const GAMES: { game: GameKind; name: string; picture: ReactNode }[] = [
       </span>
     ),
   },
-  { game: 'plant', name: 'Bomb plant', picture: <img src={dataUrl(SPRITES.dynamite)} alt="" draggable={false} className="size-6" /> },
+  { game: 'plant', name: 'Bomb plant', picture: <img src={dataUrl(SPRITES.c4)} alt="" draggable={false} className="size-6" /> },
 ];
 export const gameName = (game: GameKind) => GAMES.find((other) => other.game === game)!.name;
 
-/** Only the host can change what is played. */
+/** Only the host can change what is played. Bomb plant is only there online. */
 export function GameBar({ room, host }: { room: Room; host: boolean }) {
   return (
     <div role="radiogroup" aria-label="Game" className="mb-5 flex gap-2">
-      {GAMES.map(({ game, name, picture }) => (
+      {GAMES.filter(({ game }) => game !== 'plant' || room.host).map(({ game, name, picture }) => (
         <button
           key={game}
           type="button"
@@ -170,13 +170,14 @@ export const PricePanel = () => (
 
 // --- During the game --------------------------------------------------------------------
 
-/** The score of the two sides with the clock in between, and who is still there. */
+/** The score of the two sides with the clock in between, and who is still there. Once the C4 is planted there is only a
+ *  picture of it: how long it takes from then on is written above the C4 itself. */
 export function PlantBar({ hud, tile }: { hud: Hud; tile: number }) {
   const { room } = useStore(app.state);
   const { plant, players } = hud;
   if (!plant) return null;
   const score = room?.plant?.match?.score;
-  const isPlanted = plant.site !== null && plant.how === null;
+  const isPlanted = plant.site !== null;
   const isUrgent = plant.left <= 10 && plant.how === null && hud.countdown === 0;
   const side = (team: number) => (
     <div className={`flex items-center gap-[.6em] ${team === COUNTER ? 'flex-row-reverse' : ''}`}>
@@ -201,9 +202,7 @@ export function PlantBar({ hud, tile }: { hud: Hud; tile: number }) {
       <div className="flex items-center gap-[.7em] bg-gray-950/85 px-[.8em] py-[.45em]">
         {side(TERRORISTS)}
         <span role="timer" className={`flex min-w-[4.6em] items-center justify-center gap-[.4em] text-[1.15em] ${isPlanted || isUrgent ? 'text-red-400' : 'text-white'}`}>
-          {isPlanted && <Dynamite className="size-[1.6em]" />}
-          {isPlanted && <span>{plant.site}</span>}
-          <span>{plant.isPractice && !isPlanted ? 'Practice' : clock(plant.left)}</span>
+          {isPlanted ? <C4Picture className="size-[1.8em]" /> : plant.isPractice ? 'Practice' : clock(plant.left)}
         </span>
         {side(COUNTER)}
       </div>
@@ -214,8 +213,8 @@ export function PlantBar({ hud, tile }: { hud: Hud; tile: number }) {
 const HOW: Record<Ending, (winner: number) => string> = {
   dead: (winner) => `All ${SIDES[1 - winner].name.toLowerCase()} are out`,
   time: () => 'The time is up',
-  exploded: () => 'The dynamite went off',
-  defused: () => 'The dynamite is defused',
+  exploded: () => 'The C4 went off',
+  defused: () => 'The C4 is defused',
 };
 
 /** Above everything, but out of the way: what to do in this round, and how it has ended. */
@@ -265,14 +264,14 @@ export function PlantNews({ hud, tile }: { hud: Hud; tile: number }) {
       <span className="text-[1.15em]">{isWaiting ? `Round ${match?.round ?? 1} starts in ${Math.ceil(countdown)}` : 'Go!'}</span>
       <span className="text-gray-200">
         {plant.isPractice
-          ? 'Try it out: plant the dynamite at A or B, and defuse it again'
+          ? 'Try it out: plant the C4 at A or B, and defuse it again'
           : isMixed
-            ? 'Terrorists plant the dynamite, counter-terrorists stop them'
+            ? 'Terrorists plant the C4, counter-terrorists stop them'
             : me.team === COUNTER
               ? 'Do not let them plant at A or B, or defuse it'
               : hasIt
-                ? 'You have the dynamite: plant it at A or B'
-                : 'Help to get the dynamite to A or B'}
+                ? 'You have the C4: plant it at A or B'
+                : 'Help to get the C4 to A or B'}
       </span>
     </Banner>
   );
@@ -302,7 +301,7 @@ export function Hints({ hud, tile }: { hud: Hud; tile: number }) {
       {lines.map(({ p, device, text, kind }) => (
         <li key={p.slot} className="flex items-center gap-[.7em] border-[.15em] bg-gray-950/90 px-[.7em] py-[.45em] leading-none text-white" style={{ borderColor: p.color }}>
           {device && !(isTouch && !device.pad) && <kbd className="bg-yellow-400 px-[.5em] py-[.35em] text-gray-950">{takeName(device)}</kbd>}
-          {kind === null ? <Dynamite className="size-[1.8em]" /> : <Icon name={ICONS[kind]} className="size-[1.8em]" />}
+          {kind === null ? <C4Picture className="size-[1.8em]" /> : <Icon name={ICONS[kind]} className="size-[1.8em]" />}
           {text}
         </li>
       ))}
@@ -323,7 +322,7 @@ export function PlantFeed({ players, tile }: { players: HudPlayer[]; tile: numbe
           ) : (
             <>
               {k.by >= 0 && k.by !== k.victim && name(k.by)}
-              {k.cause === 'dynamite' ? <Dynamite className="size-[1.7em]" /> : <Icon name={k.cause === 'air' ? 'airstrike' : k.cause} className="size-[1.7em]" />}
+              {k.cause === 'c4' ? <C4Picture className="size-[1.7em]" /> : <Icon name={k.cause === 'air' ? 'airstrike' : k.cause} className="size-[1.7em]" />}
               {name(k.victim)}
             </>
           )}
@@ -333,7 +332,7 @@ export function PlantFeed({ players, tile }: { players: HudPlayer[]; tile: numbe
   );
 }
 
-/** The whole map, small: the bombsites, our own people, and the dynamite as far as we know where it is. */
+/** The whole map, small: the bombsites, our own people, and the C4 as far as we know where it is. */
 export function Radar({ session, className = '' }: { session: Session; className?: string }) {
   const ground = useRef<HTMLCanvasElement>(null);
   const dots = useRef<HTMLCanvasElement>(null);
@@ -367,7 +366,8 @@ export function Radar({ session, className = '' }: { session: Session; className
         if (p.alive && p.mine) dot(p.x, p.y, 0.7, '#fff');
       }
       if (!plant || plant.isOver) return;
-      const isSecret = mine.some((p) => p.team === COUNTER) && plant.end === null;
+      // Only the terrorists know where it is. The others have to see it for themselves.
+      const isSecret = mine.some((p) => p.team === COUNTER);
       const holder = plant.carrier === null ? plant : players[plant.carrier];
       if (!isSecret && holder && Math.floor(tick / 20) % 2) dot(holder.x, holder.y, 1.2, '#ef4444');
     };

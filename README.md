@@ -181,7 +181,7 @@ The crosshair is always where your mouse is. You look and shoot up, down, left o
 
 With the airstrike, fortification, teleport, implosion and flashbang you can aim anywhere. Their crosshair is there as soon as you hold the weapon. Move it with the mouse or with the arrow keys (two at once go diagonally). One click, or Space, fires.
 
-Secondary fire sets off your C4, whatever you hold.
+Secondary fire sets off your satchels, whatever you hold.
 
 Several players at one keyboard each have their own keys, and there is no mouse and no crosshair for the gun. A tap turns you, holding the key moves you. With a weapon that can aim anywhere, the first press of the fire key shows the crosshair, and the second one fires.
 
@@ -196,13 +196,23 @@ The number keys pick a weapon at once: `1` to `6`, and `7` to `0` when the host 
 
 Pause is `P` or `Esc`. Sound is off at first: press `M` or click the button to switch it on. Use a current version of Chrome, Edge, Firefox or Safari.
 
-Phones and tablets get two pads on the screen: the left one moves you, the right one looks and aims, and there too moving does not turn you. The buttons between them fire, change the weapon, set off C4 and take what you stand on. The small figure in the corner of the left pad is the walk button: a tap switches it on or off.
+Phones and tablets get two pads on the screen: the left one moves you, the right one looks and aims, and there too moving does not turn you. The buttons between them fire, change the weapon, set off satchels and take what you stand on. The small figure in the corner of the left pad is the walk button: a tap switches it on or off.
 
 ### Settings
 
 All keys can be changed in **Settings**, and so can the order of your weapons, how fast the arrow keys move a crosshair, the sound, and everything about controllers. Next to every slider for a speed is a field where you can type the exact number, and a button that puts it back.
 
 You can also change them in the middle of a game: press `P` or `Esc` and click **Settings**. **Done** leads back into the game. The host finds **Mode and speeds** there as well.
+
+**Your own sounds.** Under **Sound** you can choose a file of your own for three sounds of Bomb plant: when somebody is planting, when it is planted, and when it is defused. WAV, MP3 and whatever else your browser plays will do, up to one minute and 20 MB. The game brings every file to about the same loudness. It stays on this computer, and only you hear it.
+
+If everybody should hear them, put the files into your repository:
+
+1. On GitHub, open the folder `src/audio`.
+2. Click **Add file**, then **Upload files**, and drop your files there. They have to be called `planting`, `planted` and `defused`, with the ending they have, for example `planted.wav` and `defused.mp3`. One or two of them are fine too.
+3. Click **Commit changes** and wait until **Deploy** is green.
+
+An update of the game leaves these files alone. Everybody who opens your site gets them, so only use sounds that you are allowed to share. To go back to the sounds of the game, delete them on GitHub.
 
 ### Install it, and play without internet
 
@@ -320,9 +330,9 @@ The score counts the rounds everybody has won. It starts over when the host clic
 | Weapon | At the start (Normal) | What it does |
 | --- | --- | --- |
 | Bomb | 1 at a time | Goes off after 3 seconds in a cross and sets off every other bomb it reaches. |
-| C4 | 2 | Lies on the floor, where the others can hardly see it. Clears 5 x 5 tiles when you press secondary fire, when anybody shoots it, or when another explosion reaches it. |
+| Satchel | 2 | Lies on the floor, where the others can hardly see it. Clears 5 x 5 tiles when you press secondary fire, when anybody shoots it, or when another explosion reaches it. |
 | Kamikaze | 1 | Blows you up, with 5 x 5 tiles around you, even solid walls, and everything in all four directions up to the next wall. If it gets everybody else, you win. If not, the game goes on without you. |
-| Gun | 25 | Breaks a brick in 5 shots. Sets off bombs and C4. |
+| Gun | 25 | Breaks a brick in 5 shots. Sets off bombs and satchels. |
 | Rocket | 2 | Much faster than a player. Blows a 7 x 7 hole when it hits something or touches a player. One bullet from behind sets it off in mid-air. |
 | Blockbuster | 5 | Flies through everything and breaks every brick on its way. Strong bricks take two. |
 | Block layer | 1 | Leaves a row of bricks behind it. |
@@ -342,7 +352,7 @@ In Last man standing the computer can play too. The host clicks **Add bot** in t
 | Level | What it does |
 | --- | --- |
 | Easy | Walks slowly, takes its time, and only uses bombs and the gun. Sometimes it overlooks a bomb. |
-| Normal | Is about as quick as a person. Uses rockets, C4, airstrikes and carpet bombs too. |
+| Normal | Is about as quick as a person. Uses rockets, satchels, airstrikes and carpet bombs too. |
 | Hard | Reacts fast, aims ahead, gets out of the way of bullets, and uses nearly every weapon. |
 
 - Bots follow the same rules as everybody: they break blocks, pick things up, and can blow themselves up.
@@ -358,7 +368,7 @@ In Last man standing the computer can play too. The host clicks **Add bot** in t
 
 - If you die, you come back, as long as somebody from your team is still alive. In a team of two that takes 5 seconds, in one of three 7.5, and in one of four 10.
 - When everybody in a team is dead at the same time, that team is out, and nobody in it comes back.
-- You come back on your side of the map, as far from the others as possible, with what everybody has at the start. For the first 2 seconds you flicker, and nothing can hurt you.
+- You come back right on a teammate, with what everybody has at the start. If several are alive, it is the one who is furthest from the enemies. For the first 2 seconds you flicker, and nothing can hurt you.
 - What you had lies where you died. Another loadout from the buy menu counts from the next time you come back.
 - At the top you see all teams, and the seconds until each player is back.
 
@@ -366,14 +376,17 @@ In Last man standing the computer can play too. The host clicks **Add bot** in t
 
 Terrorists against counter-terrorists on a big map, like a competitive match in CS2. It has its own maps, weapons and speeds, and changes nothing in the other two games.
 
+You can only play it online, and everybody needs a computer of their own. Pick a username first, then it is there at the top of the lobby. As long as you are alone in your room, you can practice it: plant the C4, and defuse it again.
+
 **A round**
 
-- One of the terrorists has the dynamite, and only their own side knows who. It has to be planted at bombsite **A** or **B**: stand there and hold `E` for 3 seconds. 40 seconds later it goes off, and the terrorists have won.
+- One of the terrorists has the C4, and only their own side knows who. It has to be planted at bombsite **A** or **B**: stand there and hold `E` for 3 seconds. 40 seconds later it goes off, and the terrorists have won. The seconds are above the C4, so only those who see it know how long there is.
 - The counter-terrorists have to stop that. Once it is planted they have to defuse it: stand next to it and hold `E` for 10 seconds, or for 5 with a defuse kit. The bar below them shows how far they are.
-- When everybody on one side is out, the other side wins. But a dynamite that is planted still has to be defused, even if all terrorists are out.
+- When everybody on one side is out, the other side wins. But once the C4 is planted, somebody still has to defuse it, even if all terrorists are out.
 - If nothing is planted after 1:55, the counter-terrorists win.
-- If whoever has the dynamite dies, it falls to the floor. Any terrorist can walk over it to pick it up.
+- If whoever has the C4 dies, it falls to the floor. Any terrorist can walk over it to pick it up.
 - If you are out, you watch the others on your side. A click changes to the next one.
+- With the sound on, a voice tells everybody when the C4 is planted, and when it is defused. While somebody plants it, only the terrorists hear a voice and the keys.
 
 **The match**
 
@@ -387,25 +400,27 @@ The first side with 13 rounds wins. The host can also pick 3, 5 or 8. In the mid
 | 2 | Pistol | Free | 30 bullets. 4 hits. |
 | 2 | Rifle | $2,700 | 90 bullets. Fires for as long as you hold the button. 3 hits. |
 | 2 | Rocket launcher | $3,500 | 2 rockets with a 7 x 7 hole each. |
-| 3 | C4 | $600 | Up to 2. Secondary fire sets them off, 5 x 5 tiles. |
+| 3 | Satchel | $600 | Up to 2. Secondary fire sets them off, 5 x 5 tiles. |
 | 4 | Frag grenade | $300 | 5 x 5 tiles. |
 | 4 | Smoke grenade | $300 | Nobody sees what is in 7 x 7 tiles, for 15 seconds. |
 | 4 | Flashbang | $200 | Up to 2. Only when everybody has a screen of their own. |
-| | Defuse kit | $400 | Only for counter-terrorists. |
+| | Defuse kit | $400 | Only counter-terrorists see it in their buy menu. |
 
 Every explosion kills at once. All grenades go off 3 seconds after you throw them. Press `4` again for the next kind of grenade.
+
+The bomb, satchels and the C4 stay exactly where you put them, also between two tiles. The explosion begins right there and is as big as always. A bomb between two rows reaches into both of them, and breaks the bricks on both sides if at least a quarter of them is in it.
 
 **Money**
 
 - You start with $800, and can have up to $16,000. A kill is $300.
-- A round that you win is $3,250, or $3,500 with the dynamite. One that you lose is $1,900, and $500 more for each one in a row, up to $3,400.
+- A round that you win is $3,250, or $3,500 with the C4. One that you lose is $1,900, and $500 more for each one in a row, up to $3,400.
 - Whoever plants or defuses gets $300. If the terrorists have planted it and lose anyway, each of them gets $800 more.
 - The buy menu opens before each round, and with `B`. A click or a number key buys. You can buy until 20 seconds after the start, and only where your side starts.
 - If you survive, you keep everything for the next round. If you die, others can pick it up: `E` takes a gun and puts yours down for it, everything else you get by walking over it.
 
 **Moving and aiming**
 
-You move and shoot in every direction here, not only in four: with two keys at once you go diagonally, and you aim exactly at your mouse. Whoever holds the walk button makes no sound. The map scrolls with you, and the small one shows you and your side. With several players at one computer the picture gets wider, so that all of them fit.
+You move and shoot in every direction here, not only in four: with two keys at once you go diagonally, and you aim exactly at your mouse. Whoever holds the walk button makes no sound. The map scrolls with you, and the small one shows you and your side. At the edge of the picture, arrows point to the bombsites A and B. Nothing points to the C4 when it is off your screen, but the terrorists see it on the small map.
 
 On a phone, push the right pad all the way to fire. The button for taking things also plants and defuses: hold it.
 
@@ -469,7 +484,7 @@ This has no relay, everything else works. `npm test` runs the tests: the game ru
 | Bomb plant: times, damage, prices, money, rules | `src/game/plant.ts` |
 | Bomb plant: its two maps | `src/game/sites.ts` |
 | Pictures | `src/render/sprites.ts` |
-| Sounds and music | `src/audio/` |
+| Sounds and music. The three voice lines are the game's own, made with the open voice model Kokoro (Apache 2.0) | `src/audio/` |
 | The rules themselves | `src/game/engine.ts` and `src/game/player.ts` |
 | Online play | `src/net/` (connection) and `src/play/` (host and guest) |
 | The room browser | `src/app/search.ts` and `src/ui/Search.tsx` |

@@ -410,7 +410,7 @@ describe('keyboard in bomb plant mode', () => {
     const now = () => k.sampleSoldier(both, [], true);
     for (const code of ['Space', 'KeyE', 'ShiftLeft', 'KeyF']) k.down(code);
     expect(now()).toMatchObject({ fire: true, use: true, pace: true, second: true });
-    expect(now()).toMatchObject({ fire: true, use: true, pace: true, second: false }); // C4 goes off once per press
+    expect(now()).toMatchObject({ fire: true, use: true, pace: true, second: false }); // satchels go off once per press
     for (const code of ['Space', 'KeyE', 'ShiftLeft', 'KeyF']) k.up(code);
     expect(now()).toMatchObject({ fire: false, use: false, pace: false });
     k.tap('Enter');

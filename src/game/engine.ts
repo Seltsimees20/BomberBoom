@@ -8,7 +8,7 @@ import {
   BRICK_HP,
   BULLET_SPEED,
   BUY_TICKS,
-  C4_RADIUS,
+  SATCHEL_RADIUS,
   CHAIN_DELAY,
   CHAIN_REACTION,
   DEFAULT_ORDER,
@@ -47,20 +47,23 @@ import { MAPS, buildTiles, clearSpawn } from './maps';
 import type { LiveRules, Rules } from './modes';
 import {
   DAMAGE,
-  DYNAMITE_TICKS,
+  C4_TICKS,
   FRAG_RADIUS,
+  HALF,
   PAY,
   SMOKE_TICKS,
   TERRORISTS,
   belongings,
+  burstTiles,
   buy,
   dress,
-  dynamiteTiles,
+  c4Tiles,
   finder,
   flyShots,
   gather,
   gridOf,
   gunOnFloor,
+  isCaught,
   isThrown,
   judge,
   keepTrail,
@@ -69,13 +72,14 @@ import {
   newPlant,
   pay,
   smokeTiles,
+  spotOf,
   stepSoldier,
   takeGun,
   type Outfit,
 } from './plant';
 import { bombOn, collect, dragBomb, isReady, offered, stepPlayer, strikePosition, takeItem, vortexPull, type Actions } from './player';
 import { BIG_MAPS } from './sites';
-import { backAfter, canHurt, isAwaited, lineUp, teamSize, teamsLeft } from './teams';
+import { backAfter, canHurt, isAwaited, lineUp, teamsLeft } from './teams';
 import {
   DX,
   DY,
@@ -97,6 +101,7 @@ import {
   type BlastKind,
   type Board,
   type Bomb,
+  type Burst,
   type Charge,
   type DeathCause,
   type Ending,
@@ -361,7 +366,7 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
   const breakBrick = (i: number, by: number, chain?: number) => {
     const p = w.players[by];
     setTile(i, FLOOR);
-    if (!p) return; // the dynamite is nobody's
+    if (!p) return; // the C4 is nobody's
     p.broken++;
     if (nextRandom(w) * 100 >= w.rules.drops) return;
     const weights = w.rules.weights.map((weight, kind) => (canDrop(w, p, kind) ? weight : 0));
@@ -383,7 +388,7 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
     for (const i of tiles) damage.set(i, { amount: (damage.get(i)?.amount ?? 0) + amount, by, chain });
   };
 
-  /** With one team left the round is decided, and whatever explodes after that does not count. With a dynamite
+  /** With one team left the round is decided, and whatever explodes after that does not count. With the C4
    *  there is more to it, see judge. */
   const decided = () => !w.plant && w.players.length > 1 && teamsLeft(w.players) < 2;
 
@@ -428,10 +433,11 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
   const fizzle = (x: number, y: number) => events.push(['sfx', 'projectileHit', -1], ['fizzle', x, y]);
 
   /** Bombs that go off one after the other do not destroy what they have just brought to light: `chain` is the same
-   *  for all of them. */
-  const blast = (kind: BlastKind, tiles: number[], by: number, chain = w.nextId++) => {
-    events.push(['blast', kind, tiles, by]);
+   *  for all of them. `burst` is for those that did not lie in the middle of a tile. */
+  const blast = (kind: BlastKind, tiles: number[], by: number, chain = w.nextId++, burst?: Burst) => {
+    events.push(burst ? ['blast', kind, tiles, by, burst] : ['blast', kind, tiles, by]);
     const set = new Set(tiles);
+    const isHit = (at: Point) => isCaught(w, { tiles: set, burst }, at);
     // A carpet bomb does not survive an explosion, not even one of the bombs it has just laid.
     for (const s of w.shots) {
       if (s.kind !== ShotKind.Carpet || s.hp <= 0 || !set.has(tileAt(w, s.x, s.y))) continue;
@@ -439,15 +445,17 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
       fizzle(s.x, s.y);
     }
     // Nor does anything on the floor, apart from what has fallen out of a block in this very tick.
-    for (const item of w.items) if (item.id < firstNewId && item.chain !== chain && set.has(item.i)) takeAway(item, -1);
-    if (!decided()) w.hazards.push({ tick: w.tick, tiles: set, by, cause: kind, chain });
+    for (const item of w.items) {
+      if (item.id < firstNewId && item.chain !== chain && isHit({ x: columnOf(w, item.i), y: rowOf(w, item.i) })) takeAway(item, -1);
+    }
+    if (!decided()) w.hazards.push({ tick: w.tick, tiles: set, burst, by, cause: kind, chain });
     if (kind !== 'air') hurt(tiles, EXPLOSION_DAMAGE, by, chain);
-    for (const c of w.charges) if (set.has(tileAt(w, c.x, c.y))) Object.assign(c, { fuse: Math.min(c.fuse, CHAIN_DELAY), chain });
-    const { bomb, c4, kamikaze, rocket, airstrike } = CHAIN_REACTION;
-    const chains = { bomb, c4, kamikaze, rocket, air: airstrike, frag: true, dynamite: true };
+    for (const c of w.charges) if (isHit(c)) Object.assign(c, { fuse: Math.min(c.fuse, CHAIN_DELAY), chain });
+    const { bomb, satchel, kamikaze, rocket, airstrike } = CHAIN_REACTION;
+    const chains = { bomb, satchel, kamikaze, rocket, air: airstrike, frag: true, c4: true };
     if (!chains[kind]) return;
     for (const b of w.bombs) {
-      if (!set.has(tileAt(w, b.x, b.y))) continue;
+      if (!isHit(b)) continue;
       b.chain = chain;
       if (b.fuse <= CHAIN_DELAY) continue;
       b.fuse = CHAIN_DELAY;
@@ -462,13 +470,20 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
     events.push(['bomb', bomb.id, x, y, owner, bomb.fuse]);
   };
 
+  /** For what lies exactly where somebody has put it, as everything does in bomb plant mode. */
+  const burst = (kind: BlastKind, from: Burst, by: number, chain?: number) => blast(kind, burstTiles(w, from), by, chain, from);
+
   const explodeBombs = (going: Bomb[]) => {
     if (going.length === 0) return;
     w.bombs = w.bombs.filter((b) => !going.includes(b));
-    for (const b of going) {
-      w.opened.set(tileAt(w, b.x, b.y), w.tick);
-      events.push(['bomb-', b.id]);
-      blast('bomb', crossTiles(w, Math.round(b.x), Math.round(b.y), b.range), b.owner, b.chain);
+    for (const { id, x, y, range, owner, chain } of going) {
+      events.push(['bomb-', id]);
+      if (w.plant) {
+        burst('bomb', { x, y, reach: range, isCross: true }, owner, chain);
+        continue;
+      }
+      w.opened.set(tileAt(w, x, y), w.tick); // it was in the way until now
+      blast('bomb', crossTiles(w, Math.round(x), Math.round(y), range), owner, chain);
     }
   };
 
@@ -479,13 +494,14 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
 
   const explodeCharges = (going: Charge[]) => {
     w.charges = w.charges.filter((c) => !going.includes(c));
-    for (const c of going) {
-      events.push(['c4-', c.id]);
-      squareBlast('c4', c.x, c.y, C4_RADIUS, c.owner, c.chain);
+    for (const { id, x, y, owner, chain } of going) {
+      events.push(['satchel-', id]);
+      if (w.plant) burst('satchel', { x, y, reach: SATCHEL_RADIUS, isCross: false }, owner, chain);
+      else squareBlast('satchel', x, y, SATCHEL_RADIUS, owner, chain);
     }
   };
 
-  // --- 1. Bombs whose fuse ran out, C4 that was set off, and players who blow themselves up
+  // --- 1. Bombs whose fuse ran out, satchels that were set off, and players who blow themselves up
   for (const b of w.bombs) b.fuse--;
   for (const c of w.charges) c.fuse--;
   explodeBombs(w.bombs.filter((b) => b.fuse <= 0));
@@ -500,12 +516,12 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
     kill(p, slot, 'kamikaze', { chain });
   }
 
-  // The dynamite takes everybody with it who is still close.
+  // The C4 takes everybody with it who is still close.
   if (w.plant?.end === w.tick && !w.plant.isOver && w.winner === null) {
     w.plant.isOver = true;
-    const tiles = dynamiteTiles(w, w.plant);
-    blast('dynamite', tiles, -1);
-    for (const p of w.players) if (tiles.includes(tileAt(w, p.x, p.y))) kill(p, -1, 'dynamite');
+    const tiles = c4Tiles(w, w.plant);
+    blast('c4', tiles, -1);
+    for (const p of w.players) if (tiles.includes(tileAt(w, p.x, p.y))) kill(p, -1, 'c4');
     end(TERRORISTS, 'exploded');
   }
 
@@ -696,7 +712,7 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
     }
   }
 
-  // --- 6. Bombs and C4 that were hit directly ------------------------------
+  // --- 6. Bombs and satchels that were hit directly ------------------------
   explodeBombs([...struck]);
   explodeCharges([...struckCharges]);
 
@@ -720,8 +736,7 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
     // Blasts are checked when the player's own screen shows them. A guest sees the world a
     // moment late, so checking right away would kill people who had already got clear.
     const checkBlasts = (view: number) => {
-      const here = tileAt(w, p.x, p.y);
-      const hits = w.hazards.filter((h) => h.tick > p.seen && h.tick <= view && h.tick >= p.safeUntil && h.tiles.has(here) && canHurt(w, h.by, p.slot));
+      const hits = w.hazards.filter((h) => h.tick > p.seen && h.tick <= view && h.tick >= p.safeUntil && isCaught(w, h, p, HALF) && canHurt(w, h.by, p.slot));
       p.seen = Math.max(p.seen, view);
       const [hit] = hits;
       if (hit) kill(p, hit.by, hit.cause, { tick: hit.tick, all: hits.filter((h) => h.tick === hit.tick).map((h) => h.by), chain: hit.chain });
@@ -751,7 +766,7 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
       charge: (x, y) => {
         const charge = { id: w.nextId, x, y, owner: p.slot, fuse: Infinity, chain: w.nextId++ };
         w.charges.push(charge);
-        events.push(['c4', charge.id, x, y, p.slot]);
+        events.push(['satchel', charge.id, x, y, p.slot]);
       },
       detonate: () => {
         for (const c of w.charges) if (c.owner === p.slot) c.fuse = Math.min(c.fuse, 1);
@@ -767,7 +782,7 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
         const { plant } = w;
         if (!plant || w.winner !== null) return;
         if (job === 'plant') {
-          Object.assign(plant, { carrier: null, x: Math.round(p.x), y: Math.round(p.y), end: w.tick + DYNAMITE_TICKS });
+          Object.assign(plant, { carrier: null, ...spotOf(p), end: w.tick + C4_TICKS });
           pay(p, PAY.plant);
           events.push(['planted', p.slot, plant.x, plant.y]);
         } else {
@@ -800,14 +815,13 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
   if (plant && plant.end === null) {
     const carrier = plant.carrier === null ? undefined : w.players[plant.carrier];
     if (carrier && !carrier.alive && !alone) {
-      const [i = tileAt(w, carrier.x, carrier.y)] = freeTiles(w, Math.round(carrier.x), Math.round(carrier.y));
-      Object.assign(plant, { carrier: null, x: columnOf(w, i), y: rowOf(w, i) });
-      events.push(['dynamite', null, plant.x, plant.y]);
+      Object.assign(plant, { carrier: null, ...spotOf(carrier) });
+      events.push(['c4', null, plant.x, plant.y]);
     }
     const next = plant.carrier === null ? finder(w) : undefined;
     if (next) {
       plant.carrier = next.slot;
-      events.push(['dynamite', next.slot, next.x, next.y]);
+      events.push(['c4', next.slot, next.x, next.y]);
     }
   }
 
@@ -840,21 +854,28 @@ function lastLaugh({ players, lastBlow: { deaths } }: World) {
   return new Set(winners).size === 1 ? winners[0] : -1;
 }
 
-/** Where somebody comes back in Team wipeout: at the start of their team that is furthest away from the others. */
-function safestStart(w: World, p: Player) {
-  const starts = lineUp(w.map, w.teams, Array.from({ length: teamSize(w.teams) }, () => p.team));
-  const distance = (at: Point) => Math.min(...w.players.filter((q) => q.alive && q.team !== p.team).map((q) => Math.hypot(q.x - at.x, q.y - at.y)));
-  return starts.reduce((best, at) => (distance(at) > distance(best) ? at : best));
+/** Where somebody comes back in Team wipeout: right where a teammate is. If there are several, with the one who is
+ *  furthest away from the others. */
+function besideFriend(w: World, p: Player): Point {
+  const alive = w.players.filter((q) => q.alive);
+  const distance = (at: Point) => Math.min(...alive.filter((q) => q.team !== p.team).map((q) => Math.hypot(q.x - at.x, q.y - at.y)));
+  const friend = alive.filter((q) => q.team === p.team).reduce((best, q) => (distance(q) > distance(best) ? q : best));
+  // Usually that is the very same tile. But a vortex can have pulled them into a block.
+  const [i = tileAt(w, friend.x, friend.y)] = freeTiles(w, Math.round(friend.x), Math.round(friend.y));
+  return { x: columnOf(w, i), y: rowOf(w, i) };
 }
 
 /** In practice: back to the start tile, with every weapon topped up. In Team wipeout they start over with what
- *  everybody has at the beginning. */
+ *  everybody has at the beginning, and with a teammate. */
 function respawn(w: World, p: Player, setTile: (i: number, tile: number) => void, events: GameEvent[]) {
-  const [at] = w.isWipeout && w.players.length > 1 ? [safestStart(w, p)] : w.plant ? lineUpSides(w.map, [p.team]) : lineUp(w.map, w.teams, [p.team]);
-  clearSpawn(w, at, (i) => setTile(i, FLOOR));
-  for (const b of w.bombs.filter((b) => tileAt(w, b.x, b.y) === tileAt(w, at.x, at.y))) {
-    w.bombs.splice(w.bombs.indexOf(b), 1);
-    events.push(['bomb-', b.id]);
+  const isJoining = w.isWipeout && w.players.length > 1;
+  const [at] = isJoining ? [besideFriend(w, p)] : w.plant ? lineUpSides(w.map, [p.team]) : lineUp(w.map, w.teams, [p.team]);
+  if (!isJoining) {
+    clearSpawn(w, at, (i) => setTile(i, FLOOR));
+    for (const b of w.bombs.filter((b) => tileAt(w, b.x, b.y) === tileAt(w, at.x, at.y))) {
+      w.bombs.splice(w.bombs.indexOf(b), 1);
+      events.push(['bomb-', b.id]);
+    }
   }
   p.alive = true;
   p.x = p.tx = at.x;

@@ -305,6 +305,7 @@ describe('Team wipeout', () => {
     shoot(w, 2);
     run(w, 5 * TPS + SAFE_TICKS);
     expect(alive(w)).toEqual([true, false, true, true, true, false, true, true]);
+    for (const slot of [0, 2]) place(w, slot, 2 + 3 * slot, 2 + 2 * slot); // away from their teammates
     for (const slot of [0, 4, 2, 6]) shoot(w, slot);
     expect(w.winner).toBe(3);
   });
@@ -336,26 +337,50 @@ describe('Team wipeout', () => {
     expect([p.alive, p.flame, p.ammo[WEAPON.gun], p.ammo[WEAPON.rocket], p.weapon]).toEqual([true, 1, start[WEAPON.gun], start[WEAPON.rocket], WEAPON.bomb]);
   });
 
-  it('on their own side, as far from the others as possible, and never inside something', () => {
+  it('on top of a teammate, and if there are several, of the one who is furthest from the others', () => {
     for (const map of MAPS.map(({ name }) => name)) {
       for (const teams of CHOICES) {
         const w = world(8, { map, teams, isWipeout: true });
-        const starts = lineUp(w.map, teams, Array(teamSize(teams)).fill(0));
-        // Blocks and a bomb on every one of them.
-        for (const { x, y } of starts) {
-          w.tiles[at(x, y)] = brick(5);
-          w.bombs.push({ id: w.nextId++, x, y, range: 1, owner: 1, fuse: 9999, hot: false, adrift: false });
-        }
         place(w, 0, 14, 9);
         w.tiles[at(14, 9)] = FLOOR;
-        for (const p of w.players.slice(1)) if (p.team !== 0) place(w, p.slot, starts[0].x + 1, starts[0].y);
+        const friends = w.players.filter((p) => p.team === 0 && p.slot !== 0);
+        const enemy = w.players.find((p) => p.team !== 0)!;
+        // Every other time the first of them has all the enemies around, and so the last one is the best choice.
+        for (const p of w.players) if (p.team !== 0) place(w, p.slot, friends[0].x, friends[0].y);
         shoot(w, 0);
         const events = run(w, teamSize(teams) * 2.5 * TPS);
         const [[, slot, x, y]] = of(events, 'spawn');
-        expect([slot, w.tiles[at(x, y)], w.bombs.some((b) => b.x === x && b.y === y)], map).toEqual([0, FLOOR, false]);
-        expect(starts.slice(1).map((s) => at(s.x, s.y)), map).toContain(at(x, y));
+        const far = (p: { x: number; y: number }) => Math.hypot(p.x - enemy.x, p.y - enemy.y);
+        const best = Math.max(...friends.map(far));
+        expect([slot, w.tiles[at(x, y)]], map).toEqual([0, FLOOR]);
+        expect(friends.filter((p) => p.x === x && p.y === y).map(far), map).toEqual([best]);
       }
     }
+  });
+
+  it('wherever that teammate is: between two tiles, on a bomb, or inside a block', () => {
+    const back = (prepare: (w: World) => void) => {
+      const w = round(4, 2);
+      shoot(w, 0);
+      run(w, 5 * TPS - 1);
+      prepare(w);
+      const tiles = [...w.tiles];
+      const bombs = w.bombs.length;
+      const [[, slot, x, y]] = of(run(w, 1), 'spawn');
+      expect([slot, w.bombs.length, w.tiles]).toEqual([0, bombs, Uint8Array.from(tiles)]); // nothing is cleared away for them
+      return [x, y];
+    };
+    const friend = 2;
+    expect(back((w) => Object.assign(w.players[friend], { x: 12.4, y: 9, tx: 13, ty: 9, moving: true }))).toEqual([12, 9]);
+    expect(back((w) => {
+      place(w, friend, 12, 9);
+      w.bombs.push({ id: w.nextId++, x: 12, y: 9, range: 1, owner: friend, fuse: 9999, hot: false, adrift: false });
+    })).toEqual([12, 9]);
+    const [x, y] = back((w) => {
+      place(w, friend, 12, 9);
+      w.tiles[at(12, 9)] = brick(5);
+    });
+    expect(Math.abs(x - 12) + Math.abs(y - 9)).toBe(1);
   });
 
   it('nothing hurts them for 2 seconds, but their own kamikaze', () => {
@@ -495,9 +520,9 @@ describe('bots', () => {
   it('the easy one only has bombs and bullets', () => {
     const { events } = fight([0, 0, 0, 0], { map: 0, seed: 5 }, 90);
     expect(of(events, 'shot').every((e) => e[2] === ShotKind.Bullet)).toBe(true);
-    expect([of(events, 'strike').length, of(events, 'c4').length, of(events, 'warp').length]).toEqual([0, 0, 0]);
+    expect([of(events, 'strike').length, of(events, 'satchel').length, of(events, 'warp').length]).toEqual([0, 0, 0]);
     const more = [1, 2, 3].flatMap((seed) => fight([1, 1, 1, 1], { map: 0, seed }, 90).events);
-    expect(more.some((e) => (e[0] === 'shot' && e[2] === ShotKind.Rocket) || (e[0] === 'strike' && e[1].kind === StrikeKind.Plane) || e[0] === 'c4')).toBe(true);
+    expect(more.some((e) => (e[0] === 'shot' && e[2] === ShotKind.Rocket) || (e[0] === 'strike' && e[1].kind === StrikeKind.Plane) || e[0] === 'satchel')).toBe(true);
   });
 
   it('do not shoot at their own team, and not through them if that would hurt', () => {

@@ -7,7 +7,7 @@ import { settings } from '../app/settings';
 import { useStore } from '../app/store';
 import { BACK_TICKS, SAFE_TICKS, TPS, WEAPON, WEAPONS, blocksBefore, pickupOf, type WeaponId } from '../game/constants';
 import { MODES } from '../game/modes';
-import { KIT, WARES, armName } from '../game/plant';
+import { WARES, armName } from '../game/plant';
 import { SHOTS } from '../game/player';
 import { ABOUT, SHOP } from '../game/shop';
 import { TEAMS } from '../game/teams';
@@ -49,7 +49,7 @@ const CHAPTERS: Entry[] = [
     ),
     Page: Wipeout,
   },
-  { id: 'plant', name: 'Bomb plant', icon: <img src={dataUrl(SPRITES.dynamite)} alt="" className="size-6" />, Page: BombPlant },
+  { id: 'plant', name: 'Bomb plant', icon: <img src={dataUrl(SPRITES.c4)} alt="" className="size-6" />, Page: BombPlant },
   { id: 'weapons', name: 'All weapons', icon: <Icon name="rocket" className="size-6" />, Page: Weapons, canTry: true },
   { id: 'loadout', name: 'Loadout and items', icon: <Glyph name="cart" className="size-5" />, Page: Loadout, canTry: true },
   { id: 'friends', name: 'With friends', icon: <Face color="#38a169" className="size-6" />, Page: Friends },
@@ -121,7 +121,7 @@ const isCalm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 function useCues(): Record<Cue, string> {
   const { controls } = useStore(settings);
   const [walk] = controls.players;
-  if (isTouch) return { walk: 'Left pad', aim: 'Right pad', fire: 'Fire', second: 'C4', take: 'Take', use: 'Take' };
+  if (isTouch) return { walk: 'Left pad', aim: 'Right pad', fire: 'Fire', second: 'Satchel', take: 'Take', use: 'Take' };
   return { walk: moveKeys(walk).join(' '), aim: 'Mouse', fire: 'Click', second: keyName(walk.second), take: keyName(walk.take), use: keyName(walk.take) };
 }
 
@@ -261,7 +261,7 @@ function Basics() {
         <p>A bomb goes off after 3 seconds. Walls stop the fire, and so does the first block in every direction. It can hit you too.</p>
       </Lesson>
       <Lesson show="chain" title="Chain reactions">
-        <p>A bomb sets off every other bomb and every C4 that it reaches. A bullet that hits a bomb sets it off as well.</p>
+        <p>A bomb sets off every other bomb and every satchel that it reaches. A bullet that hits a bomb sets it off as well.</p>
       </Lesson>
       <Lesson show="hit" title="One hit">
         <p>Everything that hits you is deadly, your own weapons too. The last one who is alive wins the round.</p>
@@ -282,7 +282,7 @@ function Controls() {
     ['Move', <Keys names={moveKeys(walk)} />, 'Left stick'],
     ['Look and aim', <>Mouse or <Keys names={moveKeys(look)} /></>, 'Right stick'],
     ['Fire', <>Click, {key(walk.action)}or {key(look.action)}</>, 'RT or A'],
-    ['Set off your C4', <>Right click, {key(walk.second)}or {key(look.second)}</>, 'LT or B'],
+    ['Set off your satchels', <>Right click, {key(walk.second)}or {key(look.second)}</>, 'LT or B'],
     ['Weapon', <>{key(first)}to {key(last)}or {key(walk.prevWeapon, walk.nextWeapon)}</>, 'LB and RB'],
     ['Take, plant, defuse', key(walk.take), 'X'],
     ['Walk (hold)', key(walk.pace), 'Left stick, pressed'],
@@ -295,7 +295,7 @@ function Controls() {
     ['Look and aim', 'The right pad'],
     ['Fire', 'The red button, or tap where an aimed weapon should go'],
     ['Weapon', 'The two arrows, or tap the weapon'],
-    ['Set off your C4', 'The button with the C4'],
+    ['Set off your satchels', 'The button with the satchel'],
     ['Take, plant, defuse', 'The button next to it. It turns yellow when there is something to do'],
     ['Walk', 'The small figure in the corner of the left pad: on or off'],
     ['Buy menu', 'The cart'],
@@ -349,7 +349,7 @@ function Last() {
             head={['Level', 'What it does']}
             rows={[
               [<span className="text-green-300">Easy</span>, 'Is slow, and only uses bombs and the gun.'],
-              [<span className="text-yellow-300">Normal</span>, 'Uses rockets, C4, airstrikes and carpet bombs too.'],
+              [<span className="text-yellow-300">Normal</span>, 'Uses rockets, satchels, airstrikes and carpet bombs too.'],
               [<span className="text-red-300">Hard</span>, 'Uses nearly everything, is quick, and dodges bullets.'],
             ]}
           />
@@ -390,7 +390,7 @@ function Wipeout() {
       </Columns>
       <Columns>
         <Part title="When you come back">
-          <p>{`You start again on your side of the map, with what everybody has at the start. For ${seconds(SAFE_TICKS)} you flicker, and nothing can hurt you.`}</p>
+          <p>{`You start again right on a teammate, with what everybody has at the start. For ${seconds(SAFE_TICKS)} you flicker, and nothing can hurt you.`}</p>
           <p>What you had before lies where you died, for anybody to take.</p>
           <p>At the top you see every team, and the seconds until each player is back.</p>
         </Part>
@@ -412,10 +412,12 @@ function BombPlant() {
     <div className="grid gap-5">
       <Columns>
         <Lesson show="planting" title="Terrorists">
-          <p>One of you has the dynamite. Plant it at bombsite A or B, and keep the others away until it goes off. If whoever has it dies, walk over it to pick it up.</p>
+          <p>One of you has the C4. Plant it at bombsite A or B, and keep the others away until it goes off. If whoever has it dies, walk over it to pick it up.</p>
         </Lesson>
         <Lesson show="defusing" title="Counter-terrorists">
           <p>If nothing is planted within 1:55, you win. Once it is planted you have to defuse it, even if all terrorists are out.</p>
+          <p>Everybody hears when it is planted or defused. But only the terrorists hear that somebody is planting it.</p>
+          <p>The seconds that are left are above the C4.</p>
         </Lesson>
       </Columns>
       <Columns className="@3xl:!grid-cols-[1.15fr_1fr]">
@@ -425,12 +427,12 @@ function BombPlant() {
             {WARES.map(({ item, price }) => (
               <li key={item} className="flex items-center gap-2 text-white">
                 <Icon name={ICONS[item]} className="size-5 shrink-0" />
-                <span className="flex-1">{item === KIT ? 'Defuse kit' : armName(item)}</span>
+                <span className="flex-1">{armName(item)}</span>
                 <span className="text-green-400">{dollars(price)}</span>
               </li>
             ))}
           </ul>
-          <p>The pistol takes 4 hits, the rifle 3. Every explosion is deadly. Grenades go off 3 seconds after you throw them.</p>
+          <p>The pistol takes 4 hits, the rifle 3. Every explosion is deadly. Grenades go off 3 seconds after you throw them. Only counter-terrorists can buy the defuse kit.</p>
         </Part>
         <div className="grid gap-4">
           <Part title="Money">
@@ -438,7 +440,9 @@ function BombPlant() {
           <p>If you survive, you keep your weapons for the next round.</p>
           </Part>
           <Part title="What is different here">
-          <p>You move and shoot in every direction, not only in four. Your steps are loud, unless you hold {isTouch ? 'the walk button' : <Keys names={[keyName(controls.players[0].pace)]} />}.</p>
+          <p>You can only play it online, and everybody needs a computer of their own.</p>
+          <p>You move and shoot in every direction, not only in four. Bombs, satchels and the C4 stay exactly where you put them, also between two tiles.</p>
+          <p>Your steps are loud, unless you hold {isTouch ? 'the walk button' : <Keys names={[keyName(controls.players[0].pace)]} />}.</p>
           <p>
             {isTouch ? 'The arrows change' : <><Keys names={[keyName(controls.weapons[3])]} /> again changes</>} the grenade. <Keys names={[cues.use]} /> takes a gun from the floor, and puts yours down.
           </p>

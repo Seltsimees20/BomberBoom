@@ -30,11 +30,11 @@ export const BOMB_FUSE = ms(3000);
 export const BLAST_TICKS = ms(500);
 
 /** What sets off other bombs. A bomb caught in a blast goes off CHAIN_DELAY later. */
-export const CHAIN_REACTION = { bomb: true, c4: true, kamikaze: true, rocket: false, airstrike: false };
+export const CHAIN_REACTION = { bomb: true, satchel: true, kamikaze: true, rocket: false, airstrike: false };
 export const CHAIN_DELAY = ms(80);
 
-/** C4 waits until somebody sets it off: its owner, a shot, or any other explosion. */
-export const C4_RADIUS = 2; // 5 x 5 tiles
+/** A satchel waits until somebody sets it off: its owner, a shot, or any other explosion. */
+export const SATCHEL_RADIUS = 2; // 5 x 5 tiles
 
 // --- Projectiles ---------------------------------------------------------
 /** Faster than a rocket, so that you can shoot down your own from behind. */
@@ -94,7 +94,7 @@ export const WEAPONS = [
   { id: 'teleport', name: 'Teleport', start: 1 },
   { id: 'implosion', name: 'Implosion', start: 2 },
   { id: 'kamikaze', name: 'Kamikaze', start: 1 },
-  { id: 'c4', name: 'C4', start: 2 },
+  { id: 'satchel', name: 'Satchel', start: 2 },
   { id: 'flashbang', name: 'Flashbang', start: 2 },
 ] as const;
 
@@ -121,7 +121,7 @@ export const DEFAULT_ORDER: number[] = [
   WEAPON.bomb,
   WEAPON.gun,
   WEAPON.rocket,
-  WEAPON.c4,
+  WEAPON.satchel,
   WEAPON.teleport,
   WEAPON.carpet,
   WEAPON.fortify,
@@ -148,7 +148,7 @@ const WEIGHTS: Record<WeaponId, number> = {
   teleport: 8,
   implosion: 8,
   kamikaze: 5,
-  c4: 8,
+  satchel: 8,
   flashbang: 6,
 };
 export const ITEM_WEIGHTS: number[] = [...WEAPONS.map(({ id }) => WEIGHTS[id]), 15];

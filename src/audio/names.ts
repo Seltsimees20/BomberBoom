@@ -19,7 +19,7 @@ export const SFX = [
   'blockPlace',
   'projectileHit',
   'airstrikeConfirm',
-  'placeC4',
+  'placeSatchel',
   'throw',
   'flashbang',
   'ringing',
@@ -28,6 +28,9 @@ export const SFX = [
   'buy',
   'smoke',
   'beep',
+  'planting',
+  'keypad',
+  'letGo',
   'planted',
   'defused',
 ] as const;

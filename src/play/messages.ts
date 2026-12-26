@@ -5,7 +5,7 @@ import type { Match } from '../game/plant';
 import type { Bomb, Charge, GameEvent, Item, Plant, Player, Shot, Strike, Vortex } from '../game/types';
 
 /** Bumped whenever old and new versions of the game could not play together. */
-export const PROTOCOL = 14;
+export const PROTOCOL = 15;
 
 /** last: the last player or team that is still alive wins. wipeout: the same with teams, but whoever dies comes back
  *  after a while, as long as somebody from their team is still there. plant: bomb plant mode, see plant.ts. */

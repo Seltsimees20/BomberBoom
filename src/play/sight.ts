@@ -30,7 +30,7 @@ export function sight(frame: Frame, p: FramePlayer): { x: number; y: number } | 
   const isAt = (q: { x: number; y: number }) => Math.round(q.x) === x && Math.round(q.y) === y;
   const isTouched = (q: { x: number; y: number }) => Math.abs(q.x - x) < TOUCH_DISTANCE && Math.abs(q.y - y) < TOUCH_DISTANCE;
   const isHit = kind === ShotKind.Bullet ? isAt : stopsAtTiles || kind === ShotKind.Carpet ? isTouched : () => false;
-  // It would stop a shot as well, but nobody needs to be told about the C4 of their enemies.
+  // It would stop a shot as well, but nobody needs to be told about the satchels of their enemies.
   const known = frame.charges.filter((c) => frame.players[c.owner]?.team === p.team);
   for (; isInside(); x += dx, y += dy) {
     const player = frame.players.find((q) => q.alive && q.slot !== p.slot && isHit(q) && canHurt(frame, p.slot, q.slot));

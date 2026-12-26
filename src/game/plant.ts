@@ -1,11 +1,11 @@
 // Bomb plant mode: terrorists against counter-terrorists on a big map with two bombsites. One of the
-// terrorists has a dynamite and has to plant it, and the others have to stop that, or to defuse it.
+// terrorists has the C4 and has to plant it, and the others have to stop that, or to defuse it.
 // Weapons cost money, which there is for every round.
 //
 // Everything that is different from the usual game is in here, and the engine asks for it.
 
 import { BULLET_SPEED, FLASHBANG_SPEED, ITEM_FLAME, PICKUP_DISTANCE, ROCKET_SPEED, STRIKE_LAUNCH_TICKS, TPS, WEAPON, WEAPONS } from './constants';
-import { bombOn, isOpen, stepLength, strikePosition, type Actions, type Arena, type Floor, type Offer } from './player';
+import { isOpen, stepLength, strikePosition, type Actions, type Arena, type Floor, type Offer } from './player';
 import { BIG_MAPS, Zone, zoneAt } from './sites';
 import { canHurt } from './teams';
 import {
@@ -22,6 +22,7 @@ import {
   tileAt,
   type Board,
   type Bomb,
+  type Burst,
   type Charge,
   type Ending,
   type GameEvent,
@@ -53,8 +54,10 @@ export const PLANT_TICKS = 3 * TPS;
 export const DEFUSE_TICKS = 10 * TPS;
 /** With a defuse kit. */
 export const KIT_TICKS = 5 * TPS;
+/** Whoever plants it types in a code, one key after the other. */
+const KEY_TICKS = 20;
 /** From planting until it goes off. */
-export const DYNAMITE_TICKS = 40 * TPS;
+export const C4_TICKS = 40 * TPS;
 /** How long a round lasts at most, if nothing is planted. */
 export const ROUND_TICKS = 115 * TPS;
 /** Everybody waits and buys before it begins, and can go on buying for a moment after that. */
@@ -65,7 +68,7 @@ export const REST_TICKS = 6 * TPS;
 export const SMOKE_TICKS = 15 * TPS;
 
 /** What it takes with it when it goes off, in tiles. */
-const DYNAMITE_RADIUS = 8;
+const C4_RADIUS = 8;
 export const FRAG_RADIUS = 2; // 5 x 5 tiles
 export const SMOKE_RADIUS = 3; // 7 x 7 tiles
 /** How far a grenade can be thrown, in tiles. */
@@ -93,7 +96,7 @@ const NAMES: Record<number, string> = {
 };
 export const armName = (kind: number) => NAMES[kind] ?? WEAPONS[kind].name;
 
-/** The four slots: the bomb, a gun, C4, and one of the grenades. */
+/** The four slots: the bomb, a gun, satchels, and one of the grenades. */
 export const GUN_SLOT = 1;
 export const GRENADE_SLOT = 3;
 export const GRENADES = [FRAG, SMOKE, WEAPON.flashbang];
@@ -107,7 +110,7 @@ export const MOST: Record<number, number> = {
   [WEAPON.gun]: 30,
   [RIFLE]: 90,
   [WEAPON.rocket]: 2,
-  [WEAPON.c4]: 2,
+  [WEAPON.satchel]: 2,
   [FRAG]: 1,
   [SMOKE]: 1,
   [WEAPON.flashbang]: 2,
@@ -118,7 +121,7 @@ const BLAST_SIZE = 4;
 /** What a bullet does to somebody. They have 100. */
 export const DAMAGE: Record<number, number> = { [WEAPON.gun]: 25, [RIFLE]: 34 };
 /** Ticks from one shot to the next. */
-const PAUSE: Record<number, number> = { [WEAPON.gun]: 10, [RIFLE]: 6, [WEAPON.rocket]: 45, [WEAPON.bomb]: 8, [WEAPON.c4]: 12 };
+const PAUSE: Record<number, number> = { [WEAPON.gun]: 10, [RIFLE]: 6, [WEAPON.rocket]: 45, [WEAPON.bomb]: 8, [WEAPON.satchel]: 12 };
 const PAUSE_ELSE = 24;
 /** How much a rifle shakes, in radians. */
 const SPREAD = 0.03;
@@ -134,7 +137,7 @@ export const isThrown = (kind: StrikeKind) => kind >= StrikeKind.Flash;
 export interface Outfit {
   money: number;
   gun: number;
-  /** Of the C4 and of each grenade, by its number. */
+  /** Of the satchels and of each grenade, by its number. */
   extra: Record<number, number>;
   kit: boolean;
 }
@@ -145,7 +148,7 @@ export const bareOutfit = (money: number): Outfit => ({ money, gun: WEAPON.gun, 
 export const outfitOf = (p: Player): Outfit => ({
   money: p.soldier!.money,
   gun: p.loadout[GUN_SLOT] ?? WEAPON.gun,
-  extra: Object.fromEntries([WEAPON.c4, ...GRENADES].map((kind) => [kind, p.ammo[kind]])),
+  extra: Object.fromEntries([WEAPON.satchel, ...GRENADES].map((kind) => [kind, p.ammo[kind]])),
   kit: p.soldier!.kit,
 });
 
@@ -167,7 +170,7 @@ function tidy(p: Player) {
   const { ammo } = p;
   const inHand = p.loadout.indexOf(p.weapon);
   const next = grenade !== null && ammo[grenade] > 0 ? grenade : (GRENADES.find((kind) => ammo[kind] > 0) ?? null);
-  p.loadout = [WEAPON.bomb, gun !== null && ammo[gun] > 0 ? gun : WEAPON.gun, ammo[WEAPON.c4] > 0 ? WEAPON.c4 : null, next];
+  p.loadout = [WEAPON.bomb, gun !== null && ammo[gun] > 0 ? gun : WEAPON.gun, ammo[WEAPON.satchel] > 0 ? WEAPON.satchel : null, next];
   if (p.loadout.includes(p.weapon)) return;
   p.weapon = p.loadout[inHand === GUN_SLOT ? inHand : GUN_SLOT]!;
   p.aiming = false;
@@ -227,10 +230,13 @@ export function stepSoldier(arena: Arena, p: Player, btn: number, view: number, 
   if (s.wait > 0) s.wait--;
   if (s.wish > 0) s.wish--;
   p.moving = false;
+  const letGo = () => {
+    if (s.work > 0 && arena.plant?.end === null) act.sfx('letGo');
+    s.work = 0;
+  };
   if (!orders) {
     s.firing = s.using = s.isDone = false;
-    s.work = 0;
-    return;
+    return letGo();
   }
 
   const { move, fire, second, use, pace, change, aim, reach } = orders;
@@ -242,12 +248,15 @@ export function stepSoldier(arena: Arena, p: Player, btn: number, view: number, 
   s.using = use;
   if (!use) s.isDone = false;
   const job = use && !s.isDone ? jobOf(arena, p) : null;
-  if (!job) s.work = 0;
+  if (!job) letGo();
   else if (++s.work >= ticksFor(job, s.kit)) {
     s.work = 0;
     s.isDone = true;
     act.work(job);
-  } else if (s.work === 1) act.sfx('blockPlace'); // everybody close by hears that
+  } else if (job === 'defuse') {
+    if (s.work === 1) act.sfx('blockPlace'); // everybody close by hears that
+  } else if (s.work === 1) act.sfx('planting'); // and only their own side hears this
+  else if (s.work % KEY_TICKS === 1) act.sfx('keypad');
   if (isNew && !job) act.take();
 
   const isBusy = s.work > 0;
@@ -294,20 +303,24 @@ function switchArm(p: Player, change: number, act: Actions) {
   act.sfx('weaponSwitch');
 }
 
+/** Exactly where somebody stands. Hundredths of a tile are enough, and short to send. */
+export const spotOf = ({ x, y }: Point): Point => ({ x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100 });
+
+/** So far from your own satchel there is space for another one, in tiles. A second press at the same place is only a mistake. */
+const APART = 0.3;
+
 function shoot(arena: Arena, p: Player, s: Soldier, act: Actions) {
   const { weapon } = p;
-  const x = Math.round(p.x);
-  const y = Math.round(p.y);
+  const { x, y } = spotOf(p);
   s.wish = 0;
   if (!(p.ammo[weapon] > 0)) return act.sfx('weaponEmpty');
   if (weapon === WEAPON.bomb) {
-    const down = arena.bombs.filter((b) => b.owner === p.slot).length;
-    if (down >= p.ammo[weapon] || bombOn(arena.bombs, x, y)) return;
+    if (arena.bombs.filter((b) => b.owner === p.slot).length >= p.ammo[weapon]) return;
     act.sfx('placeBomb');
     act.bomb(x, y);
-  } else if (weapon === WEAPON.c4) {
-    if (arena.charges.some((c) => c.owner === p.slot && c.x === x && c.y === y)) return;
-    act.sfx('placeC4');
+  } else if (weapon === WEAPON.satchel) {
+    if (arena.charges.some((c) => c.owner === p.slot && Math.hypot(c.x - x, c.y - y) < APART)) return;
+    act.sfx('placeSatchel');
     act.charge(x, y);
   } else if (isGrenade(weapon)) {
     act.sfx('throw');
@@ -429,6 +442,74 @@ export function keepTrail({ trail, tick, players }: World) {
   trail.delete(tick - MOST_LAG - 2);
 }
 
+// --- Explosions ------------------------------------------------------------------------
+//
+// Bombs and satchels lie exactly where somebody has put them, and that is where their explosions begin. They are as
+// wide and as long as in the usual game, but do not have to be in line with the tiles.
+
+type Box = [left: number, top: number, right: number, bottom: number];
+
+/** What an explosion covers if nothing is in its way. */
+export function partsOf({ x, y, reach, isCross }: Burst): Box[] {
+  const far = reach + 0.5;
+  const box = (dx: number, dy: number): Box => [x - dx, y - dy, x + dx, y + dy];
+  return isCross ? [box(far, 0.5), box(0.5, far)] : [box(far, far)];
+}
+
+/** How much of something as big as a tile is in there, from 0 to 1 and on the side where it is less. */
+const covered = ([left, top, right, bottom]: Box, { x, y }: Point) =>
+  Math.min(Math.min(right, x + 0.5) - Math.max(left, x - 0.5), Math.min(bottom, y + 0.5) - Math.max(top, y - 0.5));
+
+/** So much of a brick has to be in there, or else it stays. The same goes for everything on the floor. */
+const LEAST = 0.25;
+/** Whoever stands in there with the middle of their body is hit. */
+export const HALF = 0.5;
+
+/** The tiles with fire on them, the one in the middle first. Walls and bricks stop the arms of a cross. If one of them
+ *  is on two rows of tiles, it can go on along the other one. */
+export function burstTiles(board: Board, burst: Burst) {
+  const found = new Set([tileAt(board, burst.x, burst.y)]);
+  /** Returns whether it goes on from there. */
+  const burn = (box: Box, x: number, y: number) => {
+    const part = covered(box, { x, y });
+    if (part < 1e-6 || !inGrid(board, x, y)) return false;
+    const i = tileAt(board, x, y);
+    const isFree = board.tiles[i] === FLOOR;
+    if (isFree || (board.tiles[i] !== WALL && part >= LEAST)) found.add(i);
+    return isFree;
+  };
+  const [flat, upright] = partsOf(burst);
+  if (!burst.isCross) {
+    const [left, top, right, bottom] = flat.map(Math.round);
+    for (let y = top; y <= bottom; y++) for (let x = left; x <= right; x++) burn(flat, x, y);
+    return [...found];
+  }
+  for (let d = 1; d <= 4; d++) {
+    const isFlat = DX[d] !== 0;
+    for (const side of [-0.499, 0.499]) {
+      let x = Math.round(burst.x + (isFlat ? 0 : side));
+      let y = Math.round(burst.y + (isFlat ? side : 0));
+      while (burn(isFlat ? flat : upright, x, y)) {
+        x += DX[d];
+        y += DY[d];
+      }
+    }
+  }
+  return [...found];
+}
+
+/** Whether an explosion gets to what is there. */
+export function isCaught(grid: Grid, { tiles, burst }: { tiles: Set<number>; burst?: Burst }, at: Point, least = LEAST) {
+  if (!burst) return tiles.has(tileAt(grid, at.x, at.y));
+  return partsOf(burst).some((box) => {
+    // There has to be fire at the closest point of it. Otherwise something is in between.
+    const [left, top, right, bottom] = box;
+    const x = Math.max(left + 0.001, Math.min(right - 0.001, at.x));
+    const y = Math.max(top + 0.001, Math.min(bottom - 0.001, at.y));
+    return covered(box, at) >= least && tiles.has(tileAt(grid, x, y));
+  });
+}
+
 // --- Things on the floor -------------------------------------------------------------
 
 const touched = (floor: Floor, p: Player) =>
@@ -477,7 +558,7 @@ export function takeGun(p: Player, { kind, n }: Pick<Item, 'kind' | 'n'>): Pick<
 /** What falls to the floor when somebody dies, each thing on a tile of its own. */
 export function belongings(p: Player): [kind: number, n: number][] {
   const gun = p.loadout[GUN_SLOT]!;
-  const single = [WEAPON.c4, ...GRENADES].flatMap((kind) => Array.from({ length: p.ammo[kind] }, (): [number, number] => [kind, 1]));
+  const single = [WEAPON.satchel, ...GRENADES].flatMap((kind) => Array.from({ length: p.ammo[kind] }, (): [number, number] => [kind, 1]));
   return [...(isBigGun(gun) ? [[gun, p.ammo[gun]] as [number, number]] : []), ...single, ...(p.soldier!.kit ? [[KIT, 1] as [number, number]] : [])];
 }
 
@@ -503,7 +584,7 @@ export interface Ware {
 export const WARES: Ware[] = [
   { item: RIFLE, price: 2700, about: 'Keeps firing for as long as you hold the button. 3 hits, and 90 bullets.' },
   { item: WEAPON.rocket, price: 3500, about: '2 rockets. Each of them blows a 7 x 7 hole where it hits something.' },
-  { item: WEAPON.c4, price: 600, about: 'Barely visible on the floor. Secondary fire sets it off, and so does any shot. 5 x 5 tiles.' },
+  { item: WEAPON.satchel, price: 600, about: 'Barely visible on the floor. Secondary fire sets it off, and so does any shot. 5 x 5 tiles.' },
   { item: FRAG, price: 300, about: 'Goes off 3 seconds after you throw it. 5 x 5 tiles.' },
   { item: SMOKE, price: 300, about: 'After 3 seconds nobody sees what is in 7 x 7 tiles, for 15 seconds.' },
   { item: WEAPON.flashbang, price: 200, about: 'After 3 seconds it blinds everybody who can see it.' },
@@ -550,22 +631,22 @@ export function buy(w: World, slot: number, item: number, putDown: (p: Player, k
 
 // --- The round -----------------------------------------------------------------------
 
-/** One of the terrorists has the dynamite, by chance. */
+/** One of the terrorists has the C4, by chance. */
 export function newPlant(players: Player[], random: () => number): Plant {
   const candidates = players.filter((p) => p.team === TERRORISTS);
   const carrier = candidates[Math.floor(random() * candidates.length)]?.slot ?? 0;
   return { carrier, x: 0, y: 0, end: null, isOver: false, isPractice: players.length === 1, smokes: [] };
 }
 
-/** A terrorist who can pick up the dynamite from the floor. */
+/** A terrorist who can pick up the C4 from the floor. */
 export const finder = ({ plant, players }: World) =>
   players.find((p) => p.alive && p.team === TERRORISTS && Math.max(Math.abs(p.x - plant!.x), Math.abs(p.y - plant!.y)) < PICKUP_DISTANCE);
 
 export const siteName = (map: number, x: number, y: number) => (zoneAt(BIG_MAPS[map], x, y) === Zone.A ? 'A' : 'B');
 
-/** Everything around the dynamite. Only solid walls stay. */
-export function dynamiteTiles(board: Board, { x, y }: Point) {
-  return [...board.tiles.keys()].filter((i) => board.tiles[i] !== WALL && Math.hypot(columnOf(board, i) - x, rowOf(board, i) - y) <= DYNAMITE_RADIUS);
+/** Everything around the C4. Only solid walls stay. */
+export function c4Tiles(board: Board, { x, y }: Point) {
+  return [...board.tiles.keys()].filter((i) => board.tiles[i] !== WALL && Math.hypot(columnOf(board, i) - x, rowOf(board, i) - y) <= C4_RADIUS);
 }
 
 /** Smoke spreads around corners, but not through solid walls. */

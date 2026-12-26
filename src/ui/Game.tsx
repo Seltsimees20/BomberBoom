@@ -5,7 +5,7 @@ import { useStore } from '../app/store';
 import { audio } from '../audio/audio';
 import { DT, GRID_H, GRID_W, INFINITE, WALK_SPEED, WEAPON, WEAPONS, isAimed } from '../game/constants';
 import { kamikazeTiles, mapName } from '../game/engine';
-import { DYNAMITE_TICKS, GRENADES, GRENADE_SLOT, GUN_SLOT, armName } from '../game/plant';
+import { C4_TICKS, GRENADES, GRENADE_SLOT, GUN_SLOT, armName } from '../game/plant';
 import { blocksLeft, isReady } from '../game/player';
 import { hasSwaps } from '../game/shop';
 import { BIG_MAPS } from '../game/sites';
@@ -18,7 +18,7 @@ import type { Frame, Hud, HudPlayer, Session, Spot } from '../play/session';
 import { Camera, sight, sightAlong, toBoard } from '../play/sight';
 import { Renderer, isHidden } from '../render/renderer';
 import { ICONS } from '../render/sprites';
-import { Cover, Dynamite, Hints, PlantBar, PlantFeed, PlantNews, PlantOverlay, Radar, canShop, dollars } from './Plant';
+import { C4Picture, Cover, Hints, PlantBar, PlantFeed, PlantNews, PlantOverlay, Radar, canShop, dollars } from './Plant';
 import { FireButtons, LookPad, WalkPad, isTouch } from './TouchPad';
 import { Glyph, type GlyphName } from './Glyph';
 import { padButton, padStick, takeName, useDevices } from './devices';
@@ -65,7 +65,7 @@ export function Game({ session }: { session: Session }) {
   const fireButtons = (flat: boolean) => (
     <FireButtons
       flat={flat}
-      c4={hasC4(pointing)}
+      satchel={hasSatchel(pointing)}
       offer={plant || (room && hasSwaps(room)) ? (pointing?.offer?.kind ?? null) : undefined}
       job={plant ? (pointing?.job ?? null) : undefined}
     />
@@ -173,7 +173,7 @@ function inHand(p: HudPlayer) {
 }
 
 /** Whether this player has any use for secondary fire. */
-const hasC4 = (p?: HudPlayer) => p !== undefined && (p.loadout.includes(WEAPON.c4) || p.hasCharges);
+const hasSatchel = (p?: HudPlayer) => p !== undefined && (p.loadout.includes(WEAPON.satchel) || p.hasCharges);
 
 /** Follows the numbers around the board. Only re-renders when one of them changes. */
 function useHud(session: Session) {
@@ -448,12 +448,12 @@ function softFootsteps(camera: Camera) {
   };
 }
 
-/** The dynamite beeps, faster and faster. Tells how long ago that was, in seconds. */
+/** The C4 beeps, faster and faster. Tells how long ago that was, in seconds. */
 function beeper(camera: Camera) {
   let last = -Infinity;
   return ({ plant, tick }: Frame, now: number) => {
     if (!plant || plant.end === null || plant.isOver) return Infinity;
-    const left = Math.max(0, (plant.end - tick) / DYNAMITE_TICKS);
+    const left = Math.max(0, (plant.end - tick) / C4_TICKS);
     if (now - last > 120 + 900 * left) {
       last = now;
       audio.play('beep', Math.max(0.15, camera.loudness(plant, 40)));
@@ -623,7 +623,7 @@ function KeyHint({ hud, tile }: { hud: Hud; tile: number }) {
           {hint('move', padStick(player, pad, 'walk'))}
           {hint('aim', padStick(player, pad, 'aim'))}
           {hint('fire', padButton(player, pad, 'fire'))}
-          {hud.players.some((p) => p.mine && hasC4(p)) && hint('C4', padButton(player, pad, 'second'))}
+          {hud.players.some((p) => p.mine && hasSatchel(p)) && hint('Satchel', padButton(player, pad, 'second'))}
           {hint('weapons', `${padButton(player, pad, 'prevWeapon')} ${padButton(player, pad, 'nextWeapon')}`)}
           {hint('walk', padButton(player, pad, 'pace'))}
           {hint('buy menu', padButton(player, pad, 'buy'))}
@@ -633,7 +633,7 @@ function KeyHint({ hud, tile }: { hud: Hud; tile: number }) {
           {hint('move', moveKeys(players[0]).join(' '))}
           {hint('aim', `${moveKeys(players[1]).join(' ')} or mouse`)}
           {hint('fire', `${keyName(players[0].action)} or click`)}
-          {hasC4(hud.players.find((p) => p.mine)) && hint('C4', `${keyName(players[0].second)} or right click`)}
+          {hasSatchel(hud.players.find((p) => p.mine)) && hint('Satchel', `${keyName(players[0].second)} or right click`)}
           {hint('walk', keyName(players[0].pace))}
           {hint('buy menu', keyName(controls.buy))}
         </>
@@ -852,7 +852,7 @@ function SoldierLine({ player: { loadout, ammo, slot }, soldier: { health, money
       </span>
       {(kit || hasIt || others.length > 0) && (
         <span className="flex gap-[.3em]">
-          {hasIt && <Dynamite className="size-[1.6em]" />}
+          {hasIt && <C4Picture className="size-[1.6em]" />}
           {kit && <Icon name="kit" className="size-[1.6em]" />}
           {others.map((kind) => (
             <Icon key={kind} name={ICONS[kind]} className="size-[1.6em]" />

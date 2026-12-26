@@ -1,6 +1,7 @@
 // The game as an app of its own: installing it, and starting it without internet.
 
 import { useSyncExternalStore } from 'react';
+import { SITE_SOUNDS } from '../audio/audio';
 import { Store } from './store';
 
 // --- Without internet ---------------------------------------------------------------
@@ -10,7 +11,7 @@ import { Store } from './store';
 
 const CACHE = 'bomberboom ';
 
-/** Everything that this page has loaded, or still may: the program, styles, fonts and icons. */
+/** Everything that this page has loaded, or still may: the program, styles, fonts, icons and sound files. */
 function ownFiles() {
   const links = [...document.querySelectorAll<HTMLLinkElement>('link[href]')].map((link) => link.href);
   const fonts = [...document.styleSheets].flatMap((sheet) =>
@@ -20,7 +21,7 @@ function ownFiles() {
       return url ? [new URL(url, sheet.href ?? location.href).href] : [];
     }),
   );
-  return [...new Set([...links, ...fonts])].filter((url) => new URL(url).origin === location.origin);
+  return [...new Set([...links, ...fonts, ...Object.values(SITE_SOUNDS)])].filter((url) => new URL(url).origin === location.origin);
 }
 
 async function store() {

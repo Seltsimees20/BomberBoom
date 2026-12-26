@@ -1,7 +1,8 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { app } from '../app/app';
 import { ACTIONS, AIM_SPEEDS, DEFAULT_CONTROLS, changePads, keyAt, readControls, rebind, settings, type KeySlot } from '../app/settings';
 import { useStore } from '../app/store';
+import { OWN_SOUNDS, audio, type OwnSound } from '../audio/audio';
 import { DEFAULT_ORDER, WEAPONS } from '../game/constants';
 import { keyName, type PlayerKeys } from '../input/keyboard';
 import { checkReach, type Reach } from '../net/check';
@@ -230,7 +231,91 @@ function Volume() {
           onDone={() => app.click()}
         />
       </div>
+      <OwnSounds />
     </Panel>
+  );
+}
+
+const OWN_NAMES: Record<OwnSound, string> = { planting: 'Planting', planted: 'Planted', defused: 'Defused' };
+
+/** Three sounds of bomb plant mode can be any file that somebody has. */
+function OwnSounds() {
+  const files = useStore(audio.files);
+  const input = useRef<HTMLInputElement>(null);
+  /** Which of them a file is being chosen for. */
+  const target = useRef<OwnSound>('planting');
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => void audio.load(), []);
+  const listen = (name: OwnSound) => {
+    if (settings.get().muted) settings.update({ muted: false }); // whoever wants to hear it needs the sound
+    audio.stop(...OWN_SOUNDS);
+    audio.play(name);
+  };
+  const take = async (file: File | undefined) => {
+    if (!file) return;
+    const name = target.current;
+    const wrong = await audio.choose(name, file);
+    setProblem(wrong);
+    if (!wrong) listen(name);
+  };
+  const small = '!px-2.5 !py-1.5 !text-[10px]';
+  return (
+    <section aria-label="Sounds of Bomb plant" className="mt-5 border-t-4 border-gray-800 pt-4">
+      <h3 className="text-xs text-yellow-300">Bomb plant</h3>
+      <p className={`mt-1.5 mb-3 text-[10px] leading-4 ${problem ? 'text-orange-300' : 'text-gray-400'}`} role="status">
+        {problem ?? 'You can use your own files for these sounds, such as WAV or MP3. Only you hear them.'}
+      </p>
+      <input
+        ref={input}
+        type="file"
+        accept="audio/*,.wav,.mp3,.ogg,.m4a,.aac,.flac"
+        hidden
+        aria-label="Sound file"
+        onChange={(e) => {
+          void take(e.target.files?.[0]);
+          e.target.value = ''; // or the same file could not be chosen again
+        }}
+      />
+      <ul className="grid grid-cols-[minmax(0,1fr)] gap-2.5">
+        {OWN_SOUNDS.map((name) => (
+          <li key={name} className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[10px]">
+            <span className="flex-1 text-gray-200">{OWN_NAMES[name]}</span>
+            <Button className={small} aria-label={`Play the sound: ${OWN_NAMES[name]}`} title="Play" onClick={() => listen(name)}>
+              <Glyph name="play" className="size-3" />
+            </Button>
+            <Button
+              className={small}
+              aria-label={`Choose a file: ${OWN_NAMES[name]}`}
+              onClick={() => {
+                target.current = name;
+                input.current?.click();
+              }}
+            >
+              {files[name] ? 'Change' : 'Choose'}
+            </Button>
+            {files[name] && (
+              <Button
+                look="leave"
+                className={small}
+                aria-label={`Remove your file: ${OWN_NAMES[name]}`}
+                title="Back to the sound of the game"
+                onClick={() => {
+                  audio.forget(name);
+                  setProblem(null);
+                }}
+              >
+                x
+              </Button>
+            )}
+            {files[name] && (
+              <span className="w-full truncate leading-4 text-gray-400" title={files[name]}>
+                {files[name]}
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

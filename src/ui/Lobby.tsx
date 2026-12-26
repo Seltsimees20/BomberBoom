@@ -52,8 +52,9 @@ export function Lobby() {
       </main>
     );
   }
-  const loadouts = <Loadouts room={room} me={me} host={host} />;
-  const isLeft = pickLeft(room, mine, host, hasKeys);
+  // The loadout is always on the right and the keys are on the left, until the players take up nearly all of the space
+  // there: with one line for each of them, one for each team, and what there is to know about Team wipeout.
+  const isFull = room.seats.length + room.teams + (room.game === 'wipeout' ? 1 : 0) > 8;
   return (
     <main className="@container flex w-full flex-col">
       <GameBar room={room} host={host} />
@@ -61,14 +62,13 @@ export function Lobby() {
         <div className="grid grid-cols-[minmax(0,1fr)] gap-5">
           <Players room={room} me={me} />
           <Invites room={room} host={host} />
-          {isLeft === 'keys' && keys}
-          {isLeft === 'loadouts' && loadouts}
+          {!isFull && keys}
         </div>
         <div className="grid grid-cols-[minmax(0,1fr)] gap-5">
           <MapPanel room={room} host={host} />
           <ModePanel room={room} host={host} />
-          {isLeft !== 'loadouts' && loadouts}
-          {isLeft !== 'keys' && keys}
+          <Loadouts room={room} me={me} host={host} />
+          {isFull && keys}
         </div>
       </div>
       <StartBar room={room} host={host} isReady={room.seats.length > 0 && !(room.random && choicesOf(room).length === 0)} />
@@ -97,25 +97,6 @@ const StartBar = ({ room, host, isReady }: { room: Room; host: boolean; isReady:
     )}
   </div>
 );
-
-/** Between two panels. */
-const GAP = 20;
-
-/** Which panel goes to the left, below the players and the invites, so that the lobby is as low as possible
- *  and everything in it as big as possible. All heights are in pixels, and roughly right. */
-function pickLeft({ seats, teams, host: name, party }: Room, mine: number, host: boolean, hasKeys: boolean) {
-  const rows = seats.length * (seats.length + teams > 5 ? 34 : 40);
-  const left = 222 + rows + 37 * teams + GAP + (name ? 250 + (party && host ? 46 : 0) : 262);
-  const right = 256 + GAP + 281; // the map and the mode
-  const keys = !hasKeys ? 0 : GAP + (mine === 1 ? 256 : 168 + 40 * mine);
-  const loadouts = GAP + 172 + 43 * mine;
-  const heights = [
-    ['loadouts', Math.max(left + loadouts, right + keys)],
-    ['keys', Math.max(left + keys, right + loadouts)],
-    ['nothing', Math.max(left, right + loadouts + keys)],
-  ] as const;
-  return heights.reduce((best, other) => (other[1] < best[1] ? other : best))[0];
-}
 
 function ModePanel({ room, host }: { room: Room; host: boolean }) {
   return (
@@ -236,6 +217,7 @@ function Invites({ room, host }: { room: Room; host: boolean }) {
         <Button look="main" className="mt-2 w-full" disabled={nameState !== 'mine'} onClick={() => app.confirmName()}>
           Use this name
         </Button>
+        <p className="mt-3 text-[10px] leading-4 text-gray-400">Then you can invite friends, open the room to everybody, and play Bomb plant.</p>
       </Panel>
     );
   }
@@ -475,7 +457,7 @@ function KeyHints({ room }: { room: Room }) {
               </span>
             </li>
             <li>
-              Set off C4 <Keys names={[keyName(walk.second)]} />
+              Set off satchels <Keys names={[keyName(walk.second)]} />
               or <Keys names={[keyName(look.second)]} />
               or right click
             </li>
@@ -499,7 +481,7 @@ function KeyHints({ room }: { room: Room }) {
                   Fire <Keys names={[keyName(keys.action)]} />
                 </span>
                 <span>
-                  C4 <Keys names={[keyName(keys.second)]} />
+                  Satchel <Keys names={[keyName(keys.second)]} />
                 </span>
                 {canTake && (
                   <span>
@@ -546,7 +528,7 @@ function KeyHints({ room }: { room: Room }) {
               Fire <Keys names={[names.fire]} />
             </span>
             <span>
-              C4 <Keys names={[names.second]} />
+              Satchel <Keys names={[names.second]} />
             </span>
             {canTake && (
               <span>

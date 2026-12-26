@@ -1,5 +1,6 @@
-// Switches sound on and off, plays effects and keeps the music going.
+// Switches sound on and off, plays effects and keeps the music going. And at the end: files of your own.
 
+import { Store } from '../app/store';
 import { renderEffects } from './effects';
 import { Music } from './music';
 import type { SfxName } from './names';
@@ -8,7 +9,7 @@ import type { SfxName } from './names';
 const GAP: Partial<Record<SfxName, number>> = { explosion: 0.045, blockPlace: 0.05, playerMove: 0.03 };
 
 /** These play a little higher or lower each time, so many in a row do not sound like a machine. */
-const VARIED: SfxName[] = ['explosion', 'shootGun', 'shootRifle', 'hurt', 'playerMove', 'blockPlace'];
+const VARIED: SfxName[] = ['explosion', 'shootGun', 'shootRifle', 'hurt', 'playerMove', 'blockPlace', 'keypad'];
 
 class Audio {
   private ctx: AudioContext | null = null;
@@ -22,6 +23,14 @@ class Audio {
   private lastPlayed = new Map<SfxName, number>();
   private muted = true;
   private volumes = { music: 0.2, sfx: 0.4 };
+  /** Files that are played instead of the sounds of the game: those of this site for everybody, and before them those
+   *  that somebody has chosen on this computer. */
+  private clips = { site: new Map<SfxName, Clip>(), mine: new Map<SfxName, Clip>() };
+  /** What those on this computer are called. */
+  readonly files = new Store<Partial<Record<OwnSound, string>>>({});
+  private isLoaded = false;
+  /** Of the sounds that can be long, those that can be heard right now. */
+  private running = new Map<SfxName, { source: AudioBufferSourceNode; out: GainNode }>();
 
   /** Browsers only allow sound after a click or key press, so this is called on every one. */
   unlock() {
@@ -47,6 +56,7 @@ class Audio {
       const samples = this.noise.getChannelData(0);
       for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
       void renderEffects(this.noise).then((effects) => (this.effects = effects));
+      void this.load();
       this.apply();
       this.updateMusic();
     }
@@ -89,8 +99,10 @@ class Audio {
 
   play(name: SfxName, volume = 1) {
     const { ctx } = this;
-    const effect = this.effects.get(name);
+    const clip = this.clipFor(name);
+    const effect = clip?.buffer ?? this.effects.get(name);
     if (!ctx || !effect || this.muted || ctx.state !== 'running') return;
+    if (name === 'keypad' && this.clipFor('planting')) return; // whoever has their own file for that wants to hear only that
     const now = ctx.currentTime;
     if (now - (this.lastPlayed.get(name) ?? -1) < (GAP[name] ?? 0.01)) return;
     this.lastPlayed.set(name, now);
@@ -99,10 +111,150 @@ class Audio {
     const out = ctx.createGain();
     source.buffer = effect;
     if (VARIED.includes(name)) source.playbackRate.value = 0.94 + Math.random() * 0.12;
-    out.gain.value = volume;
+    out.gain.value = volume * (clip?.gain ?? 1);
     source.connect(out).connect(this.sfxGain);
     source.start();
+    if (!OWN_SOUNDS.some((own) => own === name)) return;
+    this.stop(name);
+    this.running.set(name, { source, out });
   }
+
+  /** Ends sounds that would go on for longer than what they are about. */
+  stop(...names: SfxName[]) {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    for (const name of names) {
+      const { source, out } = this.running.get(name) ?? {};
+      this.running.delete(name);
+      out?.gain.setTargetAtTime(0, now, 0.02);
+      source?.stop(now + 0.15);
+    }
+  }
+
+  // --- Files of your own ---------------------------------------------------------------
+
+  private clipFor = (name: SfxName) => this.clips.mine.get(name) ?? this.clips.site.get(name);
+
+  /** Gets the files that there are. Whatever does not work is left out, and then the game has its own sound. */
+  async load() {
+    if (this.isLoaded) return;
+    this.isLoaded = true;
+    const { mine, site } = this.clips;
+    await Promise.allSettled(
+      OWN_SOUNDS.flatMap((name) => [
+        database<Kept | undefined>('readonly', (sounds) => sounds.get(name)).then(async (kept) => {
+          if (!kept || mine.has(name)) return;
+          mine.set(name, await readClip(kept.data));
+          this.files.update({ [name]: kept.name });
+        }),
+        SITE_SOUNDS[name] && loadFile(SITE_SOUNDS[name]).then(async (data) => site.set(name, await readClip(data))),
+      ]),
+    );
+  }
+
+  /** Somebody has chosen a file. Returns what is wrong with it, if anything is. */
+  async choose(name: OwnSound, file: File): Promise<string | null> {
+    if (file.size > BIGGEST) return 'That file is too big. The most is 20 MB.';
+    const data = await file.arrayBuffer();
+    const clip = await readClip(data).catch(() => null);
+    if (!clip) return 'This browser cannot read that file. Try a WAV or an MP3.';
+    if (clip.buffer.duration > LONGEST) return 'That is too long. The most is one minute.';
+    this.clips.mine.set(name, clip);
+    this.files.update({ [name]: file.name });
+    try {
+      await database('readwrite', (sounds) => sounds.put({ name: file.name, data } satisfies Kept, name));
+      return null;
+    } catch {
+      return 'It works for now, but this browser does not keep it for the next time.';
+    }
+  }
+
+  /** Back to the sound of the game. */
+  forget(name: OwnSound) {
+    this.stop(name);
+    this.clips.mine.delete(name);
+    this.files.update({ [name]: undefined });
+    void database('readwrite', (sounds) => sounds.delete(name)).catch(() => {});
+  }
+}
+
+/** The sounds that somebody can have a file of their own for. */
+export const OWN_SOUNDS = ['planting', 'planted', 'defused'] as const;
+export type OwnSound = (typeof OWN_SOUNDS)[number];
+
+/** In bytes, and in seconds. */
+const BIGGEST = 20_000_000;
+const LONGEST = 60;
+
+interface Clip {
+  buffer: AudioBuffer;
+  /** Makes it as loud as everything else. */
+  gain: number;
+}
+
+/** The loudest tenth of a second of a file is played this loud. */
+const LOUDNESS = 0.32;
+
+/** Reads any kind of file that this browser knows. */
+async function readClip(data: ArrayBuffer): Promise<Clip> {
+  const buffer = await new OfflineAudioContext(1, 1, 48_000).decodeAudioData(data.slice(0)); // it takes away what it is given
+  let [loudest, peak] = [0, 0];
+  const step = Math.ceil(buffer.sampleRate / 10);
+  for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
+    const samples = buffer.getChannelData(channel);
+    for (let from = 0; from < samples.length; from += step) {
+      let sum = 0;
+      for (let i = from; i < Math.min(samples.length, from + step); i++) {
+        sum += samples[i] ** 2;
+        peak = Math.max(peak, Math.abs(samples[i]));
+      }
+      loudest = Math.max(loudest, Math.sqrt(sum / step));
+    }
+  }
+  return { buffer, gain: loudest > 0 ? Math.min(LOUDNESS / loudest, 1 / peak) : 1 };
+}
+
+/** Files that lie next to this one and are called planting, planted or defused, whatever their ending is. They are for
+ *  everybody who plays on this site, see README.md. */
+export const SITE_SOUNDS: Partial<Record<OwnSound, string>> = Object.fromEntries(
+  Object.entries(import.meta.glob<string>('./*.{wav,mp3,ogg,oga,opus,m4a,aac,flac,webm,WAV,MP3,OGG,M4A,FLAC}', { eager: true, query: '?url', import: 'default' })).map(([path, url]) => [
+    path.slice(2, path.lastIndexOf('.')).toLowerCase(),
+    new URL(url, location.href).href,
+  ]),
+);
+
+/** Without internet it comes from where the whole game is kept, see webapp.ts. */
+async function loadFile(url: string) {
+  const answer = await fetch(url).catch(() => caches.match(url));
+  if (!answer?.ok) throw new Error(`${url} is not there`);
+  return answer.arrayBuffer();
+}
+
+/** A file in the browser's database, by the name of the sound. */
+interface Kept {
+  name: string;
+  data: ArrayBuffer;
+}
+
+function database<T>(mode: IDBTransactionMode, use: (sounds: IDBObjectStore) => IDBRequest<T>) {
+  return new Promise<T>((resolve, reject) => {
+    const opening = indexedDB.open('bomberboom', 1);
+    opening.onupgradeneeded = () => opening.result.createObjectStore('sounds');
+    opening.onerror = () => reject(opening.error);
+    opening.onsuccess = () => {
+      const db = opening.result;
+      const transaction = db.transaction('sounds', mode);
+      const request = use(transaction.objectStore('sounds'));
+      transaction.oncomplete = () => {
+        db.close();
+        resolve(request.result);
+      };
+      transaction.onabort = () => {
+        db.close();
+        reject(transaction.error);
+      };
+    };
+  });
 }
 
 export const audio = new Audio();

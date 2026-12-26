@@ -19,6 +19,9 @@ const writePoint = (w: Writer, { x, y }: Point) => {
 };
 const readPoint = (r: Reader): Point => ({ x: r.f32(), y: r.f32() });
 
+/** What somebody has put down in bomb plant mode is at a hundredth of a tile, see spotOf. */
+const HUNDREDTHS = 100;
+
 function open(data: ArrayBuffer, kind: number) {
   const r = new Reader(data);
   if (r.u8() !== kind) throw new Error('Unexpected packet');
@@ -120,7 +123,7 @@ export interface Snapshot {
   own: OwnPlayer[];
   /** Bombs that a vortex is moving. */
   bombs: Map<number, { x: number; y: number }>;
-  /** Bomb plant mode: the dynamite. */
+  /** Bomb plant mode: the C4. */
   plant: Pick<Plant, 'carrier' | 'x' | 'y' | 'end' | 'isOver'> | null;
 }
 
@@ -207,8 +210,8 @@ export function encodeSnapshot(round: number, world: World, ack: number, sent: n
   w.u8(plant ? mask([true, plant.carrier !== null, plant.end !== null, plant.isOver]) : 0);
   if (plant) {
     w.u8(plant.carrier ?? 0);
-    w.u8(plant.x);
-    w.u8(plant.y);
+    w.u16(Math.round(plant.x * HUNDREDTHS));
+    w.u16(Math.round(plant.y * HUNDREDTHS));
     w.i32(plant.end ?? 0);
   }
   return w.done();
@@ -269,7 +272,7 @@ export function decodeSnapshot(data: ArrayBuffer): Snapshot {
 
   const state = r.u8();
   const readPlant = () => {
-    const [carrier, x, y, end] = [r.u8(), r.u8(), r.u8(), r.i32()];
+    const [carrier, x, y, end] = [r.u8(), r.u16() / HUNDREDTHS, r.u16() / HUNDREDTHS, r.i32()];
     return { carrier: state & 2 ? carrier : null, x, y, end: state & 4 ? end : null, isOver: (state & 8) !== 0 };
   };
   return { round, tick, ack, sent, players, own, bombs, plant: state ? readPlant() : null };

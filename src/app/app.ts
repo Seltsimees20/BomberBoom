@@ -3,7 +3,7 @@
 // A room always belongs to one computer, the host, which also runs the game. A local game is
 // simply a room that nobody else has joined.
 
-import { audio } from '../audio/audio';
+import { OWN_SOUNDS, audio } from '../audio/audio';
 import { BOT_ORDER, Bot, LEVELS } from '../game/bots';
 import { MAX_LOCAL, MAX_PLAYERS, WEAPONS } from '../game/constants';
 import { pickMap } from '../game/maps';
@@ -115,6 +115,8 @@ const SCROLL_SPEED = 900;
 const SIDES = 2;
 /** What bots are called, the first one first. */
 const BOT_NAMES = ['Bot Bolt', 'Bot Chip', 'Bot Zap', 'Bot Rust', 'Bot Cog', 'Bot Byte', 'Bot Nut', 'Bot Volt'];
+/** How many can play at one computer. */
+const localPlayers = (room: Room) => (room.plant ? 1 : MAX_LOCAL);
 /** Bots make way when there are more people than places. */
 const withoutSpareBots = (seats: Seat[]) => {
   const bots = seats.filter((seat) => seat.bot !== null);
@@ -427,8 +429,10 @@ class App {
   private makeRoom(open: boolean) {
     this.removed.clear();
     this.before = {};
-    const { mode, limited, slots, random, pool, game, plant } = settings.get();
-    const isPlant = game === 'plant';
+    this.sharing = [];
+    const { mode, limited, slots, random, pool, plant, ...chosen } = settings.get();
+    const isPlant = chosen.game === 'plant' && this.username !== '';
+    const game = isPlant || chosen.game !== 'plant' ? chosen.game : 'last'; // without a username it is a local game
     const teams = game === 'last' ? 0 : SIDES;
     const room: Room = {
       host: this.username,
@@ -540,17 +544,25 @@ class App {
 
   /** The teams and the bots of the other games, for when the host comes back to them. */
   private before: Partial<Record<GameKind, { teams: number; friendlyFire: boolean; bots: Seat[] }>> = {};
+  /** Those who share a computer with somebody, and so cannot play bomb plant mode. */
+  private sharing: Seat[] = [];
 
-  /** Host only: what is played. That is a choice of its own, and changes nothing else. */
+  /** Host only: what is played. That is a choice of its own, and changes nothing else. Bomb plant is only for games
+   *  online, with a computer for everybody. */
   setGame(game: GameKind) {
     const { room } = this.s;
-    if (!room || !this.isHost || game === room.game) return;
+    if (!room || !this.isHost || game === room.game || (game === 'plant' && !room.host)) return;
     settings.update({ game });
     const { teams: old, friendlyFire: oldFire, seats: all } = room;
-    const people = all.filter((seat) => seat.bot === null);
     this.before[room.game] = { teams: old, friendlyFire: oldFire, bots: all.filter((seat) => seat.bot !== null) };
     const { teams, friendlyFire, bots } = this.before[game] ?? { teams: game === 'last' ? 0 : SIDES, friendlyFire: game === 'plant' && settings.get().plant.friendlyFire, bots: [] };
     const next = { ...room, game, plant: game === 'plant' ? newPlantRoom() : null, teams, friendlyFire, teamWins: Array.from({ length: teams }, () => 0) };
+    // They are back in the next game that is not only for one at each computer, if their computer is still there.
+    const isThere = (seat: Seat) => all.some((other) => other.computer === seat.computer);
+    const everybody = [...all.filter((seat) => seat.bot === null), ...this.sharing.filter(isThere)].slice(0, MAX_PLAYERS);
+    const isSharing = (seat: Seat, i: number) => game === 'plant' && everybody.findIndex((other) => other.computer === seat.computer) !== i;
+    this.sharing = everybody.filter(isSharing);
+    const people = everybody.filter((seat, i) => !isSharing(seat, i));
     const seats = withoutSpareBots([...people, ...bots]).map((seat) => ({ ...seat, team: -1 }));
     this.setRoom(withoutWins({ ...next, seats: this.arrange(seats, next) }));
   }
@@ -686,7 +698,7 @@ class App {
 
   private get canAddPlayer() {
     const { room } = this.s;
-    return room !== null && this.namesHere.length < MAX_LOCAL && this.people.length < MAX_PLAYERS;
+    return room !== null && this.namesHere.length < localPlayers(room) && this.people.length < MAX_PLAYERS;
   }
 
   /** Everybody in the room who is not a bot. */
@@ -918,7 +930,8 @@ class App {
       isWipeout: room.game === 'wipeout',
       bots: room.seats.flatMap(({ bot }, slot) => (bot === null ? [] : [new Bot(slot, bot, seed)])),
       online,
-      ownScreens: online && !room.party,
+      // In Bomb plant everybody has one, also whoever practices it alone.
+      ownScreens: (online || room.game === 'plant') && !room.party,
       party: room.party,
       slots: slotsOf(room),
       outfits: outfitFor && room.seats.map(outfitFor),
@@ -972,6 +985,7 @@ class App {
     this.stopClock?.();
     this.stopClock = null;
     audio.playMusic(null);
+    audio.stop(...OWN_SOUNDS);
     this.isWaiting = false;
     const { session, buying } = this.s;
     // What there is to buy in bomb plant mode is gone with the round.
@@ -1198,8 +1212,14 @@ class App {
     const player = (slot: number | null) => (slot === null ? undefined : session.frame(now).players[slot]);
     switch (e[0]) {
       case 'sfx': {
-        const p = player(e[2]);
-        if (p) audio.play(e[1], near(p, 45)); // for everything else there is a word of its own below
+        // For everything else there is a word of its own below.
+        const { players } = session.frame(now);
+        const p = players[e[2]];
+        const mine = players.filter((q) => q.mine);
+        const isSecret = e[1] === 'planting' || e[1] === 'keypad' || e[1] === 'letGo';
+        if (!p || (isSecret && mine.length > 0 && !mine.some((q) => q.team === p.team))) break;
+        if (e[1] === 'letGo') audio.stop('planting');
+        audio.play(e[1], near(p, 45, isSecret ? 0.5 : 0)); // their own side hears it everywhere
         break;
       }
       case 'fizzle':
@@ -1208,7 +1228,7 @@ class App {
       case 'blast': {
         const middle = e[2][e[2].length >> 1];
         const { width } = session.frame(now);
-        audio.play('explosion', e[1] === 'dynamite' ? 1 : near({ x: middle % width, y: Math.floor(middle / width) }, 60, 0.12));
+        audio.play('explosion', e[1] === 'c4' ? 1 : near(e[4] ?? { x: middle % width, y: Math.floor(middle / width) }, 60, 0.12));
         break;
       }
       case 'flash':
@@ -1221,7 +1241,8 @@ class App {
       case 'item-':
         if (player(e[2])?.mine) audio.play('powerUp');
         break;
-      case 'dynamite':
+      case 'c4':
+        if (e[1] === null) audio.stop('planting'); // whoever was planting it is dead
         if (player(e[1])?.mine) audio.play('powerUp');
         break;
       case 'bought':
@@ -1235,10 +1256,14 @@ class App {
         audio.play('playerDie', near({ x: e[4], y: e[5] }, 60, 0.25));
         break;
       case 'planted':
+        audio.stop('planting');
+        audio.play('planted');
+        break;
       case 'defused':
-        audio.play(e[0]);
+        audio.play('defused');
         break;
       case 'end': {
+        audio.stop('planting', 'planted');
         const mine = session.hud().players.filter((p) => p.mine);
         audio.play(mine.length > 0 && mine.every((p) => p.team !== e[1]) ? 'gameOver' : 'victory');
         break;
@@ -1273,7 +1298,9 @@ class App {
     if (!this.isLearning) for (const pad of this.pads.all) this.serve(pad, now, now - this.watchedAt);
     this.watchedAt = now;
     if (this.isInMenu) keepRing();
-    this.isWatching = this.pads.all.length > 0;
+    // A new one may not be in the list yet: the game has only just asked, and nobody does that twice in a row. So this
+    // looks at least once more.
+    this.isWatching = !isRunning || this.pads.all.length > 0;
     if (this.isWatching) requestAnimationFrame(() => this.watchPads(true));
   }
 
@@ -1327,6 +1354,8 @@ class App {
     // Whoever has chosen it may have got it, and others then move up.
     this.tellHands(this.hands.list.flatMap((hand, i) => (hand === before[i] ? [] : [i])));
     if (player === null) {
+      const { room } = this.s;
+      if (room?.plant && this.namesHere.length > 0) return this.toast('In Bomb plant everybody needs a computer of their own.', true);
       if (!this.canAddPlayer) return this.toast(`No space for another player: ${MAX_LOCAL} at one computer, and ${MAX_PLAYERS} in a room.`, true);
       if (!usesPad) this.hands.keepKeyboard();
       this.addLocalPlayer();
@@ -1741,7 +1770,7 @@ class App {
     } else if (message.t === 'players') {
       const theirs = room.seats.filter((seat) => seat.computer === number);
       const others = this.people.length - theirs.length;
-      const count = Math.max(1, Math.min(MAX_LOCAL, MAX_PLAYERS - others, Math.floor(message.count) || 1));
+      const count = Math.max(1, Math.min(localPlayers(room), MAX_PLAYERS - others, Math.floor(message.count) || 1));
       const extra = Array.from({ length: Math.max(0, count - theirs.length) }, () => this.newSeat(number));
       const gone = theirs.slice(count).map((seat) => seat.id);
       this.setSeats([...room.seats.filter((seat) => !gone.includes(seat.id)), ...extra]);

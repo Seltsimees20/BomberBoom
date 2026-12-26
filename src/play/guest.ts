@@ -10,7 +10,7 @@
 import { BOMB_FUSE, DT, SAFE_TICKS, TPS } from '../game/constants';
 import { buyTime, shotSpeed, strikeSpeed } from '../game/engine';
 import type { LiveRules } from '../game/modes';
-import { SPEED, WARES, castRay, gridOf, gunOffer, jobOf, refusal, stepSoldier } from '../game/plant';
+import { HALF, SPEED, WARES, castRay, gridOf, gunOffer, isCaught, jobOf, refusal, stepSoldier } from '../game/plant';
 import { bombOn, collect, offerFor, offered, stepPlayer, strikePosition, takeItem, type Actions, type Arena } from '../game/player';
 import { backAfter, canHurt, isAwaited, teamsLeft } from '../game/teams';
 import {
@@ -284,7 +284,7 @@ export class GuestSession implements Session {
     return {
       ...this.grid,
       tiles: this.tiles,
-      bombs: [...this.bombs, ...this.ghosts.filter((g) => !bombOn(this.bombs, g.x, g.y))],
+      bombs: [...this.bombs, ...this.waiting],
       charges: this.charges,
       strikes: this.strikes,
       vortexes: this.vortexes,
@@ -295,7 +295,12 @@ export class GuestSession implements Session {
     };
   }
 
-  /** The dynamite, as it is in one of the snapshots. */
+  /** Your bombs that the host has not told us about yet. In bomb plant mode nobody has more than one. */
+  private get waiting() {
+    return this.ghosts.filter((g) => !(this.isPlant ? this.bombs.some((b) => b.owner === g.owner) : bombOn(this.bombs, g.x, g.y)));
+  }
+
+  /** The C4, as it is in one of the snapshots. */
   private plantIn(snap: Snapshot | undefined): Plant | null {
     const { plant } = this.options.world;
     return plant && { ...plant, ...snap?.plant, smokes: this.smokes };
@@ -422,7 +427,7 @@ export class GuestSession implements Session {
     this.moveBombs();
     this.forget();
 
-    this.ghosts = this.ghosts.filter((g) => g.until > this.local && !bombOn(this.bombs, g.x, g.y));
+    this.ghosts = this.waiting.filter((g) => g.until > this.local);
     for (const [id, g] of this.grabbed) if (g.until <= this.local) this.grabbed.delete(id); // the host disagreed
     this.freshShots = this.freshShots.filter((s) => this.now() - s.t0 < TPS);
 
@@ -472,14 +477,14 @@ export class GuestSession implements Session {
       }
       case 'bomb-': {
         const b = this.bombs.find((x) => x.id === e[1]);
-        if (b) this.opened.set(tileAt(this.grid, b.x, b.y), tick);
+        if (b && !this.isPlant) this.opened.set(tileAt(this.grid, b.x, b.y), tick);
         this.bombs = this.bombs.filter((x) => x !== b);
         break;
       }
-      case 'c4':
+      case 'satchel':
         this.charges.push({ id: e[1], x: e[2], y: e[3], owner: e[4] });
         break;
-      case 'c4-':
+      case 'satchel-':
         this.charges = this.charges.filter((c) => c.id !== e[1]);
         break;
       case 'strike':
@@ -503,7 +508,7 @@ export class GuestSession implements Session {
         break;
       }
       case 'blast':
-        this.blasts.add(e[1], e[2], tick);
+        this.blasts.add(e, tick);
         break;
       case 'die':
         this.die(e);
@@ -537,9 +542,10 @@ export class GuestSession implements Session {
       const players = this.players.map((p) => ({ team: p.team, alive: this.alive[p.slot] }));
       const decided = this.winner !== null || (!this.isPlant && players.length > 1 && teamsLeft(players) < 2);
       const { friendlyFire } = this.options.world;
+      const fire = { tiles: new Set(e[2]), burst: e[4] };
       for (const me of decided ? [] : this.own) {
         const p = me.player;
-        if (!p.alive || me.doomed !== null || tick < this.safe[p.slot] || !e[2].includes(tileAt(this.grid, p.x, p.y))) continue;
+        if (!p.alive || me.doomed !== null || tick < this.safe[p.slot] || !isCaught(this.grid, fire, p, HALF)) continue;
         if (!canHurt({ players, friendlyFire }, e[3], p.slot)) continue;
         me.doomed = this.local;
         this.options.onEvent(['die', p.slot, e[3], e[1], p.x, p.y]);
@@ -597,9 +603,7 @@ export class GuestSession implements Session {
       items: this.floor,
       bombs: [
         ...this.bombs.map((b) => ({ x: b.x, y: b.y, fuse: b.end - tick, hot: b.hot, owner: b.owner })),
-        ...this.ghosts
-          .filter((g) => !bombOn(this.bombs, g.x, g.y))
-          .map((g) => ({ x: g.x, y: g.y, fuse: g.end - tick, hot: false, owner: g.owner })),
+        ...this.waiting.map((g) => ({ x: g.x, y: g.y, fuse: g.end - tick, hot: false, owner: g.owner })),
       ],
       charges: this.charges,
       shots: [...this.shots.values(), ...this.freshShots].flatMap((s) => this.drawShot(s, shotTick)),
