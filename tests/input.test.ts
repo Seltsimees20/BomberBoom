@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { addressesOf } from '../src/audio/audio';
 import { DEFAULT_CONTROLS, allSlots, isOrder, keyAt, readControls, readSettings, rebind, settings } from '../src/app/settings';
 import { DEFAULT_ORDER, INFINITE, WEAPON, WEAPONS } from '../src/game/constants';
 import { BTN_FIRE, BTN_FREE, BTN_LOOK_AHEAD, BTN_NEXT, BTN_PACE, BTN_PREV, BTN_SECOND, BTN_STEP, BTN_TAKE, btnElse, btnLook, btnTile, btnWeapon, DX, DY } from '../src/game/types';
@@ -581,6 +582,14 @@ describe('settings', () => {
       const read = readSettings({ keyAim: wrong, padAim: wrong, friendly: wrong } as never);
       expect([read.keyAim, read.friendly, read.pads.map((pad) => pad.aim)]).toEqual([1, false, [1, 1, 1, 1]]);
     }
+  });
+
+  it('find the sound files in src/audio by their name, also here, where there is no browser', () => {
+    expect(typeof location).toBe('undefined');
+    expect(addressesOf({})).toEqual({});
+    const online = 'https://bomberboom.pages.dev/assets/defused-B3xQ.mp3';
+    const found = addressesOf({ './Planted.WAV': '/src/audio/Planted.WAV', './defused.mp3': online, './planting.ogg': 'data:audio/ogg;base64,T2dnUw==' });
+    expect(found).toEqual({ planted: expect.stringMatching(/^file:.*Planted\.WAV$/), defused: online, planting: 'data:audio/ogg;base64,T2dnUw==' });
   });
 
   it('remember bomb plant mode, and put right whatever makes no sense', () => {

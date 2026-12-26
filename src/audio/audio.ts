@@ -214,13 +214,15 @@ async function readClip(data: ArrayBuffer): Promise<Clip> {
   return { buffer, gain: loudest > 0 ? Math.min(LOUDNESS / loudest, 1 / peak) : 1 };
 }
 
+/** The whole address of every file, by its name without the ending. The tests on GitHub get here too as soon as there is
+ *  a file, and they run without a browser: so nothing in here may need a page. */
+export const addressesOf = (files: Record<string, string>): Partial<Record<OwnSound, string>> =>
+  Object.fromEntries(Object.entries(files).map(([path, url]) => [path.slice(2, path.lastIndexOf('.')).toLowerCase(), new URL(url, import.meta.url).href]));
+
 /** Files that lie next to this one and are called planting, planted or defused, whatever their ending is. They are for
  *  everybody who plays on this site, see README.md. */
-export const SITE_SOUNDS: Partial<Record<OwnSound, string>> = Object.fromEntries(
-  Object.entries(import.meta.glob<string>('./*.{wav,mp3,ogg,oga,opus,m4a,aac,flac,webm,WAV,MP3,OGG,M4A,FLAC}', { eager: true, query: '?url', import: 'default' })).map(([path, url]) => [
-    path.slice(2, path.lastIndexOf('.')).toLowerCase(),
-    new URL(url, location.href).href,
-  ]),
+export const SITE_SOUNDS = addressesOf(
+  import.meta.glob<string>('./*.{wav,mp3,ogg,oga,opus,m4a,aac,flac,webm,WAV,MP3,OGG,M4A,FLAC}', { eager: true, query: '?url', import: 'default' }),
 );
 
 /** Without internet it comes from where the whole game is kept, see webapp.ts. */
