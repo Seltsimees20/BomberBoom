@@ -98,6 +98,7 @@ interface SpeedProps {
   usual: number;
   min: number;
   max: number;
+  step?: number;
   disabled?: boolean;
   onChange: (value: number) => void;
   children?: ReactNode;
@@ -144,9 +145,9 @@ export function NumberField({ label, value, min, max, disabled, className = '', 
   );
 }
 
-/** A slider for something that is so many times as fast, with a field for the exact number, and a button
+/** A slider, mostly for something that is so many times as fast, with a field for the exact number, and a button
  *  back to how it comes. */
-export function Speed({ label, value, usual, min, max, disabled, onChange, children }: SpeedProps) {
+export function Speed({ label, value, usual, min, max, step = 0.05, disabled, onChange, children }: SpeedProps) {
   return (
     <div role="group" aria-label={label} className="grid content-start gap-2 text-[10px] text-gray-300">
       <h3 className="text-xs text-yellow-300">{label}</h3>
@@ -155,7 +156,7 @@ export function Speed({ label, value, usual, min, max, disabled, onChange, child
           type="range"
           min={min}
           max={max}
-          step={0.05}
+          step={step}
           value={value}
           disabled={disabled}
           aria-label={label}

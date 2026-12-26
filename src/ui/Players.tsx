@@ -154,9 +154,11 @@ export function Players({ room, me }: { room: Room; me: number }) {
   return (
     <Panel title="Players" side={<span className="text-xs text-gray-400">{`${seats.length} of ${MAX_PLAYERS}`}</span>}>
       {!room.plant && <TeamPicker room={room} host={host} />}
-      {game === 'wipeout' && (
+      {(game === 'wipeout' || game === 'hill') && (
         <p className="mb-3 text-[10px] leading-4 text-gray-300">
-          {`Whoever dies comes back on a teammate after ${teams === 4 ? '5 seconds' : '5 to 10 seconds'}. When a whole team is dead at once, it is out.`}
+          {game === 'hill'
+            ? 'A timer runs for the team that is on the hill. If both are there, it stands still.'
+            : `Whoever dies comes back on a teammate after ${teams === 4 ? '5 seconds' : '5 to 10 seconds'}. When a whole team is dead at once, it is out.`}
         </p>
       )}
       {teams > 0 ? (
@@ -239,7 +241,7 @@ export function Players({ room, me }: { room: Room; me: number }) {
             {hands.some((hand) => hand !== null) ? 'Add player' : 'Add player on this keyboard'}
           </Button>
         )}
-        {host && game === 'last' && (
+        {host && (
           <Button className="flex-1 !px-2" disabled={open === 0} onClick={() => app.addBot()}>
             Add bot
           </Button>
@@ -256,7 +258,7 @@ function TeamPicker({ room, host }: { room: Room; host: boolean }) {
     <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
       <div role="radiogroup" aria-label="Teams" className="flex items-center gap-1.5">
         <span className="mr-2 text-xs text-yellow-300">Teams</span>
-        {TEAM_COUNTS.filter((teams) => teams > 0 || room.game === 'last').map((teams) => (
+        {TEAM_COUNTS.filter((teams) => (room.game === 'hill' ? teams === 2 : teams > 0 || room.game === 'last')).map((teams) => (
           <button
             key={teams}
             type="button"

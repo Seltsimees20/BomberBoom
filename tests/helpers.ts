@@ -13,9 +13,9 @@ export const EVERYTHING: number[] = WEAPONS.map((_, i) => i);
 
 /** Everybody carries everything, in the order of its number, and has broken enough blocks for all of it.
  *  With teams, the players are dealt out one after the other. */
-export function world(players = 2, { map = 'Empty Box', mode = 'Normal', seed = 1, teams = 0, friendlyFire = false, isWipeout = false, online = false } = {}) {
+export function world(players = 2, { map = 'Empty Box', mode = 'Normal', seed = 1, teams = 0, friendlyFire = false, isWipeout = false, online = false, hill = undefined as { goal: number; back: number } | undefined } = {}) {
   const seats = Array.from({ length: players }, (_, i) => ({ name: `P${i + 1}`, team: i % teams, order: EVERYTHING }));
-  const w = createWorld(mapIndex(map), rules(mode), seats, seed, { teams, friendlyFire, isWipeout, online, slots: EVERYTHING.length });
+  const w = createWorld(mapIndex(map), rules(mode), seats, seed, { teams, friendlyFire, isWipeout, online, hill, slots: EVERYTHING.length });
   for (const p of w.players) p.broken = 5;
   return w;
 }

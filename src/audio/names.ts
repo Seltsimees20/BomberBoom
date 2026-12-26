@@ -24,6 +24,17 @@ export const SFX = [
   'flashbang',
   'ringing',
   'shootRifle',
+  'shootRevolver',
+  'shootSmg',
+  'shootShotgun',
+  'shootMachineGun',
+  'shootSniper',
+  'ricochet',
+  'hit',
+  'fire',
+  'refund',
+  'hillOurs',
+  'hillTheirs',
   'hurt',
   'buy',
   'smoke',
@@ -33,6 +44,8 @@ export const SFX = [
   'letGo',
   'planted',
   'defused',
+  't',
+  'ct',
 ] as const;
 
 export type SfxName = (typeof SFX)[number];

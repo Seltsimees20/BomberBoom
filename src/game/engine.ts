@@ -46,9 +46,12 @@ import {
 import { MAPS, buildTiles, clearSpawn } from './maps';
 import type { LiveRules, Rules } from './modes';
 import {
-  DAMAGE,
+  BLAST_RADIUS,
+  BURN,
   C4_TICKS,
+  FIRE_TICKS,
   FRAG_RADIUS,
+  GUNS,
   HALF,
   PAY,
   SMOKE_TICKS,
@@ -59,10 +62,14 @@ import {
   dress,
   c4Tiles,
   finder,
+  fireAt,
+  fireTiles,
   flyShots,
   gather,
+  giveBack,
   gridOf,
   gunOnFloor,
+  isBurning,
   isCaught,
   isThrown,
   judge,
@@ -71,6 +78,7 @@ import {
   MOST_LAG,
   newPlant,
   pay,
+  reveal,
   smokeTiles,
   spotOf,
   stepSoldier,
@@ -79,7 +87,7 @@ import {
 } from './plant';
 import { bombOn, collect, dragBomb, isReady, offered, stepPlayer, strikePosition, takeItem, vortexPull, type Actions } from './player';
 import { BIG_MAPS } from './sites';
-import { backAfter, canHurt, isAwaited, lineUp, teamsLeft } from './teams';
+import { backAfter, canHurt, isAwaited, lineUp, teamsLeft, teamsOnHill } from './teams';
 import {
   DX,
   DY,
@@ -154,8 +162,12 @@ export interface GameOptions {
   online?: boolean;
   ownScreens?: boolean;
   slots?: number;
+  /** King of the hill: how many ticks a team has to be there, and after how many somebody is back. */
+  hill?: { goal: number; back: number };
   /** Bomb plant mode, on one of the big maps: what every player brings along. */
   outfits?: Outfit[];
+  /** The players that nobody plays. */
+  bots?: { slot: number }[];
 }
 
 export function createWorld(
@@ -163,7 +175,7 @@ export function createWorld(
   { start, ...live }: Rules,
   seats: Seat[],
   seed: number,
-  { teams = 0, friendlyFire = false, isWipeout = false, online = false, ownScreens = online, slots = LOADOUT_SIZE, outfits }: GameOptions = {},
+  { teams = 0, friendlyFire = false, isWipeout = false, online = false, ownScreens = online, slots = LOADOUT_SIZE, hill, outfits, bots = [] }: GameOptions = {},
 ): World {
   const isOut = (item: number) => !ownScreens && needsOwnScreen(item);
   const rules = { ...live, start: start.map((amount, item) => (isOut(item) ? 0 : amount)) };
@@ -192,6 +204,7 @@ export function createWorld(
     leaps: [],
     lastBlow: { tick: 0, deaths: [] },
     opened: new Map(),
+    hill: hill ? { ...hill, area: MAPS[map].hill!, there: [], held: Array.from({ length: teams }, () => 0) } : null,
     plant: null,
     trail: new Map(),
     winner: null,
@@ -231,7 +244,7 @@ export function createWorld(
   }));
   if (outfits) {
     w.players.forEach((p, slot) => dress(p, outfits[slot]));
-    w.plant = newPlant(w.players, () => nextRandom(w));
+    w.plant = newPlant(w.players, () => nextRandom(w), bots.map(({ slot }) => slot));
   } else for (const p of w.players) equip(w, p);
   return w;
 }
@@ -389,8 +402,8 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
   };
 
   /** With one team left the round is decided, and whatever explodes after that does not count. With the C4
-   *  there is more to it, see judge. */
-  const decided = () => !w.plant && w.players.length > 1 && teamsLeft(w.players) < 2;
+   *  there is more to it, see judge. And in King of the hill they all come back. */
+  const decided = () => !w.plant && !w.hill && w.players.length > 1 && teamsLeft(w.players) < 2;
 
   /** `tick` is when they were hit, `all` is everybody who hit them then, and `chain` is that of the explosion. */
   const kill = (p: Player, by: number, cause: DeathCause, { tick = w.tick, all = [by], chain }: { tick?: number; all?: number[]; chain?: number } = {}) => {
@@ -398,7 +411,7 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
     p.alive = false;
     p.aiming = false;
     p.moving = false;
-    p.respawnAt = w.tick + (w.isWipeout ? backAfter(w.players, p.slot) : RESPAWN_TICKS);
+    p.respawnAt = w.tick + (w.hill?.back ?? (w.isWipeout ? backAfter(w.players, p.slot) : RESPAWN_TICKS));
     w.lastDeath = w.tick;
     if (tick > w.lastBlow.tick) w.lastBlow = { tick, deaths: [] };
     if (tick === w.lastBlow.tick) w.lastBlow.deaths.push({ slot: p.slot, by: all });
@@ -408,13 +421,14 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
     if (killer && killer !== p) pay(killer, killer.team === p.team ? -PAY.kill : PAY.kill);
   };
 
-  /** A bullet in bomb plant mode. In the usual game one is enough. */
-  const shoot = (p: Player, s: Shot) => {
+  /** Bullets and fire in bomb plant mode take some of somebody's health. In the usual game one bullet is enough. */
+  const wound = (p: Player, amount: number, by: number, cause: DeathCause) => {
     const { soldier } = p;
-    if (!soldier || !p.alive) return;
-    soldier.health -= DAMAGE[s.weapon!] ?? 100;
-    if (soldier.health <= 0) kill(p, s.owner, s.weapon === WEAPON.gun ? 'gun' : 'rifle');
-    else events.push(['hurt', p.slot, s.owner, p.x, p.y]);
+    if (!soldier || !p.alive || w.winner !== null) return;
+    soldier.health -= amount;
+    reveal(soldier);
+    if (soldier.health <= 0) kill(p, by, cause);
+    else events.push(['hurt', p.slot, by, p.x, p.y]);
   };
 
   /** The round is over. */
@@ -490,7 +504,7 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
   const squareBlast = (kind: BlastKind, x: number, y: number, radius: number, by: number, chain?: number) =>
     blast(kind, squareTiles(w, x, y, radius).filter((i) => w.tiles[i] !== WALL), by, chain);
 
-  const rocketBlast = (x: number, y: number, by: number) => squareBlast('rocket', x, y, ROCKET_RADIUS, by);
+  const rocketBlast = (x: number, y: number, by: number) => squareBlast('rocket', x, y, w.plant ? BLAST_RADIUS : ROCKET_RADIUS, by);
 
   const explodeCharges = (going: Charge[]) => {
     w.charges = w.charges.filter((c) => !going.includes(c));
@@ -544,6 +558,10 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
       const smoke = { id: w.nextId++, x: s.ex, y: s.ey, tiles: smokeTiles(w, s.ex, s.ey), t0: w.tick, t1: w.tick + SMOKE_TICKS };
       w.plant?.smokes.push(smoke);
       events.push(['smoke', smoke]);
+    } else if (s.kind === StrikeKind.Fire) {
+      const fire = { id: w.nextId++, x: s.ex, y: s.ey, tiles: fireTiles(w, s.ex, s.ey), t0: w.tick, t1: w.tick + FIRE_TICKS, by: s.owner };
+      w.plant?.fires.push(fire);
+      events.push(['fire', fire]);
     } else {
       events.push(['sfx', 'fortify', -1]);
       const open = FORT_RADIUS - FORT_WALL;
@@ -616,7 +634,10 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
   };
   if (w.plant) {
     flyShots(w, {
-      player: (p, s) => s.kind === ShotKind.Bullet && shoot(p, s),
+      player: (p, s) => {
+        const { damage, cause } = GUNS[s.weapon!];
+        if (s.kind === ShotKind.Bullet) wound(p, damage, s.owner, cause);
+      },
       brick: (i, s) => hurt([i], 1, s.owner),
       bomb: (b) => struck.add(b),
       charge: (c) => struckCharges.add(c),
@@ -729,7 +750,7 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
   const alone = w.players.length === 1;
   for (const p of w.players) {
     if (!p.alive) {
-      if ((alone || isAwaited(w, p.team)) && w.tick >= p.respawnAt) respawn(w, p, setTile, events);
+      if (((alone && !w.hill) || isAwaited(w, p.team)) && w.tick >= p.respawnAt) respawn(w, p, setTile, events);
       continue;
     }
 
@@ -751,12 +772,12 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
         const shot: Shot = { id: w.nextId++, kind, x, y, dir, owner: p.slot, hp: kind === ShotKind.Bullet ? 1 : 2, clear: false, wait: LAYER_INTERVAL, hit: [] };
         const free = angle === undefined ? {} : { angle, weapon: p.weapon, lag: Math.max(0, Math.min(MOST_LAG, w.tick - now)) };
         w.shots.push({ ...shot, ...free });
-        events.push(angle === undefined ? ['shot', shot.id, kind, x, y, dir, p.slot] : ['shot', shot.id, kind, x, y, dir, p.slot, angle]);
+        events.push(angle === undefined ? ['shot', shot.id, kind, x, y, dir, p.slot] : ['shot', shot.id, kind, x, y, dir, p.slot, angle, p.weapon]);
       },
       strike: (kind, sx, sy, ex, ey) => {
         const distance = Math.sqrt((ex - sx) ** 2 + (ey - sy) ** 2);
         const flight = Math.max(1, Math.ceil(distance / (strikeSpeed(kind) * DT) - 1e-6));
-        const time = isThrown(kind) ? GRENADE_FUSE : flight; // which is longer than any throw takes
+        const time = isThrown(kind) ? flight + GRENADE_FUSE : flight;
         const strike: Strike = { id: w.nextId++, kind, sx, sy, ex, ey, owner: p.slot, t0: w.tick, t1: w.tick + time };
         w.strikes.push(strike);
         events.push(['strike', strike]);
@@ -802,6 +823,8 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
       (w.plant ? stepSoldier : stepPlayer)(w, p, input.btn, view, act);
     }
     if (p.alive && p.seen < w.tick - MAX_LAG) checkBlasts(w.tick - MAX_LAG);
+    const fire = w.plant && fireAt(w.plant, tileAt(w, p.x, p.y), w.tick);
+    if (fire && isBurning(fire, w.tick) && canHurt(w, fire.by, p.slot)) wound(p, BURN, fire.by, 'fire');
     if (!p.alive) continue;
 
     for (const item of w.plant ? gather(w, p) : collect(w, p)) takeAway(item, p.slot);
@@ -831,12 +854,29 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
   w.strikes = w.strikes.filter((s) => s.t1 >= old);
   w.vortexes = w.vortexes.filter((v) => v.t1 >= old);
   for (const [i, tick] of w.opened) if (tick < old) w.opened.delete(i);
-  if (plant) plant.smokes = plant.smokes.filter((s) => s.t1 >= old);
+  if (plant) {
+    plant.smokes = plant.smokes.filter((s) => s.t1 >= old);
+    plant.fires = plant.fires.filter((f) => f.t1 >= old);
+  }
 
   // --- 10. Is it over? -----------------------------------------------------
   if (plant) {
     const verdict = w.winner === null && judge(w, () => lastLaugh(w));
     if (verdict) end(...verdict);
+  } else if (w.hill && w.winner === null) {
+    const { hill } = w;
+    const there = teamsOnHill(hill.area, w.players);
+    const [team, ...others] = there;
+    const isAlone = team !== undefined && others.length === 0;
+    if (isAlone) hill.held[team]++;
+    if (there.join() !== hill.there.join()) {
+      hill.there = there;
+      events.push(['hill', there, hill.held.slice()]);
+    }
+    // Everybody comes back, unless they have left.
+    const teams = new Set(w.players.filter((p) => p.alive || p.respawnAt < Infinity).map((p) => p.team));
+    if (isAlone && hill.held[team] >= hill.goal) end(team);
+    else if (!alone && teams.size < 2) end([...teams][0] ?? -1);
   } else if (w.winner === null && !alone && teamsLeft(w.players) < 2) {
     const alive = w.players.filter((p) => p.alive);
     // The last ones standing may not have seen the final blast yet: wait for their screens.
@@ -866,10 +906,16 @@ function besideFriend(w: World, p: Player): Point {
 }
 
 /** In practice: back to the start tile, with every weapon topped up. In Team wipeout they start over with what
- *  everybody has at the beginning, and with a teammate. */
+ *  everybody has at the beginning, and with a teammate. In King of the hill too, but where they have started. */
 function respawn(w: World, p: Player, setTile: (i: number, tile: number) => void, events: GameEvent[]) {
   const isJoining = w.isWipeout && w.players.length > 1;
-  const [at] = isJoining ? [besideFriend(w, p)] : w.plant ? lineUpSides(w.map, [p.team]) : lineUp(w.map, w.teams, [p.team]);
+  const [at] = isJoining
+    ? [besideFriend(w, p)]
+    : w.plant
+      ? lineUpSides(w.map, [p.team])
+      : w.hill
+        ? [lineUp(w.map, w.teams, w.players.map((q) => q.team))[p.slot]]
+        : lineUp(w.map, w.teams, [p.team]);
   if (!isJoining) {
     clearSpawn(w, at, (i) => setTile(i, FLOOR));
     for (const b of w.bombs.filter((b) => tileAt(w, b.x, b.y) === tileAt(w, at.x, at.y))) {
@@ -936,6 +982,9 @@ export function buyItem(w: World, slot: number, item: number): GameEvent[] {
   const events = buy(w, slot, item, (p, kind, n) => old.push(...spread(w, p, [[kind, n]])));
   return [...events, ...old];
 }
+
+/** And if they do not want it after all, they give it back. */
+export const sellItem = giveBack;
 
 /** The host has changed how fast everybody is, or how often blocks drop something. */
 export function changeRules(w: World, rules: LiveRules) {

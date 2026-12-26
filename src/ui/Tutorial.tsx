@@ -14,10 +14,11 @@ import { TEAMS } from '../game/teams';
 import { keyName, moveKeys } from '../input/keyboard';
 import type { GameKind } from '../play/messages';
 import { Film, SCENES, type Caption, type Cue, type SceneName } from '../play/scenes';
-import type { Frame } from '../play/session';
+import type { Frame, HudHill } from '../play/session';
 import { sight, sightAlong } from '../play/sight';
 import { Renderer } from '../render/renderer';
 import { ICONS, SPRITES, dataUrl, type SpriteName } from '../render/sprites';
+import { HillTimer } from './Game';
 import { Glyph } from './Glyph';
 import { dollars } from './Plant';
 import { isTouch } from './TouchPad';
@@ -30,14 +31,14 @@ interface Entry {
   name: string;
   icon: ReactNode;
   Page: () => ReactNode;
-  /** It is about something that you can try out against a bot. */
-  canTry?: boolean;
+  /** The game in which it can be tried out against bots. */
+  tries?: GameKind;
 }
 
 const CHAPTERS: Entry[] = [
-  { id: 'basics', name: 'The basics', icon: <Icon name="bomb" className="size-6" />, Page: Basics, canTry: true },
-  { id: 'controls', name: 'Controls', icon: <Glyph name={isTouch ? 'aim' : 'keyboard'} className="size-5" />, Page: Controls, canTry: true },
-  { id: 'last', name: 'Last man standing', icon: <Icon name="gun" className="size-6" />, Page: Last, canTry: true },
+  { id: 'basics', name: 'The basics', icon: <Icon name="bomb" className="size-6" />, Page: Basics, tries: 'last' },
+  { id: 'controls', name: 'Controls', icon: <Glyph name={isTouch ? 'aim' : 'keyboard'} className="size-5" />, Page: Controls, tries: 'last' },
+  { id: 'last', name: 'Last man standing', icon: <Icon name="gun" className="size-6" />, Page: Last, tries: 'last' },
   {
     id: 'wipeout',
     name: 'Team wipeout',
@@ -48,19 +49,22 @@ const CHAPTERS: Entry[] = [
       </span>
     ),
     Page: Wipeout,
+    tries: 'wipeout',
   },
-  { id: 'plant', name: 'Bomb plant', icon: <img src={dataUrl(SPRITES.c4)} alt="" className="size-6" />, Page: BombPlant },
-  { id: 'weapons', name: 'All weapons', icon: <Icon name="rocket" className="size-6" />, Page: Weapons, canTry: true },
-  { id: 'loadout', name: 'Loadout and items', icon: <Glyph name="cart" className="size-5" />, Page: Loadout, canTry: true },
+  { id: 'hill', name: 'King of the hill', icon: <Icon name="crown" className="size-6" />, Page: Hill, tries: 'hill' },
+  { id: 'plant', name: 'Bomb plant', icon: <img src={dataUrl(SPRITES.c4)} alt="" className="size-6" />, Page: BombPlant, tries: 'plant' },
+  { id: 'weapons', name: 'All weapons', icon: <Icon name="rocket" className="size-6" />, Page: Weapons, tries: 'last' },
+  { id: 'loadout', name: 'Loadout and items', icon: <Glyph name="cart" className="size-5" />, Page: Loadout, tries: 'last' },
   { id: 'friends', name: 'With friends', icon: <Face color="#38a169" className="size-6" />, Page: Friends },
   { id: 'host', name: 'For the host', icon: <Glyph name="dice" className="size-5" />, Page: Host },
 ];
 
 export function Tutorial() {
-  const { room } = useStore(app.state);
+  const { room, nameState } = useStore(app.state);
   const [open, setOpen] = useState<Chapter>(room?.game ?? 'basics');
   const at = CHAPTERS.findIndex(({ id }) => id === open);
-  const { name, Page, canTry } = CHAPTERS[at];
+  const { name, Page, tries } = CHAPTERS[at];
+  const needsName = tries === 'plant' && nameState !== 'mine';
   const next = CHAPTERS[at + 1];
   const go = (id: Chapter) => {
     setOpen(id);
@@ -99,11 +103,12 @@ export function Tutorial() {
           <h2 className="mb-4 text-base text-yellow-300">{name}</h2>
           <Page key={open} />
           <div className="mt-5 flex flex-wrap justify-end gap-3 border-t-4 border-gray-800 pt-4">
-            {!room && canTry && (
-              <Button look="go" onClick={() => app.tryOut()}>
-                Try it against an easy bot
+            {!room && tries && !needsName && (
+              <Button look="go" onClick={() => app.tryOut(tries)}>
+                {tries === 'last' ? 'Try it against an easy bot' : 'Try it with easy bots'}
               </Button>
             )}
+            {!room && needsName && <p className={`${TEXT} self-center`}>Pick a username on the first page, and you can try it with bots here.</p>}
             {next && <Button onClick={() => go(next.id)}>{`Next: ${next.name}`}</Button>}
           </div>
         </section>
@@ -139,6 +144,7 @@ function Show({ name, label }: { name: SceneName; label: string }) {
   const cues = useCues();
   const [{ text, cue }, setCaption] = useState<Caption>({ text: '', cue: null });
   const [isOn, setOn] = useState(!isCalm);
+  const [hill, setHill] = useState<HudHill | null>(null);
   const { rows } = SCENES[name];
   const [cols, height] = [rows[0].length, rows.length];
   useEffect(() => {
@@ -158,6 +164,7 @@ function Show({ name, label }: { name: SceneName; label: string }) {
       if (film.isOver) film = new Film(SCENES[name], renderer.effect);
       if (isOn) film.advance(now);
       setCaption(film.caption);
+      if (film.session.world.hill) setHill(film.session.hud().hill);
       // The menus are scaled to the window. This is how big it really is.
       renderer.resize((picture.getBoundingClientRect().width * devicePixelRatio) / cols);
       renderer.draw(withSight(film.session.frame(now)), isOn ? now : 0, film.view);
@@ -170,8 +177,15 @@ function Show({ name, label }: { name: SceneName; label: string }) {
   }, [name, isOn]);
   return (
     <figure className="border-4 border-gray-800">
-      <div className="relative">
+      <div className="@container relative">
         <canvas ref={canvas} role="img" aria-label={label} className="block w-full" style={{ aspectRatio: `${cols} / ${height}` }} />
+        {hill && (
+          <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-center gap-[3em]" style={{ height: `${100 / height}%`, fontSize: `${38 / cols}cqw` }}>
+            {hill.held.map((_, team) => (
+              <HillTimer key={team} hill={hill} team={team} />
+            ))}
+          </div>
+        )}
         {!isOn && (
           <Button look="main" className="absolute inset-0 m-auto h-fit w-fit" onClick={() => setOn(true)}>
             Play
@@ -344,7 +358,7 @@ function Last() {
       </Columns>
       <Columns>
         <Part title="Bots">
-          <p>Not enough people? The host clicks Add bot in the lobby. A click on Easy, Normal or Hard next to its name changes how well it plays.</p>
+          <p>Not enough people? The host clicks Add bot in the lobby. That works in every game. A click on Easy, Normal or Hard next to its name changes how well it plays.</p>
           <Table
             head={['Level', 'What it does']}
             rows={[
@@ -398,7 +412,37 @@ function Wipeout() {
           <Tip>Do not stand together. One explosion could get all of you.</Tip>
           <Tip>Are you the last one in your team? Hide until somebody is back.</Tip>
           <Tip>If one of them is out, go for the others at once.</Tip>
-          <p className={TEXT}>Maps, modes, weapons and loadouts are the same as in Last man standing. There are no bots.</p>
+          <p className={TEXT}>Maps, modes, weapons, loadouts and bots are the same as in Last man standing.</p>
+        </div>
+      </Columns>
+    </div>
+  );
+}
+
+function Hill() {
+  return (
+    <div className="grid gap-5">
+      <Columns>
+        <Show name="hill" label="Two teams and the hill" />
+        <div className="grid gap-4">
+          <Part title="How you win">
+            <p>Two teams of up to 4 players. Your team&apos;s timer runs while somebody from your team is on the hill, and nobody from the other one.</p>
+            <p>You do not have to stay there all the time: the timer keeps what it has. The first team that gets it down to zero wins the round.</p>
+          </Part>
+          <Part title="If you die">
+            <p>You come back where your team starts, after a few seconds and with what everybody has at the start. Nothing can hurt you in the first 2 seconds.</p>
+          </Part>
+        </div>
+      </Columns>
+      <Columns>
+        <Part title="The maps">
+          <p>They have roads, so you get everywhere without breaking a block. In the blocks between the roads there are things to find, as always.</p>
+          <p>The hill is in the middle, with a golden line around it. It takes the colour of the team that is there. With stripes, both teams are fighting for it.</p>
+        </Part>
+        <div className="grid gap-3">
+          <Tip>Do not stand on the hill all together. One of you is enough, and one bomb could get all of you.</Tip>
+          <Tip>A bomb on the hill gets everybody to leave, even if it hits nobody.</Tip>
+          <p className={TEXT}>The host decides how many seconds it takes, how long you are out, and whether you can see the timer of the other team.</p>
         </div>
       </Columns>
     </div>
@@ -416,13 +460,13 @@ function BombPlant() {
         </Lesson>
         <Lesson show="defusing" title="Counter-terrorists">
           <p>If nothing is planted within 1:55, you win. Once it is planted you have to defuse it, even if all terrorists are out.</p>
-          <p>Everybody hears when it is planted or defused. But only the terrorists hear that somebody is planting it.</p>
+          <p>Everybody hears when somebody is planting it, when it is planted and when it is defused.</p>
           <p>The seconds that are left are above the C4.</p>
         </Lesson>
       </Columns>
       <Columns className="@3xl:!grid-cols-[1.15fr_1fr]">
         <Part title="Weapons and prices">
-          <p>You always have a bomb and a pistol. Before every round the buy menu opens, and you can buy until 20 seconds after the start, but only where your side starts.</p>
+          <p>You always have a bomb and a pistol, and you can carry a big gun as well. Before every round the buy menu opens, and you can buy until 20 seconds after the start, but only where your side starts. Until then you can also give back what you have just bought, if you have not used it.</p>
           <ul className="grid gap-x-5 gap-y-1 @md:grid-cols-2">
             {WARES.map(({ item, price }) => (
               <li key={item} className="flex items-center gap-2 text-white">
@@ -432,17 +476,20 @@ function BombPlant() {
               </li>
             ))}
           </ul>
-          <p>The pistol takes 4 hits, the rifle 3. Every explosion is deadly. Grenades go off 3 seconds after you throw them. Only counter-terrorists can buy the defuse kit.</p>
+          <p>The pistol takes 4 hits, the rifle 3, and the sniper rifle only one. Every explosion is deadly. Grenades go off half a second after they land. Only counter-terrorists can buy the defuse kit.</p>
         </Part>
         <div className="grid gap-4">
           <Part title="Money">
           <p>{`You start with ${dollars(800)}. You get ${dollars(300)} for every kill, and for planting or defusing. Winning a round is ${dollars(3250)} or more, losing one at least ${dollars(1900)}.`}</p>
           <p>If you survive, you keep your weapons for the next round.</p>
           </Part>
+          <Part title="With bots">
+          <p>They buy, plant and defuse on their own. If you have the C4, those on your side go with you.</p>
+          </Part>
           <Part title="What is different here">
-          <p>You can only play it online, and everybody needs a computer of their own.</p>
+          <p>You can only play it online, and everybody needs a computer of their own. There are six big maps, and the host picks one.</p>
           <p>You move and shoot in every direction, not only in four. Bombs, satchels and the C4 stay exactly where you put them, also between two tiles.</p>
-          <p>Your steps are loud, unless you hold {isTouch ? 'the walk button' : <Keys names={[keyName(controls.players[0].pace)]} />}.</p>
+          <p>Your steps are loud, unless you hold {isTouch ? 'the walk button' : <Keys names={[keyName(controls.players[0].pace)]} />}. If you also stand still, the other side can hardly see you.</p>
           <p>
             {isTouch ? 'The arrows change' : <><Keys names={[keyName(controls.weapons[3])]} /> again changes</>} the grenade. <Keys names={[cues.use]} /> takes a gun from the floor, and puts yours down.
           </p>
@@ -571,7 +618,7 @@ function Host() {
   return (
     <Columns>
       <Part title="The game">
-        <p>At the very top of the lobby you pick what you play: Last man standing, Team wipeout or Bomb plant.</p>
+        <p>At the very top of the lobby you pick what you play: Last man standing, Team wipeout, King of the hill or Bomb plant.</p>
       </Part>
       <Part title="Teams">
         <p>Drag a player to another team. If that is full, two of them trade places. Friendly fire says whether teammates can hurt each other.</p>

@@ -10,7 +10,7 @@
 import { BOMB_FUSE, DT, SAFE_TICKS, TPS } from '../game/constants';
 import { buyTime, shotSpeed, strikeSpeed } from '../game/engine';
 import type { LiveRules } from '../game/modes';
-import { HALF, SPEED, WARES, castRay, gridOf, gunOffer, isCaught, jobOf, refusal, stepSoldier } from '../game/plant';
+import { HALF, SPEED, WARES, canReturn, castRay, gridOf, gunOffer, isCaught, jobOf, rangeOf, refusal, stepSoldier } from '../game/plant';
 import { bombOn, collect, offerFor, offered, stepPlayer, strikePosition, takeItem, type Actions, type Arena } from '../game/player';
 import { backAfter, canHurt, isAwaited, teamsLeft } from '../game/teams';
 import {
@@ -23,8 +23,10 @@ import {
   type Charge,
   type Dir,
   type Ending,
+  type Fire,
   type GameEvent,
   type Grid,
+  type Hill,
   type Item,
   type Plant,
   type Player,
@@ -42,6 +44,7 @@ import {
   farthest,
   frozen,
   secondsUntil,
+  showHill,
   showPlant,
   type EventSink,
   type Frame,
@@ -81,7 +84,8 @@ interface SeenShot {
   dir: Dir;
   owner: number;
   t0: number;
-  /** Bomb plant mode: the direction, and how far it is to the wall. */
+  /** Bomb plant mode: what it was fired with, the direction, and how far it gets at most. */
+  weapon?: number;
   angle?: number;
   range?: number;
 }
@@ -123,20 +127,24 @@ export class GuestSession implements Session {
   private blasts = new BlastList();
   private players: Player[];
   private alive: boolean[];
-  /** Team wipeout: the tick at which everybody is back, and until when nothing can hurt them. */
+  /** The tick at which everybody is back, and until when nothing can hurt them. */
   private back: number[];
   private safe: number[];
+  /** King of the hill, as it was at this tick. */
+  private hill: (Hill & { tick: number }) | null;
   private winner: number | null;
   private how: Ending | null = null;
   private rules: LiveRules;
   private smokes: Smoke[];
+  private fires: Fire[];
 
   private own: OwnState[];
   private ghosts: GhostBomb[] = [];
   /** Things that your players have just picked up, and with which key press. The host has not said so yet. */
   private grabbed = new Map<number, { slot: number; seq: number; until: number }>();
-  /** Shots you just fired that the host has not confirmed yet. */
+  /** Shots you just fired that the host has not confirmed yet. Their numbers go down from 0. */
   private freshShots: SeenShot[] = [];
+  private lastFresh = 0;
   private unconfirmed: KeyTick[] = [];
   private seq = 0;
   /** In a party: the crosshairs of your players, for everybody else. */
@@ -171,11 +179,13 @@ export class GuestSession implements Session {
     this.isPlant = w.plant !== null;
     this.grid = this.isPlant ? gridOf(w.map) : USUAL;
     this.smokes = w.plant?.smokes ?? [];
+    this.fires = w.plant?.fires ?? [];
     this.tiles = Uint8Array.from(w.tiles);
     this.players = w.players;
     this.alive = w.players.map((p) => p.alive);
     this.back = w.players.map((p) => p.respawnAt);
     this.safe = w.players.map((p) => p.safeUntil);
+    this.hill = w.hill && { ...w.hill, tick: w.tick };
     this.winner = w.winner;
     this.rules = w.rules;
     this.bombs = w.bombs.map((b) => ({ id: b.id, x: b.x, y: b.y, owner: b.owner, end: w.tick + b.fuse, hot: b.hot }));
@@ -219,14 +229,15 @@ export class GuestSession implements Session {
   }
 
   private receive(tick: number, e: GameEvent) {
-    if (e[0] === 'die') this.back[e[1]] = e[3] === 'left' ? Infinity : tick + backAfter(this.players, e[1]);
+    if (e[0] === 'die') this.back[e[1]] = e[3] === 'left' ? Infinity : tick + (this.hill?.back ?? backAfter(this.players, e[1]));
     if (e[0] === 'spawn') this.safe[e[1]] = tick + SAFE_TICKS;
     // Shots, and your own fate, do not wait for the screen clock.
     if (e[0] === 'shot') {
-      const [, id, kind, x, y, dir, owner, angle] = e;
-      this.shots.set(id, { id, kind, x, y, dir, owner, t0: tick, ...this.aimed(x, y, angle) });
-      const fresh = this.freshShots.findIndex((s) => s.kind === kind && s.owner === owner);
-      if (fresh >= 0) this.freshShots.splice(fresh, 1);
+      const [, id, kind, x, y, dir, owner, angle, weapon] = e;
+      const nth = this.freshShots.findIndex((s) => s.kind === kind && s.owner === owner);
+      const [fresh] = nth >= 0 ? this.freshShots.splice(nth, 1) : [];
+      // In the picture it is still the same one.
+      this.shots.set(id, { id: fresh?.id ?? id, kind, x, y, dir, owner, t0: tick, ...this.aimed(x, y, angle, weapon) });
     } else if (e[0] === 'shot-') {
       this.shots.delete(e[1]);
     } else if (e[0] === 'die' && this.isMine(e[1])) {
@@ -238,8 +249,8 @@ export class GuestSession implements Session {
     }
   }
 
-  private aimed(x: number, y: number, angle?: number) {
-    return angle === undefined ? {} : { angle, range: castRay({ ...this.grid, tiles: this.tiles }, x, y, angle, 999).distance };
+  private aimed(x: number, y: number, angle?: number, weapon?: number) {
+    return angle === undefined ? {} : { angle, weapon, range: castRay({ ...this.grid, tiles: this.tiles }, x, y, angle, Math.min(999, rangeOf(weapon))).distance };
   }
 
   onSnapshot(data: ArrayBuffer, now: number) {
@@ -303,7 +314,7 @@ export class GuestSession implements Session {
   /** The C4, as it is in one of the snapshots. */
   private plantIn(snap: Snapshot | undefined): Plant | null {
     const { plant } = this.options.world;
-    return plant && { ...plant, ...snap?.plant, smokes: this.smokes };
+    return plant && { ...plant, ...snap?.plant, smokes: this.smokes, fires: this.fires };
   }
 
   /** What there is to pick up for one of your players. Replaying a key press picks up the same things
@@ -341,7 +352,7 @@ export class GuestSession implements Session {
         arena.bombs.push(ghost);
       },
       shot: (kind, x, y, dir, angle) => {
-        if (first) this.freshShots.push({ id: -keys.seq, kind, x, y, dir, owner: p.slot, t0: this.now(keys.seq), ...this.aimed(x, y, angle) });
+        if (first) this.freshShots.push({ id: --this.lastFresh, kind, x, y, dir, owner: p.slot, t0: this.now(keys.seq), ...this.aimed(x, y, angle, p.weapon) });
       },
       warp: (x0, y0, x1, y1) => first && this.options.onEvent(['warp', p.slot, x0, y0, x1, y1]),
       take: () => {
@@ -513,12 +524,20 @@ export class GuestSession implements Session {
       case 'die':
         this.die(e);
         return;
+      case 'hill':
+        if (this.hill) this.hill = { ...this.hill, there: e[1], held: e[2], tick };
+        break;
       case 'end':
         this.winner = e[1];
         this.how = e[2] ?? null;
+        // From now on it stands still.
+        if (this.hill) this.hill = { ...this.hill, held: this.heldAt(tick), tick: Infinity };
         break;
       case 'smoke':
         this.smokes.push(e[1]);
+        break;
+      case 'fire':
+        this.fires.push(e[1]);
         break;
       case 'spawn': {
         this.alive[e[1]] = true;
@@ -540,7 +559,7 @@ export class GuestSession implements Session {
       // The host judges you by this same moment, so there is no need to wait for its answer.
       // With one team left the round is decided, here as well as there.
       const players = this.players.map((p) => ({ team: p.team, alive: this.alive[p.slot] }));
-      const decided = this.winner !== null || (!this.isPlant && players.length > 1 && teamsLeft(players) < 2);
+      const decided = this.winner !== null || (!this.isPlant && !this.hill && players.length > 1 && teamsLeft(players) < 2);
       const { friendlyFire } = this.options.world;
       const fire = { tiles: new Set(e[2]), burst: e[4] };
       for (const me of decided ? [] : this.own) {
@@ -553,12 +572,19 @@ export class GuestSession implements Session {
     }
   }
 
+  /** King of the hill: for how many ticks each team has been there by then. */
+  private heldAt(tick: number) {
+    const { there = [], held = [], tick: since = tick, goal = 0 } = this.hill ?? {};
+    return held.map((ticks, team) => (there.length === 1 && there[0] === team ? Math.min(goal, ticks + Math.max(0, tick - since)) : ticks));
+  }
+
   /** Things that are over are kept for two more seconds, for replaying older key presses. */
   private forget() {
     const old = this.screen - 2 * TPS;
     this.strikes = this.strikes.filter((s) => s.t1 > old);
     this.vortexes = this.vortexes.filter((v) => v.t1 > old);
     this.smokes = this.smokes.filter((s) => s.t1 > old);
+    this.fires = this.fires.filter((f) => f.t1 > old);
     for (const [i, tick] of this.opened) if (tick < old) this.opened.delete(i);
   }
 
@@ -621,6 +647,7 @@ export class GuestSession implements Session {
       pointers: this.pointersAt(tick),
       reach: [],
       map: this.map,
+      hill: this.hill,
       plant: this.plantIn(this.around(tick)?.[0]),
     };
   }
@@ -639,7 +666,8 @@ export class GuestSession implements Session {
     if (s.angle !== undefined) {
       const flown = Math.max(0, tick - s.t0) * SPEED[s.kind]! * DT;
       if (flown > s.range!) return [];
-      return [{ kind: s.kind, x: s.x + Math.cos(s.angle) * flown, y: s.y + Math.sin(s.angle) * flown, dir: s.dir, angle: s.angle, flown }];
+      const { id, kind, dir, angle, weapon } = s;
+      return [{ id, kind, x: s.x + Math.cos(angle) * flown, y: s.y + Math.sin(angle) * flown, dir, angle, flown, weapon }];
     }
     const distance = Math.max(0, tick - s.t0) * shotSpeed(s.kind) * DT;
     const x = s.x + DX[s.dir] * distance;
@@ -653,7 +681,7 @@ export class GuestSession implements Session {
         if (this.tiles[tileAt(this.grid, gx, gy)] !== FLOOR || bombOn(this.bombs, gx, gy) || bombOn(this.charges, gx, gy)) return [];
       }
     }
-    return [{ kind: s.kind, x, y, dir: s.dir }];
+    return [{ id: s.id, kind: s.kind, x, y, dir: s.dir }];
   }
 
   private drawPlayer(p: Player, tick: number, alpha: number): FramePlayer {
@@ -707,7 +735,8 @@ export class GuestSession implements Session {
     const plant = this.plantIn(newest);
     const market = { tick: this.screen, map: this.map, ownScreens: !this.party };
     const { isWipeout } = this.options.world;
-    const sides = { isWipeout, winner: this.winner, players: this.players.map((p) => ({ team: p.team, alive: this.alive[p.slot] })) };
+    const hill = this.hill && { ...this.hill, held: this.heldAt(this.screen) };
+    const sides = { isWipeout, hill, winner: this.winner, players: this.players.map((p) => ({ team: p.team, alive: this.alive[p.slot] })) };
     return {
       countdown: Math.max(0, -this.screen / TPS),
       paused: this.paused,
@@ -716,6 +745,7 @@ export class GuestSession implements Session {
       winner: this.winner,
       teams: this.options.world.teams,
       isWipeout,
+      hill: showHill(hill),
       plant: showPlant(plant, this.map, this.screen, this.how),
       players: this.players.map((p) => {
         const me = this.own.find((o) => o.player.slot === p.slot);
@@ -741,6 +771,7 @@ export class GuestSession implements Session {
           soldier: soldier && { health: soldier.health, money: soldier.money, kit: soldier.kit },
           job: me && q.alive ? jobOf({ map: this.map, plant }, q) : null,
           wares: me && this.isPlant ? WARES.map((ware) => refusal(market, { ...q, alive: this.alive[p.slot] }, ware)) : [],
+          refunds: me && this.isPlant ? WARES.map((ware) => canReturn(market, { ...q, alive: this.alive[p.slot] }, ware)) : [],
         };
       }),
     };

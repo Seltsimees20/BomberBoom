@@ -2,14 +2,15 @@
 
 import type { Rules } from '../game/modes';
 import type { Match } from '../game/plant';
-import type { Bomb, Charge, GameEvent, Item, Plant, Player, Shot, Strike, Vortex } from '../game/types';
+import type { Bomb, Charge, GameEvent, Hill, Item, Plant, Player, Shot, Strike, Vortex } from '../game/types';
 
 /** Bumped whenever old and new versions of the game could not play together. */
-export const PROTOCOL = 15;
+export const PROTOCOL = 18;
 
 /** last: the last player or team that is still alive wins. wipeout: the same with teams, but whoever dies comes back
- *  after a while, as long as somebody from their team is still there. plant: bomb plant mode, see plant.ts. */
-export type GameKind = 'last' | 'wipeout' | 'plant';
+ *  after a while, as long as somebody from their team is still there. hill: King of the hill, the team wins that has
+ *  been there for long enough. plant: bomb plant mode, see plant.ts. */
+export type GameKind = 'last' | 'wipeout' | 'hill' | 'plant';
 
 /** The computer of a bot. It is nobody's own, and the host's does the thinking. */
 export const NOBODY = -1;
@@ -43,6 +44,8 @@ export interface Room {
   game: GameKind;
   /** Everything that belongs to bomb plant mode, if that is played. */
   plant: PlantRoom | null;
+  /** And the same for King of the hill. */
+  hill: HillRoom | null;
   /** How many teams, 0 for none. */
   teams: number;
   friendlyFire: boolean;
@@ -75,6 +78,14 @@ export interface PlantRoom {
   match: Match | null;
 }
 
+export interface HillRoom {
+  /** How many seconds a team has to be there, and after how many somebody who has died is back. */
+  goal: number;
+  back: number;
+  /** Nobody sees how far the other team is. */
+  isSecret: boolean;
+}
+
 export interface WorldCopy {
   tick: number;
   map: number;
@@ -91,6 +102,7 @@ export interface WorldCopy {
   strikes: Strike[];
   vortexes: Vortex[];
   items: Item[];
+  hill: Hill | null;
   plant: Plant | null;
   winner: number | null;
 }
@@ -110,6 +122,6 @@ export type FromGuest =
   | { t: 'orders'; orders: number[][] }
   /** One of their own players would like to change teams. */
   | { t: 'team'; seat: number; team: number }
-  /** Bomb plant mode: one of their players, counting from 0, buys something. */
-  | { t: 'buy'; player: number; item: number }
+  /** Bomb plant mode: one of their players, counting from 0, buys something, or gives it back. */
+  | { t: 'buy' | 'refund'; player: number; item: number }
   | { t: 'bye' };

@@ -5,7 +5,7 @@ import { useStore } from '../app/store';
 import { audio } from '../audio/audio';
 import { DT, GRID_H, GRID_W, INFINITE, WALK_SPEED, WEAPON, WEAPONS, isAimed } from '../game/constants';
 import { kamikazeTiles, mapName } from '../game/engine';
-import { C4_TICKS, GRENADES, GRENADE_SLOT, GUN_SLOT, armName } from '../game/plant';
+import { C4_TICKS, GRENADES, GRENADE_SLOT, armName, isGun, paceWith } from '../game/plant';
 import { blocksLeft, isReady } from '../game/player';
 import { hasSwaps } from '../game/shop';
 import { BIG_MAPS } from '../game/sites';
@@ -14,10 +14,10 @@ import { inGrid, tileAt, type Dir, type Point } from '../game/types';
 import { keyName, moveKeys } from '../input/keyboard';
 import { HostSession } from '../play/host';
 import type { Room } from '../play/messages';
-import type { Frame, Hud, HudPlayer, Session, Spot } from '../play/session';
-import { Camera, sight, sightAlong, toBoard } from '../play/sight';
-import { Renderer, isHidden } from '../render/renderer';
-import { ICONS } from '../render/sprites';
+import type { Frame, Hud, HudHill, HudPlayer, Session, Spot } from '../play/session';
+import { Camera, isUnseen, sight, sightAlong, toBoard } from '../play/sight';
+import { Renderer } from '../render/renderer';
+import { ICONS, iconOf } from '../render/sprites';
 import { C4Picture, Cover, Hints, PlantBar, PlantFeed, PlantNews, PlantOverlay, Radar, canShop, dollars } from './Plant';
 import { FireButtons, LookPad, WalkPad, isTouch } from './TouchPad';
 import { Glyph, type GlyphName } from './Glyph';
@@ -322,8 +322,7 @@ function withCrosshairs(frame: Frame, players: HudPlayer[], place: Point | null)
       if (p?.soldier) {
         if (!me.alive) return;
         if (mouse && app.followsMouse) seen.pointers = [...seen.pointers, { slot, x: mouse.x - 0.5, y: mouse.y - 0.5 }];
-        const isGun = me.weapon === me.loadout[GUN_SLOT] && me.ammo[me.weapon] > 0;
-        if (isGun) seen.sights = [...seen.sights, { slot, ...sightAlong(frame, p, (q) => isHidden(frame, q)) }];
+        if (isGun(me.weapon) && me.ammo[me.weapon] > 0) seen.sights = [...seen.sights, { slot, ...sightAlong(frame, p, (q) => isUnseen(frame, q)) }];
         return;
       }
       if (!me.freeLook || !me.alive || !p) return;
@@ -366,7 +365,8 @@ function Board({ session, hud, tile, hasRadar }: { session: Session; hud: Hud; t
   useEffect(() => {
     renderer.current = new Renderer(canvas.current!);
     app.onEffect = renderer.current.effect;
-    app.ear = (at, far) => camera.loudness(at, far);
+    app.ear = camera;
+    renderer.current.onImpact = session.isPlant ? (at) => audio.play('ricochet', 0.8 * camera.loudness(at, 20), { side: 0.7 * camera.sideOf(at) }) : null;
     resize();
     const steps = session.isPlant ? softFootsteps(camera) : footsteps();
     const beep = beeper(camera);
@@ -423,7 +423,7 @@ function Board({ session, hud, tile, hasRadar }: { session: Session; hud: Hud; t
           <Offers players={hud.players} tile={tile} party={session.party} />
           <KeyHint hud={hud} tile={tile} />
           <KillFeed players={hud.players} tile={tile} />
-          {hud.isWipeout ? <WipeoutScore hud={hud} tile={tile} /> : <Score hud={hud} tile={tile} />}
+          {hud.hill ? <HillScore hud={hud} hill={hud.hill} tile={tile} party={session.party} /> : hud.isWipeout ? <WipeoutScore hud={hud} tile={tile} /> : <Score hud={hud} tile={tile} />}
           <Comeback hud={hud} tile={tile} />
           <Overlay session={session} hud={hud} tile={tile} />
         </>
@@ -442,7 +442,7 @@ function softFootsteps(camera: Camera) {
       const far = from ? Math.hypot(from.x - p.x, from.y - p.y) : 0;
       if (from && far < 0.8) continue;
       last.set(p.slot, { x: p.x, y: p.y, tick: frame.tick });
-      const isFast = from && far / Math.max(1, frame.tick - from.tick) > WALK_SPEED * speed * DT * 0.85;
+      const isFast = from && far / Math.max(1, frame.tick - from.tick) > WALK_SPEED * speed * paceWith(p.weapon) * DT * 0.85;
       if (isFast && p.alive) audio.play('playerMove', camera.loudness(p, 18));
     }
   };
@@ -526,11 +526,83 @@ function WipeoutScore({ hud, tile }: { hud: Hud; tile: number }) {
   );
 }
 
-/** Team wipeout: when our own players are back. While one of them still plays, this would be in the way. */
-function Comeback({ hud: { players, isWipeout, winner }, tile }: { hud: Hud; tile: number }) {
+/** Whether they may not know how far the other team is. Whoever shares their screen with that team sees everything. */
+function hasSecrets({ players, winner }: Hud, room: Room | null, party: boolean) {
+  const [team, ...others] = new Set(players.filter((p) => p.mine).map((p) => p.team));
+  return room?.hill?.isSecret === true && !party && winner === null && team !== undefined && others.length === 0 ? team : null;
+}
+
+const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+
+/** How long this team still has to be there. */
+export function HillTimer({ hill, team, isSecret = false }: { hill: HudHill; team: number; isSecret?: boolean }) {
+  const { name, colors: [color] } = TEAMS[team];
+  const isThere = hill.there.includes(team);
+  const text = isSecret ? '?' : clock(secondsLeft(hill, team));
+  return (
+    <span
+      role="timer"
+      aria-label={`${name} team: ${isSecret ? 'secret' : `${text} left`}${isThere ? ', on the hill' : ''}`}
+      className={`relative grid h-[2em] w-[8.5em] place-items-center overflow-hidden border-[.15em] bg-gray-900 leading-none ${isThere ? 'border-white' : 'border-gray-600'}`}
+    >
+      {!isSecret && <span className={`absolute inset-y-0 ${team > 0 ? 'right-0' : 'left-0'}`} style={{ width: `${Math.min(100, (hill.held[team] / hill.goal) * 100)}%`, background: color }} />}
+      <span className="relative text-[1.15em] text-white [text-shadow:0_0_.3em_#000,0_0_.3em_#000]">{text}</span>
+    </span>
+  );
+}
+
+const secondsLeft = ({ goal, held }: HudHill, team: number) => Math.max(0, Math.ceil(goal - held[team] - 1e-6));
+
+/** King of the hill, in the same place: who is there in both teams, and how long each of them still has to be there. */
+function HillScore({ hud, hill, tile, party }: { hud: Hud; hill: HudHill; tile: number; party: boolean }) {
+  const { room } = useStore(app.state);
+  const own = hasSecrets(hud, room, party);
+  // The last seconds can be heard, but not those that are a secret.
+  const [holder, ...others] = hill.there;
+  const left = holder !== undefined && others.length === 0 && (own === null || own === holder) ? secondsLeft(hill, holder) : 0;
+  const urgent = left <= 5 ? left : 0;
+  useEffect(() => {
+    if (urgent > 0 && hud.winner === null) audio.play('beep', 0.8);
+  }, [urgent, hud.winner]);
+  return (
+    <ul
+      aria-label="The hill"
+      className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-center gap-x-[.9em] overflow-hidden leading-none whitespace-nowrap"
+      style={{ height: tile, fontSize: Math.max(7, tile * 0.32) }}
+    >
+      {TEAMS.slice(0, hud.teams).map(({ colors: [color] }, team) => (
+        <li
+          key={team}
+          className={`flex h-full items-center gap-[.6em] bg-gray-950/85 px-[.7em] ${team > 0 ? 'flex-row-reverse' : ''}`}
+          style={{ boxShadow: `inset 0 -.25em 0 ${color}` }}
+        >
+          <span className={`flex gap-[.3em] ${team > 0 ? 'flex-row-reverse' : ''}`}>
+            {hud.players
+              .filter((p) => p.team === team)
+              .map((p) => (
+                <span key={p.slot} title={p.name} className="relative grid size-[2.1em] place-items-center">
+                  <Face color={p.color} className={`size-full ${p.alive ? '' : 'opacity-30 grayscale'}`} />
+                  {p.back !== null && <span className="absolute text-[.95em] text-white">{p.back}</span>}
+                </span>
+              ))}
+          </span>
+          <HillTimer hill={hill} team={team} isSecret={own !== null && own !== team} />
+          {(room?.teamWins[team] ?? 0) > 0 && (
+            <span title="Rounds won" className="text-[1.1em] text-yellow-300">
+              {room?.teamWins[team]}
+            </span>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** When our own players are back. While one of them still plays, this would be in the way. */
+function Comeback({ hud: { players, isWipeout, hill, winner }, tile }: { hud: Hud; tile: number }) {
   const mine = players.filter((p) => p.mine);
   const dead = mine.filter((p) => !p.alive);
-  if (!isWipeout || players.length < 2 || winner !== null || dead.length === 0 || dead.length < mine.length) return null;
+  if (!(isWipeout || hill) || players.length < 2 || winner !== null || dead.length === 0 || dead.length < mine.length) return null;
   return (
     <ul className="pointer-events-none absolute inset-x-0 top-[38%] grid justify-items-center gap-[.6em] text-center leading-[1.4]" style={{ fontSize: Math.max(8, tile * 0.42) }}>
       {dead.map((p) => (
@@ -886,7 +958,7 @@ function KillFeed({ players, tile }: { players: HudPlayer[]; tile: number }) {
           ) : (
             <>
               {name(k.by)}
-              <Icon name={k.cause === 'air' ? 'airstrike' : k.cause} className="size-[1.6em]" />
+              <Icon name={iconOf(k.cause)} className="size-[1.6em]" />
               {name(k.victim)}
             </>
           )}
@@ -925,12 +997,19 @@ function Overlay({ session, hud, tile }: { session: Session; hud: Hud; tile: num
         <h2 className="text-2xl leading-10 md:text-[32px]" style={{ color: color ?? '#f87171' }}>
           {winner ? `${winner.name}${hud.teams ? ' team' : ''} wins!` : "It's a draw!"}
         </h2>
+        {hud.hill && (
+          <p className="flex flex-wrap justify-center gap-x-8 gap-y-2 text-xs">
+            {TEAMS.slice(0, hud.teams).map(({ name, colors: [own] }, team) => (
+              <span key={name} style={{ color: own }}>{`${name}: ${clock(Math.floor(hud.hill!.held[team]))} on the hill`}</span>
+            ))}
+          </p>
+        )}
         <FinalScore hud={hud} host={host} />
         {host ? (
-          <div className="grid w-64 gap-3">
+          <div className="grid w-64 gap-3 short:w-[420px] short:grid-cols-2">
             {room?.random ? (
               <>
-                <Button look="go" big data-main onClick={() => app.play()}>
+                <Button look="go" big className="short:col-span-2" data-main onClick={() => app.play()}>
                   {hasChoice ? 'Next map' : 'Play again'}
                 </Button>
                 {hasChoice && (
@@ -941,7 +1020,7 @@ function Overlay({ session, hud, tile }: { session: Session; hud: Hud; tile: num
               </>
             ) : (
               <>
-                <Button look="go" big data-main onClick={() => app.play()}>
+                <Button look="go" big className="short:col-span-2" data-main onClick={() => app.play()}>
                   Play again
                 </Button>
                 <Button look="brick" onClick={() => app.playRandom()}>
@@ -949,7 +1028,9 @@ function Overlay({ session, hud, tile }: { session: Session; hud: Hud; tile: num
                 </Button>
               </>
             )}
-            <Button onClick={() => app.backToLobby()}>Lobby</Button>
+            <Button className="short:even:col-span-2" onClick={() => app.backToLobby()}>
+              Lobby
+            </Button>
           </div>
         ) : (
           <div className="grid w-64 gap-5">
@@ -1018,7 +1099,8 @@ function Overlay({ session, hud, tile }: { session: Session; hud: Hud; tile: num
     );
   }
   const people = hud.players.filter((p) => !isBot(room, p));
-  if (hud.winner === null && started && people.length > 0 && people.length < hud.players.length && people.every((p) => !p.alive)) {
+  const isGone = (p: HudPlayer) => !p.alive && p.back === null;
+  if (hud.winner === null && started && people.length > 0 && people.length < hud.players.length && people.every(isGone)) {
     // Nobody has to wait until the bots are done with each other.
     return (
       <div data-layer className="absolute inset-x-0 bottom-[9%] flex justify-center">
@@ -1047,6 +1129,7 @@ function Overlay({ session, hud, tile }: { session: Session; hud: Hud; tile: num
               {`${own.name} team`}
             </span>
           )}
+          {!started && hud.hill && <span className="mt-[.6em] block text-[.5em] text-gray-200">{`Be on the hill for ${hud.hill.goal} seconds before the others`}</span>}
         </p>
       </div>
     );

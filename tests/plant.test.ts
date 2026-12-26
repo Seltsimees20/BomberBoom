@@ -2,32 +2,46 @@
 // how rounds and matches end.
 
 import { describe, expect, it } from 'vitest';
-import { BOMB_FUSE, BULLET_SPEED, CHAIN_DELAY, ROCKET_SPEED, TPS, WEAPON } from '../src/game/constants';
-import { buyItem, changeRules, createWorld, crossTiles, removePlayer, squareTiles, stepWorld } from '../src/game/engine';
+import { recruit } from '../src/game/bots';
+import { BOMB_FUSE, BULLET_SPEED, CHAIN_DELAY, FLASHBANG_SPEED, ROCKET_SPEED, TPS, WEAPON } from '../src/game/constants';
+import { buyItem, changeRules, createWorld, crossTiles, removePlayer, sellItem, squareTiles, stepWorld } from '../src/game/engine';
 import { MODES } from '../src/game/modes';
 import {
+  BURN,
   COUNTER,
   DEFUSE_TICKS,
   C4_TICKS,
+  FADE_TICKS,
+  FIREBOMB,
+  FIRE_TICKS,
   FRAG,
+  FREEZE_TICKS,
   GRENADE_SLOT,
-  GUN_SLOT,
+  GUNS,
   KIT,
   KIT_TICKS,
+  MACHINE_GUN,
+  MAIN_SLOT,
   MARKET_TICKS,
   MAX_MONEY,
   MOST,
+  PISTOL_SLOT,
   PLANT_TICKS,
+  REVOLVER,
   RIFLE,
   ROUND_TICKS,
+  SHOTGUN,
+  SMG,
   SMOKE,
   SMOKE_TICKS,
+  SNIPER,
   SPEED,
   START_MONEY,
   TERRORISTS,
   THROW_RANGE,
   WARES,
   addRecord,
+  bareOutfit,
   burstTiles,
   castRay,
   countRound,
@@ -42,12 +56,15 @@ import {
   refusal,
   richOutfit,
   siteName,
+  slotOf,
   wages,
   type Match,
   type Outfit,
 } from '../src/game/plant';
 import { BIG_MAPS, Zone, zoneAt } from '../src/game/sites';
-import { BEFORE_START, FLOOR, ShotKind, WALL, brick, columnOf, isBorder, isBrick, packOrders, readOrders, rowOf, tileAt, type GameEvent, type Orders, type Player, type World } from '../src/game/types';
+import { BEFORE_START, FLOOR, ShotKind, StrikeKind, WALL, brick, columnOf, isBorder, isBrick, packOrders, readOrders, rowOf, tileAt, type GameEvent, type Orders, type Player, type World } from '../src/game/types';
+import type { FramePlayer } from '../src/play/session';
+import { clarityOf } from '../src/play/sight';
 import { of } from './helpers';
 
 const EAST = 0;
@@ -89,13 +106,13 @@ const site = (map: number, name: 'A' | 'B') => {
 };
 const give = (p: Player, weapon: number) => {
   p.ammo[weapon] = MOST[weapon];
-  p.loadout = p.loadout.with(weapon === WEAPON.satchel ? 2 : [FRAG, SMOKE, WEAPON.flashbang].includes(weapon) ? GRENADE_SLOT : GUN_SLOT, weapon);
+  p.loadout = p.loadout.with(slotOf(weapon), weapon);
   p.weapon = weapon;
 };
 
 describe('the big maps', () => {
-  it('there are two, wider than the screen, and everything can be reached without breaking a brick', () => {
-    expect(BIG_MAPS).toHaveLength(2);
+  it('there are six, wider than the screen, and everything can be reached without breaking a brick', () => {
+    expect(new Set(BIG_MAPS.map(({ name }) => name)).size).toBe(6);
     for (const big of BIG_MAPS) {
       expect(big.width).toBeGreaterThan(60);
       expect(big.height).toBeGreaterThan(36);
@@ -234,17 +251,80 @@ describe('moving', () => {
 });
 
 describe('shooting', () => {
-  it('a pistol needs four hits, and a rifle three', () => {
-    for (const [gun, hits, cause] of [[WEAPON.gun, 4, 'gun'], [RIFLE, 3, 'rifle']] as const) {
-      const w = hall();
-      give(w.players[0], gun);
-      put(w, 1, 26, 40);
-      const events: GameEvent[] = [];
-      while (w.players[1].alive && w.tick < 900) events.push(...run(w, 1, (t) => [{ aim: EAST, fire: gun === RIFLE || w.tick % 2 === t % 2 }]));
-      expect(of(events, 'hurt')).toHaveLength(hits - 1);
+  /** Fires as fast as it goes, until the other one is dead. */
+  const duel = (gun: number, far: number) => {
+    const w = hall();
+    give(w.players[0], gun);
+    put(w, 1, 20 + far, 40);
+    const events: GameEvent[] = [];
+    while (w.players[1].alive && w.tick < 900) events.push(...run(w, 1, () => [{ aim: EAST, fire: w.tick % 2 === 0 }]));
+    return { w, events };
+  };
+
+  it('after a shot with the sniper rifle the pistol is ready soon, but the rifle needs as long as ever', () => {
+    const w = hall('tc');
+    const [p] = w.players;
+    give(p, SNIPER);
+    const fired: [tick: number, weapon: number | undefined][] = [];
+    const tick = (orders: Partial<Orders>) => {
+      for (const e of run(w, 1, () => [{ aim: NORTH, ...orders }])) if (e[0] === 'shot') fired.push([w.tick, e[8]]);
+    };
+    const press = (count: number) => {
+      for (let t = 0; t < 200 && fired.length < count; t++) tick({ fire: t % 2 === 0 });
+    };
+    press(1);
+    tick({ change: PISTOL_SLOT + 3 });
+    press(2);
+    tick({ change: MAIN_SLOT + 3 });
+    press(3);
+    const [first, second, third] = fired;
+    expect(fired.map(([, weapon]) => weapon)).toEqual([SNIPER, WEAPON.gun, SNIPER]);
+    expect(second[0] - first[0]).toBeLessThan(20);
+    expect(third[0] - first[0]).toBe(GUNS[SNIPER].pause);
+  });
+
+  it('every gun needs so many hits: four with the pistol, and only one with the sniper rifle', () => {
+    for (const [gun, hits, cause] of [[WEAPON.gun, 4, 'gun'], [REVOLVER, 2, 'revolver'], [SMG, 5, 'smg'], [RIFLE, 3, 'rifle'], [MACHINE_GUN, 4, 'machinegun'], [SNIPER, 1, 'sniper']] as const) {
+      const { w, events } = duel(gun, 3);
+      expect(of(events, 'hurt'), cause).toHaveLength(hits - 1);
       expect(of(events, 'die').map(([, slot, by, how]) => [slot, by, how])).toEqual([[1, 0, cause]]);
       expect(w.players[0].soldier!.money).toBe(MAX_MONEY); // there is no more than that
     }
+  });
+
+  it('a shotgun fires seven bullets at once: deadly right in front of somebody, and hardly anything from far away', () => {
+    const shots = ({ events }: ReturnType<typeof duel>) => of(events, 'sfx').filter(([, name]) => name === 'shootShotgun').length;
+    expect(of(duel(SHOTGUN, 1.5).events, 'die').map(([, , , how]) => how)).toEqual(['shotgun']);
+    expect([1.5, 4, 8].map((far) => shots(duel(SHOTGUN, far)))).toEqual([1, 2, expect.any(Number)]);
+    expect(shots(duel(SHOTGUN, 8))).toBeGreaterThan(2);
+    const w = hall();
+    give(w.players[0], SHOTGUN);
+    put(w, 1, 20, 50);
+    const [first, ...others] = of(run(w, 1, () => [{ aim: EAST, fire: true }]), 'shot');
+    expect([first, ...others].map(([, , , x, y, , slot, , weapon]) => [x, y, slot, weapon])).toEqual(Array.from({ length: 7 }, () => [20, 40, 0, SHOTGUN]));
+    const angles = [first, ...others].map(([, , , , , , , angle]) => angle!);
+    expect(angles).toEqual(angles.toSorted((a, b) => a - b)); // side by side
+    expect(Math.max(...angles) - Math.min(...angles)).toBeGreaterThan(0.28);
+    expect(w.players[0].ammo[SHOTGUN]).toBe(23); // that was a single shot
+    // They get 10 tiles far, and then they are gone.
+    run(w, 29);
+    expect(w.shots.map((s) => s.flown)).toEqual(Array.from({ length: 7 }, () => expect.closeTo(10, 0)));
+    run(w, 2);
+    expect(w.shots).toHaveLength(0);
+    put(w, 1, 30.6, 40);
+    run(w, 20);
+    expect(of(run(w, 60, (t) => [{ aim: EAST, fire: t === 0 }]), 'hurt')).toHaveLength(0);
+  });
+
+  it('heavy guns slow you down, but only while they are in your hands', () => {
+    const w = hall();
+    const distance = (weapon: number) => {
+      give(w.players[0], weapon);
+      put(w, 0, 20, 40);
+      run(w, 60, () => [{ move: EAST }]);
+      return w.players[0].x - 20;
+    };
+    for (const [weapon, tiles] of [[WEAPON.gun, 8], [SMG, 8], [MACHINE_GUN, 6], [SNIPER, 6.4], [WEAPON.bomb, 8]] as const) expect(distance(weapon), `${weapon}`).toBeCloseTo(tiles, 6);
   });
 
   it('works in every direction: whoever stands there is hit', () => {
@@ -267,7 +347,18 @@ describe('shooting', () => {
     expect(hits(run(w, 4))).toBe(1); // 20 tiles in a second
   });
 
-  it('a rifle fires for as long as the button is held, a pistol once for every press', () => {
+  it('fires for as long as the button is held, or once for every press', () => {
+    for (const [weapon, { pause, isAutomatic, bullets }] of Object.entries(GUNS)) {
+      const w = hall();
+      give(w.players[0], Number(weapon));
+      w.players[0].ammo[Number(weapon)] = Math.max(2, bullets);
+      put(w, 1, 20, 50);
+      const sounds = of(run(w, 60, () => [{ aim: NORTH, fire: true }]), 'sfx').length;
+      expect(sounds, weapon).toBe(isAutomatic ? Math.ceil(60 / pause) : 1);
+    }
+  });
+
+  it('a rifle fires 10 times in a second, and however fast somebody clicks, there is a limit', () => {
     const w = hall();
     give(w.players[0], RIFLE);
     put(w, 1, 20, 50);
@@ -309,20 +400,20 @@ describe('shooting', () => {
     }
   });
 
-  it('a rocket blows a hole of 7 x 7 tiles, and you get the pistol back when they are used up', () => {
+  it('a rocket blows a hole of 5 x 5 tiles, and you have the pistol in your hand when they are used up', () => {
     const w = hall();
     give(w.players[0], WEAPON.rocket);
-    put(w, 1, 40, 43);
+    put(w, 1, 40, 42);
     w.tiles[tileAt(w, 41, 40)] = WALL;
     w.tiles[tileAt(w, 40, 38)] = brick(5);
     const events = run(w, 120, (t) => [{ aim: EAST, fire: t === 0 }]);
-    expect(of(events, 'blast').map(([, kind, tiles, by]) => [kind, tiles.length, by])).toEqual([['rocket', 48, 0]]);
+    expect(of(events, 'blast').map(([, kind, tiles, by]) => [kind, tiles.length, by])).toEqual([['rocket', 24, 0]]);
     expect(of(events, 'die').map(([, slot, by, how]) => [slot, by, how])).toEqual([[1, 0, 'rocket']]);
     expect(w.tiles[tileAt(w, 40, 38)]).toBe(FLOOR);
     expect(w.players[0].weapon).toBe(WEAPON.rocket);
     w.winner = null;
     run(w, 10, (t) => [{ aim: WEST, fire: t === 0 }]);
-    expect([w.players[0].weapon, w.players[0].loadout[GUN_SLOT], w.players[0].ammo[WEAPON.gun]]).toEqual([WEAPON.gun, WEAPON.gun, 30]);
+    expect([w.players[0].weapon, w.players[0].loadout, w.players[0].ammo[WEAPON.gun]]).toEqual([WEAPON.gun, [WEAPON.bomb, null, WEAPON.gun, null, null], 30]);
   });
 
   it('sets off rockets, satchels and bombs, and shoots down grenades', () => {
@@ -334,9 +425,10 @@ describe('shooting', () => {
     expect(of(run(w, 50, (t) => [{ aim: EAST, fire: t === 0 }]), 'blast').map(([, kind]) => kind)).toEqual(['bomb']);
     give(w.players[1], FRAG);
     put(w, 1, 30, 44);
-    const thrown = run(w, 60, (t) => [undefined, { aim: NORTH, reach: 4, fire: t === 0 }]);
+    const thrown = run(w, 25, (t) => [undefined, { aim: NORTH, reach: 4, fire: t === 0 }]);
     expect(of(thrown, 'strike').map(([, s]) => [s.ex, s.ey])).toEqual([[30, 40]]);
     put(w, 1, 60, 50);
+    put(w, 0, 26, 40);
     const shot = run(w, 150, (t) => [{ aim: EAST, fire: t === 0 }]);
     expect(of(shot, 'strike-')).toHaveLength(1);
     expect(of(shot, 'blast')).toHaveLength(0);
@@ -374,12 +466,15 @@ describe('grenades', () => {
     return { w, events };
   };
 
-  it('all go off three seconds after they were thrown', () => {
+  it('all go off half a second after they have landed, near or far', () => {
     for (const [kind, what] of [[FRAG, 'blast'], [SMOKE, 'smoke'], [WEAPON.flashbang, 'flash']] as const) {
-      const { w, events } = thrown(kind);
-      expect(of(events, 'strike').map(([, s]) => [s.ex, s.ey])).toEqual([[26, 40]]);
-      expect(of(run(w, 3 * TPS - 1), what)).toHaveLength(0);
-      expect(of(run(w, 1), what)).toHaveLength(1);
+      for (const reach of [1, 6, 10]) {
+        const { w, events } = thrown(kind, reach);
+        expect(of(events, 'strike').map(([, s]) => [s.ex, s.ey])).toEqual([[20 + reach, 40]]);
+        const flight = (reach / FLASHBANG_SPEED) * TPS;
+        expect(of(run(w, flight + 0.5 * TPS - 1), what)).toHaveLength(0);
+        expect(of(run(w, 1), what)).toHaveLength(1);
+      }
     }
   });
 
@@ -406,6 +501,61 @@ describe('grenades', () => {
     expect(half.tiles).toHaveLength(5 * 7);
   });
 
+  it('a fire grenade sets 5 x 5 tiles on fire for 7 seconds, but nothing behind walls and bricks', () => {
+    const { w } = thrown(FIREBOMB);
+    const [[, fire]] = of(run(w, 180), 'fire');
+    expect([fire.tiles.length, fire.t1 - fire.t0, fire.by]).toEqual([25, FIRE_TICKS, 0]);
+    run(w, FIRE_TICKS + 60);
+    expect(w.plant!.fires).toHaveLength(0);
+    for (const [x, tile] of [[24, WALL], [27, brick(5)]] as const) for (let y = 1; y < 55; y++) w.tiles[tileAt(w, x, y)] = tile;
+    put(w, 0, 25.5, 40);
+    give(w.players[0], FIREBOMB);
+    run(w, 1, () => [{ aim: EAST, reach: 0, fire: true }]);
+    const [[, small]] = of(run(w, 60), 'fire');
+    expect(new Set(small.tiles.map((i) => columnOf(w, i)))).toEqual(new Set([25, 26]));
+    expect(w.tiles[tileAt(w, 27, 40)]).toBe(brick(5));
+  });
+
+  it('whoever stands in the fire loses 40 every second, and nobody of your own side without friendly fire', () => {
+    const burn = (friendlyFire: boolean) => {
+      const w = hall('ttcc', { friendlyFire });
+      give(w.players[0], FIREBOMB);
+      for (const [slot, x] of [[1, 27], [2, 25], [3, 29.6]]) put(w, slot, x, 41);
+      const events = run(w, 1, () => [{ aim: EAST, reach: 6, fire: true }]);
+      while (of(events, 'fire').length === 0) events.push(...run(w, 1));
+      events.push(...run(w, 60));
+      return { w, events, health: w.players.map((p) => p.soldier!.health) };
+    };
+    const { w, health } = burn(false);
+    expect(health).toEqual([100, 100, 60, 100]);
+    expect(burn(true).health).toEqual([100, 60, 60, 100]);
+    const events = run(w, 100);
+    expect(of(events, 'die').map(([, slot, by, how]) => [slot, by, how])).toEqual([[2, 0, 'fire']]);
+    // Walking through it costs less.
+    put(w, 3, 22, 40);
+    const before = w.players[3].soldier!.health;
+    run(w, 60, () => [undefined, undefined, undefined, { move: EAST }]);
+    expect([w.players[3].x > 28.5, before - w.players[3].soldier!.health]).toEqual([true, 2 * BURN + BURN * Number(w.players[3].soldier!.health < before - 2 * BURN)]);
+  });
+
+  it('smoke puts a fire out', () => {
+    const w = hall();
+    const { x, y } = { x: 26, y: 40 };
+    give(w.players[0], FIREBOMB);
+    run(w, 70, (t) => [{ aim: EAST, reach: 6, fire: t === 0 }]);
+    expect(w.plant!.fires).toHaveLength(1);
+    put(w, 1, x, y);
+    run(w, 30);
+    const left = w.players[1].soldier!.health;
+    expect(left).toBeLessThan(100);
+    give(w.players[0], SMOKE);
+    const events = run(w, 61, (t) => [{ aim: EAST, reach: 6, fire: t === 0 }]);
+    expect(of(events, 'smoke')).toHaveLength(1);
+    const then = w.players[1].soldier!.health;
+    run(w, 120);
+    expect(w.players[1].soldier!.health).toBe(then);
+  });
+
   it('only fly so far, and roll back from a wall', () => {
     const { events } = thrown(FRAG, 99);
     expect(of(events, 'strike').map(([, s]) => s.ex)).toEqual([20 + THROW_RANGE]);
@@ -419,20 +569,22 @@ describe('grenades', () => {
   it('4 goes through all of them, and after a throw the gun is back in hand', () => {
     const w = hall();
     const [p] = w.players;
-    for (const kind of [FRAG, SMOKE, WEAPON.flashbang]) p.ammo[kind] = 1;
-    p.loadout = [WEAPON.bomb, RIFLE, null, FRAG];
+    for (const kind of [FRAG, SMOKE, WEAPON.flashbang, FIREBOMB]) p.ammo[kind] = 1;
+    p.loadout = [WEAPON.bomb, RIFLE, WEAPON.gun, FRAG, null];
     p.ammo[RIFLE] = 90;
     p.weapon = RIFLE;
     const four = (times: number) => run(w, 2 * times, (t) => [{ change: t % 2 ? 0 : 3 + GRENADE_SLOT }]);
-    const seen = [1, 1, 1, 1].map((n) => (four(n), p.weapon));
-    expect(seen).toEqual([FRAG, SMOKE, WEAPON.flashbang, FRAG]);
+    const seen = [1, 1, 1, 1, 1].map((n) => (four(n), p.weapon));
+    expect(seen).toEqual([FRAG, SMOKE, WEAPON.flashbang, FIREBOMB, FRAG]);
     run(w, 30, (t) => [{ aim: NORTH, fire: t === 0 }]);
     expect([p.weapon, p.loadout[GRENADE_SLOT], p.ammo[FRAG]]).toEqual([RIFLE, SMOKE, 0]);
     four(1);
     expect(p.weapon).toBe(SMOKE);
     run(w, 30, (t) => [{ aim: NORTH, fire: t === 0 }]);
-    four(1);
-    run(w, 30, (t) => [{ aim: NORTH, fire: t === 0 }]);
+    for (let n = 0; n < 2; n++) {
+      four(1);
+      run(w, 30, (t) => [{ aim: NORTH, fire: t === 0 }]);
+    }
     expect([p.loadout[GRENADE_SLOT], p.weapon]).toEqual([null, RIFLE]);
     four(1);
     expect(p.weapon).toBe(RIFLE); // there is nothing in slot 4 any more
@@ -443,7 +595,7 @@ describe('the other slots', () => {
   it('the bomb is there from the start, as often as you like, and satchels go off with secondary fire', () => {
     const w = hall();
     const [p] = w.players;
-    expect(p.loadout).toEqual([WEAPON.bomb, WEAPON.gun, null, null]);
+    expect(p.loadout).toEqual([WEAPON.bomb, null, WEAPON.gun, null, null]);
     run(w, 1, () => [{ change: 3 }]);
     expect(of(run(w, 1, () => [{ fire: true }]), 'bomb')).toHaveLength(1);
     expect(of(run(w, 20, (t) => [{ fire: t % 2 === 0, move: EAST }]), 'bomb')).toHaveLength(0); // one at a time
@@ -600,8 +752,8 @@ describe('the C4', () => {
     expect([...carriers].sort()).toEqual([1, 3, 4, 5]);
   });
 
-  it('takes three seconds to plant, at both sites of both maps, and only there', () => {
-    for (const map of [0, 1]) {
+  it('takes three seconds to plant, at both sites of every map, and only there', () => {
+    for (const map of BIG_MAPS.keys()) {
       for (const name of ['A', 'B'] as const) {
         const { w, at } = ready(name, 'tc', map);
         expect(jobOf(w, w.players[0])).toBe('plant');
@@ -781,6 +933,50 @@ describe('how a round ends', () => {
   });
 });
 
+describe('hiding', () => {
+  const shown = (w: World, ticks: number, orders: Partial<Orders> | undefined) => {
+    run(w, ticks, () => [orders]);
+    return w.players[0].soldier!.shown;
+  };
+
+  it('whoever stands still and holds the walk button is hardly there after a moment', () => {
+    const w = hall();
+    expect(w.players[0].soldier!.shown).toBe(FADE_TICKS);
+    expect(shown(w, 60, {})).toBe(FADE_TICKS); // only standing still is not enough
+    expect(shown(w, 60, { move: EAST, pace: true })).toBe(FADE_TICKS); // nor only the button
+    expect(shown(w, 12, { pace: true })).toBe(FADE_TICKS - 12);
+    expect(shown(w, 60, { pace: true, aim: NORTH })).toBe(0); // looking around is fine
+    expect(shown(w, 1, { pace: true, move: WEST })).toBe(FADE_TICKS);
+    expect(shown(w, 60, { pace: true })).toBe(0);
+    expect(shown(w, 1, {})).toBe(FADE_TICKS); // let go
+  });
+
+  it('a shot, a hit, and working on the C4 show them for longer', () => {
+    const w = hall();
+    shown(w, 60, { pace: true });
+    expect(shown(w, 1, { pace: true, fire: true, aim: NORTH })).toBeGreaterThan(2 * FADE_TICKS);
+    expect(shown(w, 40, { pace: true })).toBeGreaterThan(FADE_TICKS);
+    expect(shown(w, 60, { pace: true })).toBe(0);
+    put(w, 1, 24, 40);
+    run(w, 20, (t) => [{ pace: true }, { aim: WEST, fire: t === 0 }]);
+    expect([w.players[0].soldier!.health, w.players[0].soldier!.shown > FADE_TICKS]).toEqual([75, true]);
+    const b = battle('tc');
+    const at = site(0, 'A');
+    b.plant!.carrier = 0;
+    put(b, 0, at.x, at.y);
+    expect(shown(b, 100, { pace: true, use: true })).toBeGreaterThan(FADE_TICKS);
+  });
+
+  it('their own side still sees them, and the others only as well as a satchel', () => {
+    const frame = (mine: number) => ({
+      players: ['a', 'b', 'c'].map((name, slot) => ({ name, slot, team: slot === 2 ? 1 : 0, mine: slot === mine, soldier: { shown: slot === 0 ? 0 : FADE_TICKS } })) as unknown as FramePlayer[],
+    });
+    const seen = (mine: number, slot = 0) => clarityOf(frame(mine), frame(mine).players[slot]);
+    expect([seen(0), seen(1), seen(2)]).toEqual([0.5, 0.7, 0.13]);
+    expect([seen(0, 1), seen(2, 1), seen(0, 2)]).toEqual([1, 1, 1]);
+  });
+});
+
 describe('money', () => {
   const poor = (money: number) => () => ({ ...freshOutfit(), money });
   const has = (w: World, slot = 0) => w.players[slot].soldier!.money;
@@ -788,8 +984,8 @@ describe('money', () => {
   it('everything has its price, and everybody begins with 800 dollars, a bomb and a pistol', () => {
     const w = battle('tc', { outfit: freshOutfit });
     expect(w.players.map((p) => [p.soldier!.money, p.soldier!.kit, p.loadout, p.weapon])).toEqual([
-      [START_MONEY, false, [WEAPON.bomb, WEAPON.gun, null, null], WEAPON.gun],
-      [START_MONEY, false, [WEAPON.bomb, WEAPON.gun, null, null], WEAPON.gun],
+      [START_MONEY, false, [WEAPON.bomb, null, WEAPON.gun, null, null], WEAPON.gun],
+      [START_MONEY, false, [WEAPON.bomb, null, WEAPON.gun, null, null], WEAPON.gun],
     ]);
     for (const { item, price } of WARES) {
       const rich = battle('tc');
@@ -804,13 +1000,105 @@ describe('money', () => {
     const w = battle('tc');
     const [p, q] = w.players;
     for (const item of [RIFLE, WEAPON.satchel, WEAPON.satchel, SMOKE, FRAG, WEAPON.flashbang, WEAPON.flashbang]) expect(buyItem(w, 0, item)).toHaveLength(1);
-    expect(p.loadout).toEqual([WEAPON.bomb, RIFLE, WEAPON.satchel, SMOKE]);
+    expect(p.loadout).toEqual([WEAPON.bomb, RIFLE, WEAPON.gun, SMOKE, WEAPON.satchel]);
     expect([p.weapon, p.ammo[RIFLE], p.ammo[WEAPON.satchel], p.ammo[FRAG], p.ammo[SMOKE], p.ammo[WEAPON.flashbang]]).toEqual([RIFLE, 90, 2, 1, 1, 2]);
     const money = has(w);
     for (const item of [RIFLE, WEAPON.satchel, FRAG, SMOKE, WEAPON.flashbang, KIT]) expect(buyItem(w, 0, item)).toHaveLength(0); // full, and the kit is for the others
     expect(has(w)).toBe(money);
     buyItem(w, 1, KIT);
     expect([q.soldier!.kit, buyItem(w, 1, KIT).length]).toEqual([true, 0]);
+  });
+
+  it('a big gun and a pistol have slots of their own, so you carry both', () => {
+    const w = battle('tc');
+    const [p] = w.players;
+    const press = (slot: number) => (run(w, 2, (t) => [{ change: t === 0 ? 3 + slot : 0 }]), p.weapon);
+    expect(p.loadout).toEqual([WEAPON.bomb, null, WEAPON.gun, null, null]);
+    expect(press(MAIN_SLOT)).toBe(WEAPON.gun); // there is nothing there yet
+    for (const item of [SNIPER, REVOLVER, FIREBOMB, WEAPON.satchel]) buyItem(w, 0, item);
+    expect(p.loadout).toEqual([WEAPON.bomb, SNIPER, REVOLVER, FIREBOMB, WEAPON.satchel]);
+    expect([0, 1, 2, 3, 4].map(press)).toEqual([WEAPON.bomb, SNIPER, REVOLVER, FIREBOMB, WEAPON.satchel]);
+    expect([[PISTOL_SLOT, REVOLVER], [MAIN_SLOT, SNIPER], [GRENADE_SLOT, FIREBOMB]].map(([slot, item]) => slotOf(item) === slot)).toEqual([true, true, true]);
+    // Next and previous go through all of them.
+    p.weapon = WEAPON.bomb;
+    expect([1, 1, 1, 1, 1].map((change) => (run(w, 2, (t) => [{ change: t === 0 ? change : 0 }]), p.weapon))).toEqual([SNIPER, REVOLVER, FIREBOMB, WEAPON.satchel, WEAPON.bomb]);
+    // A revolver that is used up makes way for the pistol, which was in the pocket all the time.
+    p.weapon = REVOLVER;
+    p.ammo[REVOLVER] = 1;
+    run(w, 30, (t) => [{ aim: NORTH, fire: t === 0 }]);
+    expect([p.loadout[PISTOL_SLOT], p.weapon, p.ammo[WEAPON.gun]]).toEqual([WEAPON.gun, SNIPER, 30]);
+    p.ammo[SNIPER] = 1;
+    run(w, 90, (t) => [{ aim: NORTH, fire: t === 0 }]);
+    expect([p.loadout[MAIN_SLOT], p.weapon]).toEqual([null, WEAPON.gun]);
+  });
+
+  it('E takes a gun into its own slot, and only what was in there falls down', () => {
+    const w = hall('tc');
+    const [p] = w.players;
+    give(p, RIFLE);
+    w.items = [{ id: 900, i: tileAt(w, 20, 40), kind: REVOLVER, n: 7 }];
+    expect(gunOffer(w, p)).toEqual({ i: tileAt(w, 20, 40), kind: REVOLVER, instead: null });
+    run(w, 1, () => [{ use: true }]);
+    expect([p.loadout.slice(0, 3), p.weapon, p.ammo[REVOLVER], w.items]).toEqual([[WEAPON.bomb, RIFLE, REVOLVER], REVOLVER, 7, []]);
+    w.items = [{ id: 901, i: tileAt(w, 20, 40), kind: SMG, n: 50 }];
+    expect(gunOffer(w, p)).toMatchObject({ kind: SMG, instead: RIFLE });
+    run(w, 2, (t) => [{ use: t === 1 }]);
+    expect([p.loadout.slice(0, 3), p.weapon, p.ammo[SMG], w.items.map(({ kind, n }) => [kind, n])]).toEqual([[WEAPON.bomb, SMG, REVOLVER], SMG, 50, [[RIFLE, 90]]]);
+    // Both are there for the others when they are dead.
+    w.items = [];
+    p.soldier!.health = 1;
+    give(w.players[1], WEAPON.gun);
+    put(w, 1, 24, 40);
+    run(w, 20, (t) => [undefined, { aim: WEST, fire: t === 0 }]);
+    expect(w.items.map(({ kind, n }) => [kind, n])).toEqual([[SMG, 50], [REVOLVER, 7]]);
+  });
+
+  it('what you have just bought you can give back, for all of the money', () => {
+    const w = battle('tc', { outfit: () => ({ ...freshOutfit(), money: 9000, extra: { [FRAG]: 1 } }) });
+    const [p, q] = w.players;
+    for (const item of [RIFLE, REVOLVER, SMOKE, WEAPON.flashbang, WEAPON.flashbang, WEAPON.satchel]) buyItem(w, 0, item);
+    buyItem(w, 1, KIT);
+    expect(sellItem(w, 0, FRAG)).toEqual([]); // that one is from the last round
+    expect(sellItem(w, 0, SNIPER)).toEqual([]);
+    for (const item of [RIFLE, REVOLVER, SMOKE, WEAPON.flashbang, WEAPON.flashbang, WEAPON.satchel]) expect(sellItem(w, 0, item)).toEqual([['refund', 0, item]]);
+    expect(sellItem(w, 0, WEAPON.flashbang)).toEqual([]); // there were only two
+    expect(sellItem(w, 1, KIT)).toHaveLength(1);
+    expect([has(w), has(w, 1), q.soldier!.kit]).toEqual([9000, 9000, false]);
+    expect([p.loadout, p.weapon, p.ammo[RIFLE], p.ammo[WEAPON.gun]]).toEqual([[WEAPON.bomb, null, WEAPON.gun, FRAG, null], WEAPON.gun, 0, 30]);
+  });
+
+  it('but not once you have used it, put it down, left your start, or run out of time', () => {
+    const w = battle('tc');
+    const [p] = w.players;
+    const { x, y } = p;
+    const give = (item: number) => sellItem(w, 0, item).length;
+    buyItem(w, 0, RIFLE);
+    run(w, 3, (t) => [{ aim: NORTH, fire: t === 0 }]);
+    expect([p.ammo[RIFLE], give(RIFLE)]).toEqual([89, 0]);
+    buyItem(w, 0, RIFLE); // only new bullets
+    expect([p.ammo[RIFLE], give(RIFLE)]).toEqual([90, 0]);
+    buyItem(w, 0, SMG);
+    buyItem(w, 0, SHOTGUN); // now the other one lies on the floor
+    expect([give(SMG), give(SHOTGUN), give(SHOTGUN)]).toEqual([0, 1, 0]);
+    // One of two flashbangs is gone.
+    p.soldier!.money = 5000;
+    buyItem(w, 0, WEAPON.flashbang);
+    buyItem(w, 0, WEAPON.flashbang);
+    p.weapon = WEAPON.flashbang;
+    run(w, 30, (t) => [{ aim: NORTH, fire: t === 20 }]);
+    expect([give(WEAPON.flashbang), give(WEAPON.flashbang), p.ammo[WEAPON.flashbang], has(w)]).toEqual([1, 0, 0, 4800]);
+    buyItem(w, 0, SMOKE);
+    put(w, 0, 40, 30);
+    expect(give(SMOKE)).toBe(0);
+    put(w, 0, x, y);
+    w.tick = MARKET_TICKS;
+    expect(give(SMOKE)).toBe(0);
+    w.tick = MARKET_TICKS - 1;
+    expect(give(SMOKE)).toBe(1);
+    // In the next round nothing can be given back any more.
+    buyItem(w, 0, SNIPER);
+    const next = battle('tc', { outfit: (slot) => outfitsAfter(w, newMatch(13), COUNTER, 'time')[slot] });
+    expect([next.players[0].loadout[MAIN_SLOT], sellItem(next, 0, SNIPER)]).toEqual([SNIPER, []]);
   });
 
   it('a second gun replaces the first one, which is there for a friend', () => {
@@ -870,7 +1158,6 @@ describe('money', () => {
       if (item === KIT) w.players[1].soldier!.kit = true;
       else give(w.players[1], item);
     }
-    w.players[1].loadout[GUN_SLOT] = RIFLE;
     w.players[1].soldier!.health = 1;
     put(w, 1, 24, 40);
     run(w, 20, (t) => [{ aim: EAST, fire: t === 0 }]);
@@ -939,7 +1226,7 @@ describe('a match', () => {
     w.players[1].alive = false;
     const next = outfitsAfter(w, newMatch(13), COUNTER, 'time');
     expect(next.map(({ money }) => money)).toEqual([2000 + 1900, 2000 + 1900, 4600 + 3250]);
-    expect(next.map(({ gun, kit }) => [gun, kit])).toEqual([[RIFLE, false], [WEAPON.gun, false], [WEAPON.gun, true]]);
+    expect(next.map(({ gun, pistol, kit }) => [gun, pistol, kit])).toEqual([[RIFLE, WEAPON.gun, false], [null, WEAPON.gun, false], [null, WEAPON.gun, true]]);
     const again = battle('ttc', { outfit: (slot) => next[slot] });
     expect(again.players.map((p) => [p.weapon, p.ammo[p.weapon], p.ammo[FRAG], p.soldier!.health])).toEqual([[RIFLE, 90, 1, 100], [WEAPON.gun, 30, 0, 100], [WEAPON.gun, 30, 0, 100]]);
     expect(outfitOf(again.players[0])).toEqual(next[0]);
@@ -953,10 +1240,10 @@ describe('a match', () => {
 });
 
 describe('a whole round', () => {
-  it('with eight players who do anything at all, on both maps: it always ends, and nothing breaks', () => {
+  it('with eight players who do anything at all, on every map: it always ends, and nothing breaks', () => {
     const endings = new Set<string>();
-    for (let game = 0; game < 14; game++) {
-      const map = game % 2;
+    for (let game = 0; game < 18; game++) {
+      const map = game % BIG_MAPS.length;
       const w = battle('ttttcccc', { map, seed: game + 1, friendlyFire: game % 3 === 0 });
       let seed = game + 11;
       const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
@@ -974,7 +1261,7 @@ describe('a whole round', () => {
       const isRight = (p: Player) =>
         Number.isFinite(p.x + p.y + p.soldier!.money) &&
         (!p.alive || w.tiles[tileAt(w, p.x, p.y)] === FLOOR) &&
-        p.loadout.length === 4 &&
+        p.loadout.length === 5 &&
         p.loadout.includes(p.weapon) &&
         Object.entries(MOST).every(([kind, most]) => (p.ammo[Number(kind)] ?? 0) <= most);
       let wrong = 0;
@@ -999,5 +1286,172 @@ describe('a whole round', () => {
       endings.add(`${ended![1]} ${ended![2]}`);
     }
     expect(endings.size).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe('bots', () => {
+  /** A round between bots only. `levels` is for the terrorists and for the counter-terrorists. */
+  const fight = (map: number, levels: [number, number], seed: number, { size = 4, money = 6000 } = {}) => {
+    const w = battle('tc'.repeat(size), { map, seed, outfit: () => bareOutfit(money) });
+    w.tick = -FREEZE_TICKS;
+    const bots = recruit(w.players.map(({ slot, team }) => ({ slot, team, level: levels[team] })), seed);
+    const events: GameEvent[] = [];
+    while (w.winner === null && w.tick < ROUND_TICKS + C4_TICKS + TPS) {
+      const inputs = bots.map((bot) => [{ btn: w.tick >= 0 ? bot.think(w) : 0, view: w.tick + 1 }]);
+      for (const bot of bots) for (const item of bot.shop(w)) events.push(...buyItem(w, bot.slot, item));
+      events.push(...stepWorld(w, inputs));
+    }
+    return { w, events };
+  };
+  /** One bot in an empty hall, where nobody else does anything. It stays with the person next to it, who has the C4. */
+  const watch = (level: number, x: number, prepare: (w: World) => void = () => {}) => {
+    const w = hall('tct');
+    [[20, 40], [x, 40], [20, 41]].forEach(([x, y], slot) => put(w, slot, x, y));
+    w.plant!.carrier = 2;
+    // Whoever does nothing stands there in the open.
+    for (const p of w.players) Object.assign(p.soldier!, { shown: 1e9 });
+    w.players[0].soldier!.aim = NORTH;
+    prepare(w);
+    const [bot] = recruit([{ slot: 0, team: w.players[0].team, level }], 4);
+    const step = (ticks: number) => {
+      const events: GameEvent[] = [];
+      for (let t = 0; t < ticks; t++) events.push(...stepWorld(w, w.players.map((p) => [{ btn: p.slot === 0 ? bot.think(w) : packOrders({ ...NOTHING, aim: 0 }), view: w.tick + 1 }])));
+      return events;
+    };
+    return { w, step };
+  };
+
+  it('play whole rounds on every map: sometimes they plant, sometimes they defuse, and nobody gets stuck', () => {
+    const all: GameEvent[] = [];
+    const wins = [0, 0];
+    for (const map of BIG_MAPS.keys()) {
+      for (let seed = 1; seed <= 5; seed++) {
+        const { w, events } = fight(map, [1, 1], seed);
+        expect(w.winner, `${BIG_MAPS[map].name}, round ${seed}`).not.toBe(null);
+        expect(w.tick, `${BIG_MAPS[map].name}, round ${seed}`).toBeLessThan(90 * TPS);
+        wins[w.winner!]++;
+        all.push(...events);
+      }
+    }
+    expect(of(all, 'planted').length).toBeGreaterThan(8);
+    expect(of(all, 'defused').length).toBeGreaterThan(1);
+    // Neither side has it easier.
+    expect(Math.min(...wins)).toBeGreaterThan(8);
+    // They use a lot of what there is, and hardly ever hit themselves.
+    const guns = new Set(of(all, 'shot').map((e) => e[8]));
+    for (const gun of [RIFLE, SNIPER, WEAPON.gun]) expect([...guns], `${gun}`).toContain(gun);
+    expect(of(all, 'die').filter((e) => e[2] === e[1]).length).toBeLessThan(4);
+  }, 60_000);
+
+  it('the higher the level, the better they are', () => {
+    for (const [level, better] of [[0, 1], [1, 2]]) {
+      let won = 0;
+      for (let n = 0; n < 6; n++) won += Number(fight(n, n % 2 ? [better, level] : [level, better], n + 1).w.winner === (n % 2 ? TERRORISTS : COUNTER));
+      expect(won).toBeGreaterThanOrEqual(5);
+    }
+  }, 60_000);
+
+  it('buy what they can pay: a pistol at first, and a big gun later', () => {
+    const bought = (money: number, level: number) => {
+      const { w, events } = fight(0, [level, level], 3, { money });
+      for (const p of w.players) expect(p.soldier!.money).toBeGreaterThanOrEqual(0);
+      return of(events, 'bought').map((e) => e[2]);
+    };
+    expect(bought(0, 1)).toEqual([]);
+    for (const level of [0, 1, 2]) {
+      expect(bought(6000, level).filter((item) => slotOf(item) === MAIN_SLOT), `level ${level}`).toHaveLength(8);
+      expect(bought(800, level).some((item) => item === SNIPER || item === RIFLE)).toBe(false);
+    }
+    // Only one side has any use for it.
+    const { w, events } = fight(0, [2, 2], 3);
+    const kits = of(events, 'bought').filter((e) => e[2] === KIT);
+    expect(kits.length).toBeGreaterThan(2);
+    for (const [, slot] of kits) expect(w.players[slot].team).toBe(COUNTER);
+  });
+
+  it.each([[0, 30], [1, 15], [2, 6]])('level %i needs a moment before it shoots', (level, least) => {
+    const { step } = watch(level, 28);
+    let first = 0;
+    while (first < 10 * TPS && of(step(1), 'shot').length === 0) first++;
+    expect(first).toBeGreaterThan(least);
+    expect(first).toBeLessThan(3 * TPS);
+  });
+
+  it('do not know what is in smoke, and find somebody who hides only from close by', () => {
+    const shots = (prepare: (w: World) => void) => of(watch(1, 28, prepare).step(1.4 * TPS), 'shot').length;
+    expect(shots(() => {})).toBeGreaterThan(0);
+    expect(shots((w) => w.plant!.smokes.push({ id: 1, x: 28, y: 40, t0: -100, t1: 1e6, tiles: squareTiles(w, 28, 40, 3) }))).toBe(0);
+    const hides = (w: World) => Object.assign(w.players[1].soldier!, { shown: 0 });
+    const still = (x: number) => {
+      const { w, step } = watch(1, x);
+      let shots = 0;
+      for (let t = 0; t < 1.4 * TPS; t++) {
+        hides(w);
+        shots += of(step(1), 'shot').length;
+      }
+      return shots;
+    };
+    expect(still(28)).toBe(0);
+    expect(still(22)).toBeGreaterThan(0);
+  });
+
+  it('see nothing for a while after a flashbang', () => {
+    const { step } = watch(2, 28, (w) => w.strikes.push({ id: w.nextId++, kind: StrikeKind.Flash, sx: 28, sy: 40, ex: 24, ey: 40, owner: 1, t0: w.tick, t1: w.tick + 3 }));
+    expect(of(step(1.5 * TPS), 'shot')).toHaveLength(0);
+    expect(of(step(4 * TPS), 'shot').length).toBeGreaterThan(0);
+  });
+
+  it('go with the person who carries the C4, and take care of it when it falls down', () => {
+    // Nobody from the other side comes near them.
+    const w = hall('tttc');
+    [[30, 45], [20, 12], [70, 20], [80, 5]].forEach(([x, y], slot) => put(w, slot, x, y));
+    w.plant!.carrier = 0;
+    const bots = recruit([1, 2].map((slot) => ({ slot, team: TERRORISTS, level: 1 })), 1);
+    const step = () => stepWorld(w, w.players.map((p) => [{ btn: bots.find((bot) => bot.slot === p.slot)?.think(w) ?? packOrders({ ...NOTHING }), view: w.tick + 1 }]));
+    const distance = (slot: number, to: { x: number; y: number }) => Math.hypot(w.players[slot].x - to.x, w.players[slot].y - to.y);
+    for (let t = 0; t < 14 * TPS; t++) {
+      // Whoever has it walks up and down.
+      w.players[0].y = 45 - Math.floor(t / 60) % 8;
+      step();
+    }
+    for (const slot of [1, 2]) expect(distance(slot, w.players[0])).toBeLessThan(6);
+    // They do not wait forever for somebody who stands around.
+    for (let t = 0; t < 18 * TPS; t++) step();
+    const { middles } = BIG_MAPS[0];
+    for (const slot of [1, 2]) expect(Math.min(...middles.map((site) => distance(slot, site)))).toBeLessThan(18);
+    expect(w.plant!.carrier).toBe(0);
+    removePlayer(w, 0);
+    for (let t = 0; t < 15 * TPS && (w.plant!.carrier === null || w.plant!.carrier === 0); t++) step();
+    expect([1, 2]).toContain(w.plant!.carrier);
+  });
+
+  it('get out of a fire, and away from the C4 before it goes off', () => {
+    const { w, step } = watch(1, 80, (w) => w.plant!.fires.push({ id: 1, x: 20, y: 40, t0: -10, t1: 1e6, by: 1, tiles: squareTiles(w, 20, 40, 2) }));
+    step(0.8 * TPS);
+    const { x, y, soldier } = w.players[0];
+    expect(Math.max(Math.abs(x - 20), Math.abs(y - 40))).toBeGreaterThan(2.4);
+    expect(soldier!.health).toBeGreaterThan(50);
+
+    const late = watch(1, 80, (w) => Object.assign(w.plant!, { carrier: null, x: 20, y: 40, end: w.tick + 5 * TPS }));
+    const events = late.step(6 * TPS);
+    expect(of(events, 'end')).toHaveLength(1);
+    expect(late.w.players[0].alive).toBe(true);
+  });
+
+  it('play the same round again with the same numbers', () => {
+    const play = () => {
+      const { w } = fight(3, [1, 2], 9);
+      return JSON.stringify([w.tick, w.winner, w.players]);
+    };
+    expect(play()).toBe(play());
+  });
+
+  it('a person gets the C4 before a bot does', () => {
+    const seats = [...'tttctc'].map((side, i) => ({ name: `P${i + 1}`, team: side === 't' ? TERRORISTS : COUNTER }));
+    const outfits = seats.map(() => freshOutfit());
+    const carriers = (bots: { slot: number }[]) => new Set(Array.from({ length: 30 }, (_, seed) => createWorld(0, RULES, seats, seed, { teams: 2, online: true, outfits, bots }).plant!.carrier));
+    expect(carriers([])).toEqual(new Set([0, 1, 2, 4]));
+    expect(carriers([{ slot: 0 }, { slot: 2 }])).toEqual(new Set([1, 4]));
+    expect(carriers([{ slot: 0 }, { slot: 1 }, { slot: 2 }, { slot: 4 }])).toEqual(new Set([0, 1, 2, 4]));
   });
 });

@@ -128,7 +128,7 @@ export interface Snapshot {
 }
 
 /** For the parts of a soldier that are only needed by their own computer. */
-const HIDDEN = { wait: 0, wish: 0, firing: false, using: false, isDone: false };
+const HIDDEN = { wait: 0, cool: 0, wish: 0, firing: false, using: false, isDone: false, bought: [] };
 const AIM_STEPS = 1024 / (2 * Math.PI);
 
 function writeSoldier(w: Writer, s: Soldier | null, isOwn: boolean) {
@@ -139,16 +139,22 @@ function writeSoldier(w: Writer, s: Soldier | null, isOwn: boolean) {
   w.u16(s.work);
   w.u16(Math.round(s.aim * AIM_STEPS) & 1023);
   w.u8(Math.round(s.reach * 8));
+  w.u8(s.shown);
   if (!isOwn) return;
   w.u8(s.wait);
+  w.u8(s.cool);
   w.u8(s.wish);
+  w.u8(s.bought.length);
+  for (const item of s.bought) w.u8(item);
 }
 
 function readSoldier(r: Reader, isOwn: boolean): Soldier | null {
   const bits = r.u8();
   if (!bits) return null;
-  const seen = { kit: (bits & 2) !== 0, health: r.u8(), money: r.u16(), work: r.u16(), aim: r.u16() / AIM_STEPS, reach: r.u8() / 8 };
-  return isOwn ? { ...seen, firing: (bits & 4) !== 0, using: (bits & 8) !== 0, isDone: (bits & 16) !== 0, wait: r.u8(), wish: r.u8() } : { ...seen, ...HIDDEN };
+  const seen = { kit: (bits & 2) !== 0, health: r.u8(), money: r.u16(), work: r.u16(), aim: r.u16() / AIM_STEPS, reach: r.u8() / 8, shown: r.u8() };
+  if (!isOwn) return { ...seen, ...HIDDEN };
+  const [firing, using, isDone] = [4, 8, 16].map((bit) => (bits & bit) !== 0);
+  return { ...seen, firing, using, isDone, wait: r.u8(), cool: r.u8(), wish: r.u8(), bought: Array.from({ length: r.u8() }, () => r.u8()) };
 }
 
 const flags = (p: Player) => mask([p.alive, p.moving, p.aiming, p.freeLook]);

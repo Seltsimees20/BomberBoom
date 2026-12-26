@@ -2,12 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { addressesOf } from '../src/audio/audio';
 import { DEFAULT_CONTROLS, allSlots, isOrder, keyAt, readControls, readSettings, rebind, settings } from '../src/app/settings';
 import { DEFAULT_ORDER, INFINITE, WEAPON, WEAPONS } from '../src/game/constants';
+import { BIG_MAPS } from '../src/game/sites';
 import { BTN_FIRE, BTN_FREE, BTN_LOOK_AHEAD, BTN_NEXT, BTN_PACE, BTN_PREV, BTN_SECOND, BTN_STEP, BTN_TAKE, btnElse, btnLook, btnTile, btnWeapon, DX, DY } from '../src/game/types';
 import { DEFAULT_PAD, PAD_ACTIONS } from '../src/input/gamepad';
 import { Keyboard, keyName } from '../src/input/keyboard';
 import { addressOf, isValidName } from '../src/net/mailbox';
 import { MAPS } from '../src/game/maps';
-import { MODES } from '../src/game/modes';
+import { HILL_MAPS, MODES } from '../src/game/modes';
 import { DOWN, LEFT, RIGHT, UP } from './helpers';
 
 const [p1, p2, , p4] = DEFAULT_CONTROLS.players;
@@ -571,9 +572,14 @@ describe('settings', () => {
     for (const slots of [0, 13, 2.5, '6', null]) expect(readSettings({ slots } as never).slots).toBe(6);
     // Random maps came with version 11: at first off, and with all of them.
     expect([fresh.random, fresh.pool]).toEqual([false, MAPS.map((_, map) => map)]);
-    expect(readSettings({ random: true, pool: [4, 0, 13] } as never)).toMatchObject({ random: true, pool: [4, 0, 13] });
-    expect(readSettings({ pool: [] } as never).pool).toEqual([]);
-    for (const pool of [null, 'x', [1, 1], [14], [-1], [0.5], ['0']]) expect(readSettings({ random: 'yes', pool } as never)).toMatchObject({ random: false, pool: fresh.pool });
+    expect(readSettings({ random: true, pool: [4, 0, 13] } as never)).toMatchObject({ random: true, pool: [4, 0, 13, ...HILL_MAPS] });
+    expect(readSettings({ pool: [] } as never).pool).toEqual(HILL_MAPS);
+    for (const pool of [null, 'x', [1, 1], [20], [-1], [0.5], ['0']]) expect(readSettings({ random: 'yes', pool } as never)).toMatchObject({ random: false, pool: fresh.pool });
+    // King of the hill came with version 18, and so did its maps. Whoever selects some of them keeps those.
+    expect(readSettings({ random: true, pool: [4, 14, 16] } as never).pool).toEqual([4, 14, 16]);
+    expect(fresh.hill).toEqual({ goal: 60, back: 5, isSecret: false });
+    expect(readSettings({ game: 'hill', hill: { goal: 90, back: 0, isSecret: true } } as never)).toMatchObject({ game: 'hill', hill: { goal: 90, back: 0, isSecret: true } });
+    for (const hill of [null, 'x', { goal: 5, back: -1, isSecret: 1 }, { goal: 301, back: 31 }, { goal: '60', back: null }]) expect(readSettings({ hill } as never).hill).toEqual(fresh.hill);
     // The aiming speed came with version 10, and in version 12 every player got a controller of their own.
     expect([fresh.keyAim, fresh.friendly]).toEqual([1, false]);
     expect(fresh.pads).toEqual(Array(4).fill({ device: null, maps: {}, aim: 1 }));
@@ -597,7 +603,7 @@ describe('settings', () => {
     expect(readSettings({ isPlant: true, plant } as never)).toMatchObject({ game: 'plant', plant }); // that is how version 13 saved it
     for (const game of ['last', 'wipeout', 'plant']) expect(readSettings({ game } as never).game).toBe(game);
     const usual = { map: 0, target: 13, speed: 0.8, pace: 0.7, friendlyFire: false };
-    for (const wrong of [undefined, null, 'x', {}, { map: 2, target: 4, speed: 0, pace: 99, friendlyFire: 'yes' }, { map: -1, target: '5', speed: '1', pace: null }]) {
+    for (const wrong of [undefined, null, 'x', {}, { map: BIG_MAPS.length, target: 4, speed: 0, pace: 99, friendlyFire: 'yes' }, { map: -1, target: '5', speed: '1', pace: null }]) {
       expect(readSettings({ isPlant: 'yes', plant: wrong } as never)).toMatchObject({ game: 'last', plant: usual });
     }
     for (const game of [undefined, null, 1, 'other']) expect(readSettings({ game } as never).game).toBe('last');

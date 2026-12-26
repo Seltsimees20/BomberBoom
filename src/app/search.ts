@@ -108,7 +108,7 @@ const isCount = (n: unknown, below: number) => typeof n === 'number' && Number.i
 function isOpenRoom(s: Partial<OpenRoom>): s is OpenRoom {
   const { host, code, map, random, mode, game, plant, teams, players, playing, place } = s;
   if (typeof host !== 'string' || !isValidName(host) || typeof code !== 'string' || !/^[a-z0-9]{1,20}$/.test(code)) return false;
-  if (game === 'plant' ? !isCount(plant, BIG_MAPS.length) : plant !== null || (game !== 'last' && game !== 'wipeout')) return false;
+  if (game === 'plant' ? !isCount(plant, BIG_MAPS.length) : plant !== null || (game !== 'last' && game !== 'wipeout' && game !== 'hill')) return false;
   if (!isCount(map, MAPS.length) || !isCount(mode, MODES.length) || !isCount(players, MAX_PLAYERS + 1)) return false;
   if (!TEAM_COUNTS.some((count) => count === teams) || typeof playing !== 'boolean' || typeof random !== 'boolean' || typeof place !== 'object' || place === null) return false;
   const { center, country, zone, echo } = place as Partial<Place>;

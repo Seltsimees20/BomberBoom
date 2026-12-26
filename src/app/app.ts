@@ -4,18 +4,19 @@
 // simply a room that nobody else has joined.
 
 import { OWN_SOUNDS, audio } from '../audio/audio';
-import { BOT_ORDER, Bot, LEVELS } from '../game/bots';
-import { MAX_LOCAL, MAX_PLAYERS, WEAPONS } from '../game/constants';
+import type { SfxName } from '../audio/names';
+import { BOT_ORDER, Bot, LEVELS, recruit } from '../game/bots';
+import { MAX_LOCAL, MAX_PLAYERS, TPS, WEAPONS } from '../game/constants';
 import { pickMap } from '../game/maps';
 import { MODES, isUsual, mapsFor, type Rules } from '../game/modes';
-import { GUN_SLOT, THROW_RANGE, addRecord, countRound, freshOutfit, gridOf, newMatch, nextRound, outfitsAfter, richOutfit, type Match, type Outfit } from '../game/plant';
+import { COUNTER, FREEZE_TICKS, THROW_RANGE, addRecord, countRound, freshOutfit, gridOf, isGun, newMatch, nextRound, outfitsAfter, richOutfit, type Match, type Outfit } from '../game/plant';
 import { slotsOf } from '../game/shop';
 import { fillTeams, teamSize } from '../game/teams';
 import { AIMING, BTN_PACE, mergeInput, packOrders, type DeathCause, type Dir, type Ending, type GameEvent, type Point } from '../game/types';
 import { Pads, padLabel, type Pad } from '../input/gamepad';
 import { Hands, atKeyboard, describePad, findWishes, type Hand, type Wish } from '../input/hands';
 import { Keyboard, type PlayerKeys } from '../input/keyboard';
-import { hideRing, keepRing, moveRing, pressBack, pressMain, pressRing, showRing } from '../input/ring';
+import { hideRing, keepRing, moveRing, pressBack, pressExtra, pressMain, pressRing, showRing } from '../input/ring';
 import { isTouch } from '../input/touch';
 import { Link, type CloseReason, type Signal } from '../net/link';
 import { Mailbox, cleanName, isValidName, type NameState, type Route } from '../net/mailbox';
@@ -23,9 +24,9 @@ import { whereAmI, type Whereabouts } from '../net/place';
 import { every } from '../net/ticker';
 import { GuestSession } from '../play/guest';
 import { HostSession } from '../play/host';
-import { NOBODY, PROTOCOL, type FromGuest, type FromHost, type GameKind, type PlantRoom, type Room, type Seat } from '../play/messages';
+import { NOBODY, PROTOCOL, type FromGuest, type FromHost, type GameKind, type HillRoom, type PlantRoom, type Room, type Seat } from '../play/messages';
 import type { Session } from '../play/session';
-import { blinded } from '../play/sight';
+import { blinded, type Camera } from '../play/sight';
 import { Crier, RoomList, type ListedRoom, type OpenRoom, type Place } from './search';
 import { allSlots, isOrder, keyAt, padMapOf, rulesOf, settings, type PlantSettings } from './settings';
 import { Store } from './store';
@@ -109,6 +110,8 @@ const newPlantRoom = (): PlantRoom => {
   const { map, target, speed, pace } = settings.get().plant;
   return { map, target, speed, pace, match: null };
 };
+/** And King of the hill. */
+const newHillRoom = (): HillRoom => ({ ...settings.get().hill });
 /** How fast a controller scrolls, in pixels per second. */
 const SCROLL_SPEED = 900;
 /** How many teams there are in bomb plant mode. */
@@ -133,10 +136,11 @@ const NO_THUMB: { angle: number | null; lean: number } = { angle: null, lean: 0 
 /** The rules that count for the round that is on. In bomb plant mode blocks drop nothing. */
 const liveRules = ({ rules, plant }: Room) => (plant ? { ...rules, drops: 0, speed: plant.speed, pace: plant.pace } : rules);
 /** The maps that can come up by chance: those that the host has selected, as far as they go with the mode. */
-export const choicesOf = ({ mode, rules, pool }: Room) => mapsFor(mode, rules).filter((map) => pool.includes(map));
-/** Changes the map if it does not go with the mode. */
+export const mapsOf = ({ mode, rules, hill }: Room) => mapsFor(mode, rules, hill !== null);
+export const choicesOf = (room: Room) => mapsOf(room).filter((map) => room.pool.includes(map));
+/** Changes the map if it does not go with the mode, or with the game. */
 const withMap = (room: Room): Room => {
-  const maps = mapsFor(room.mode, room.rules);
+  const maps = mapsOf(room);
   return maps.includes(room.map) ? room : { ...room, map: maps[0] };
 };
 /** Someone who has the page open answers within this time. */
@@ -163,7 +167,7 @@ class App {
   /** The board listens here to add sparks and debris. */
   onEffect: ((e: GameEvent) => void) | null = null;
   /** How loud something is on a big map, from 0 to 1. The board knows, because it knows what is in view. */
-  ear: ((at: Point, far: number) => number) | null = null;
+  ear: Pick<Camera, 'loudness' | 'sideOf'> | null = null;
   /** The settings screen takes the next key press through this. Null means cancelled. */
   captureKey: ((key: string | null) => void) | null = null;
 
@@ -416,13 +420,13 @@ class App {
     this.go('lobby');
   }
 
-  /** From the tutorial: straight into a round against an easy bot. */
-  tryOut() {
-    if (this.s.room) return;
+  /** From the tutorial: straight into a round with easy bots. One is enough if there are no teams. */
+  tryOut(game: GameKind) {
+    if (this.s.room || (game === 'plant' && !this.username)) return;
     this.openLobby();
-    this.setGame('last');
+    this.setGame(game);
     settings.update({ bot: 0 });
-    this.addBot();
+    for (let bots = game === 'last' ? 1 : 5; bots > 0; bots--) this.addBot();
     this.play();
   }
 
@@ -444,6 +448,7 @@ class App {
       rules: rulesOf(mode),
       game,
       plant: isPlant ? newPlantRoom() : null,
+      hill: game === 'hill' ? newHillRoom() : null,
       teams,
       friendlyFire: isPlant && plant.friendlyFire,
       teamWins: Array.from({ length: teams }, () => 0),
@@ -458,7 +463,7 @@ class App {
       relayed: [],
     };
     this.state.update({ me: 0 });
-    this.setRoom({ ...room, seats: this.arrange([this.newSeat(0)], room) });
+    this.setRoom(withMap({ ...room, seats: this.arrange([this.newSeat(0)], room) }));
   }
 
   private newSeat(computer: number, bot: number | null = null): Seat {
@@ -542,8 +547,8 @@ class App {
 
   // --- Bomb plant mode ---
 
-  /** The teams and the bots of the other games, for when the host comes back to them. */
-  private before: Partial<Record<GameKind, { teams: number; friendlyFire: boolean; bots: Seat[] }>> = {};
+  /** The map and the teams of the other games, for when the host comes back to them. */
+  private before: Partial<Record<GameKind, Pick<Room, 'map' | 'teams' | 'friendlyFire'>>> = {};
   /** Those who share a computer with somebody, and so cannot play bomb plant mode. */
   private sharing: Seat[] = [];
 
@@ -553,27 +558,38 @@ class App {
     const { room } = this.s;
     if (!room || !this.isHost || game === room.game || (game === 'plant' && !room.host)) return;
     settings.update({ game });
-    const { teams: old, friendlyFire: oldFire, seats: all } = room;
-    this.before[room.game] = { teams: old, friendlyFire: oldFire, bots: all.filter((seat) => seat.bot !== null) };
-    const { teams, friendlyFire, bots } = this.before[game] ?? { teams: game === 'last' ? 0 : SIDES, friendlyFire: game === 'plant' && settings.get().plant.friendlyFire, bots: [] };
-    const next = { ...room, game, plant: game === 'plant' ? newPlantRoom() : null, teams, friendlyFire, teamWins: Array.from({ length: teams }, () => 0) };
+    const { map: old, teams: oldTeams, friendlyFire: oldFire, seats: all } = room;
+    this.before[room.game] = { map: old, teams: oldTeams, friendlyFire: oldFire };
+    const { map, teams, friendlyFire } = this.before[game] ?? { map: old, teams: game === 'last' ? 0 : SIDES, friendlyFire: game === 'plant' && settings.get().plant.friendlyFire };
+    const next = withMap({
+      ...room,
+      game,
+      map,
+      plant: game === 'plant' ? newPlantRoom() : null,
+      hill: game === 'hill' ? newHillRoom() : null,
+      teams,
+      friendlyFire,
+      teamWins: Array.from({ length: teams }, () => 0),
+    });
     // They are back in the next game that is not only for one at each computer, if their computer is still there.
     const isThere = (seat: Seat) => all.some((other) => other.computer === seat.computer);
     const everybody = [...all.filter((seat) => seat.bot === null), ...this.sharing.filter(isThere)].slice(0, MAX_PLAYERS);
     const isSharing = (seat: Seat, i: number) => game === 'plant' && everybody.findIndex((other) => other.computer === seat.computer) !== i;
     this.sharing = everybody.filter(isSharing);
     const people = everybody.filter((seat, i) => !isSharing(seat, i));
+    const bots = all.filter((seat) => seat.bot !== null);
     const seats = withoutSpareBots([...people, ...bots]).map((seat) => ({ ...seat, team: -1 }));
     this.setRoom(withoutWins({ ...next, seats: this.arrange(seats, next) }));
   }
 
   // --- Bots ---
 
-  /** Host only, and only in Last man standing. */
-  addBot() {
+  /** Host only. With teams it comes into the smallest one, or into the one that is asked for. */
+  addBot(team = -1) {
     const { room } = this.s;
-    if (!room || !this.isHost || room.game !== 'last' || room.seats.length >= MAX_PLAYERS) return;
-    this.setSeats([...room.seats, this.newSeat(NOBODY, settings.get().bot)]);
+    if (!room || !this.isHost || room.seats.length >= MAX_PLAYERS) return;
+    const isFull = room.teams > 0 && room.seats.filter((seat) => seat.team === team).length >= teamSize(room.teams);
+    this.setSeats([...room.seats, { ...this.newSeat(NOBODY, settings.get().bot), team: isFull ? -1 : team }]);
   }
 
   /** How well it plays. The next one that is added is as good as this one. */
@@ -584,6 +600,14 @@ class App {
     this.setRoom({ ...room, seats: room.seats.map((other) => (other.id === seat.id ? { ...other, bot } : other)) });
   }
 
+  /** Host only: how long King of the hill takes, and what everybody knows. Also for the next time. */
+  changeHill(change: Partial<HillRoom>) {
+    const { room } = this.s;
+    if (!room?.hill || !this.isHost) return;
+    settings.update({ hill: { ...settings.get().hill, ...change } });
+    this.setRoom({ ...room, hill: { ...room.hill, ...change } });
+  }
+
   /** Host only: the map, the length, and the speeds. Also for the next time. */
   changePlant({ friendlyFire, ...change }: Partial<PlantSettings>) {
     const { room } = this.s;
@@ -591,6 +615,9 @@ class App {
     settings.update({ plant: { ...settings.get().plant, ...change, ...(friendlyFire === undefined ? {} : { friendlyFire }) } });
     this.setRoom({ ...room, friendlyFire: friendlyFire ?? room.friendlyFire, plant: { ...room.plant, ...change } });
   }
+
+  /** King of the hill: the last team that had it to themselves, -1 at first. */
+  private holder = -1;
 
   /** What everybody brings into the next round, by the id of their seat. */
   private outfits = new Map<number, Outfit>();
@@ -659,11 +686,11 @@ class App {
     this.setRoom({ ...room, plant: { ...room.plant, match: next } });
   }
 
-  /** One of the players here, counting from 0, buys something. */
-  buy(player: number, item: number) {
+  /** One of the players here, counting from 0, buys something or gives it back. */
+  trade(what: 'buy' | 'refund', player: number, item: number) {
     const { session } = this.s;
-    if (session instanceof HostSession) session.buy(0, player, item);
-    else this.uplink?.link.send({ t: 'buy', player, item });
+    if (session instanceof HostSession) session.trade(what, 0, player, item);
+    else this.uplink?.link.send({ t: what, player, item });
   }
 
   // --- Teams ---
@@ -671,7 +698,7 @@ class App {
   /** Host only: so many teams, or 0 for none. Everybody is dealt out anew, one after the other. */
   setTeams(teams: number) {
     const { room } = this.s;
-    if (!room || !this.isHost || teams === room.teams || (room.game !== 'last' && !teams)) return;
+    if (!room || !this.isHost || teams === room.teams || (room.game !== 'last' && !teams) || (room.game === 'hill' && teams !== SIDES)) return;
     const seats = fillTeams(room.seats.map((seat) => ({ ...seat, team: -1 })), teams);
     this.setRoom({ ...room, teams, teamWins: Array.from({ length: teams }, () => 0), seats });
   }
@@ -901,7 +928,7 @@ class App {
 
   /** One round. In bomb plant mode everybody brings something along. */
   private begin(next: Room, outfitFor?: (seat: Seat) => Outfit) {
-    this.endSession();
+    this.endSession(true);
     const room = { ...next, playing: true, lineup: next.seats.map((seat) => seat.id) };
 
     const orderOf = (seat: Seat) => {
@@ -911,6 +938,7 @@ class App {
     };
     const playersAt = (computer: number) => room.seats.flatMap((seat, slot) => (seat.computer === computer ? [slot] : []));
     const online = room.seats.some((seat) => seat.computer > 0);
+    const bots = room.seats.flatMap(({ bot, team }, slot) => (bot === null ? [] : [{ slot, team, level: bot }]));
     this.round = (this.round + 1) & 255;
     const seed = Math.floor(Math.random() * 2 ** 31);
     const session = new HostSession({
@@ -928,7 +956,8 @@ class App {
       teams: room.teams,
       friendlyFire: room.friendlyFire,
       isWipeout: room.game === 'wipeout',
-      bots: room.seats.flatMap(({ bot }, slot) => (bot === null ? [] : [new Bot(slot, bot, seed)])),
+      hill: room.hill ? { goal: room.hill.goal * TPS, back: room.hill.back * TPS } : undefined,
+      bots: room.plant ? recruit(bots, seed) : bots.map(({ slot, level }) => new Bot(slot, level, seed)),
       online,
       // In Bomb plant everybody has one, also whoever practices it alone.
       ownScreens: (online || room.game === 'plant') && !room.party,
@@ -955,13 +984,14 @@ class App {
     if (!room) return;
     let choices = choicesOf(room);
     // While every round is played on one map, nobody sees what is selected. It should not leave them without a choice.
-    if (!room.random && choices.length < 2) choices = mapsFor(room.mode, room.rules);
+    if (!room.random && choices.length < 2) choices = mapsOf(room);
     if (choices.length > 0) this.play(pickMap(choices, this.lastMap));
     else this.toast('Select at least one map.', true);
   }
 
   private attach(session: Session) {
     this.kills.set([]);
+    this.holder = -1;
     this.keyboard.clear();
     const { isPlant, map } = session;
     this.aims.clear();
@@ -977,15 +1007,22 @@ class App {
     this.state.update({ session, screen: isAway ? screen : 'game', menu: false, pacing: false });
     this.stopClock = every(16, () => session.advance(performance.now()));
     audio.play('gameStart');
-    if (!isPlant) audio.playMusic(map); // there it matters what you can hear
-    else if (!isAway && session.hud().players.some((p) => p.mine)) this.openBuyMenu();
+    // In bomb plant mode it matters what you can hear.
+    if (!isPlant) return audio.playMusic(map);
+    this.hush = setTimeout(() => audio.stop('t', 'ct'), (FREEZE_TICKS / TPS) * 1000);
+    if (!isAway && session.hud().players.some((p) => p.mine)) this.openBuyMenu();
   }
 
-  private endSession() {
+  /** What is played at the end of a round can go on until the next one really begins. */
+  private hush: ReturnType<typeof setTimeout> | undefined;
+
+  /** `goesOn`: another round follows. */
+  private endSession(goesOn = false) {
     this.stopClock?.();
     this.stopClock = null;
     audio.playMusic(null);
-    audio.stop(...OWN_SOUNDS);
+    audio.stop(...OWN_SOUNDS.filter((name) => !goesOn || (name !== 't' && name !== 'ct')));
+    clearTimeout(this.hush);
     this.isWaiting = false;
     const { session, buying } = this.s;
     // What there is to buy in bomb plant mode is gone with the round.
@@ -1076,7 +1113,7 @@ class App {
 
   private hasGun(index: number) {
     const p = this.s.session?.hud().players.filter((q) => q.mine)[index];
-    return p !== undefined && p.weapon === p.loadout[GUN_SLOT];
+    return p !== undefined && isGun(p.weapon);
   }
 
   /** At the start everybody looks into the map. */
@@ -1190,6 +1227,15 @@ class App {
       case 'die':
         audio.play('playerDie');
         break;
+      case 'hill': {
+        // Only when another team than before has it to themselves. Whoever just watches hears the same for both.
+        const [team, ...others] = e[1];
+        if (team === undefined || others.length > 0 || team === this.holder) break;
+        this.holder = team;
+        const mine = this.s.session?.hud().players.filter((p) => p.mine) ?? [];
+        audio.play(mine.length > 0 && mine.every((p) => p.team !== team) ? 'hillTheirs' : 'hillOurs');
+        break;
+      }
       case 'end':
         audio.playMusic(null);
         audio.play(e[1] >= 0 ? 'victory' : 'gameOver');
@@ -1208,18 +1254,20 @@ class App {
   /** On a big map everything sounds as far away as it is. */
   private hear(e: GameEvent, session: Session) {
     const now = performance.now();
-    const near = (at: Point, far: number, least = 0) => Math.max(least, this.ear?.(at, far) ?? 0.5);
+    const near = (at: Point, far: number, least = 0) => Math.max(least, this.ear?.loudness(at, far) ?? 0.5);
+    /** The same, but it also comes from one side, and from far away it sounds dull. */
+    const from = (name: SfxName, at: Point, far: number, least = 0, volume = 1) =>
+      audio.play(name, volume * near(at, far, least), { side: 0.75 * (this.ear?.sideOf(at) ?? 0), distance: 1 - near(at, 60) });
     const player = (slot: number | null) => (slot === null ? undefined : session.frame(now).players[slot]);
     switch (e[0]) {
       case 'sfx': {
         // For everything else there is a word of its own below.
-        const { players } = session.frame(now);
-        const p = players[e[2]];
-        const mine = players.filter((q) => q.mine);
-        const isSecret = e[1] === 'planting' || e[1] === 'keypad' || e[1] === 'letGo';
-        if (!p || (isSecret && mine.length > 0 && !mine.some((q) => q.team === p.team))) break;
+        const p = player(e[2]);
+        if (!p) break;
         if (e[1] === 'letGo') audio.stop('planting');
-        audio.play(e[1], near(p, 45, isSecret ? 0.5 : 0)); // their own side hears it everywhere
+        const isPlanting = e[1] === 'planting' || e[1] === 'keypad' || e[1] === 'letGo';
+        if (isPlanting) audio.play(e[1], near(p, 45, 0.6)); // that is heard everywhere, by both sides
+        else from(e[1], p, 45);
         break;
       }
       case 'fizzle':
@@ -1228,7 +1276,8 @@ class App {
       case 'blast': {
         const middle = e[2][e[2].length >> 1];
         const { width } = session.frame(now);
-        audio.play('explosion', e[1] === 'c4' ? 1 : near(e[4] ?? { x: middle % width, y: Math.floor(middle / width) }, 60, 0.12));
+        if (e[1] === 'c4') audio.play('explosion', 2.4, { pace: 0.62 }); // everybody hears that, and it is a big one
+        else from('explosion', e[4] ?? { x: middle % width, y: Math.floor(middle / width) }, 60, 0.12, 1.5);
         break;
       }
       case 'flash':
@@ -1236,7 +1285,8 @@ class App {
         this.ring(e);
         break;
       case 'smoke':
-        audio.play('smoke', near(e[1], 40));
+      case 'fire':
+        from(e[0], e[1], 40);
         break;
       case 'item-':
         if (player(e[2])?.mine) audio.play('powerUp');
@@ -1246,13 +1296,16 @@ class App {
         if (player(e[1])?.mine) audio.play('powerUp');
         break;
       case 'bought':
-        if (player(e[1])?.mine) audio.play('buy');
+      case 'refund':
+        if (player(e[1])?.mine) audio.play(e[0] === 'bought' ? 'buy' : 'refund');
         break;
       case 'hurt':
         // Whoever fired should know that they have hit somebody.
-        audio.play('hurt', player(e[1])?.mine ? 1 : Math.max(player(e[2])?.mine ? 0.5 : 0, 0.5 * near({ x: e[3], y: e[4] }, 30)));
+        if (player(e[2])?.mine && e[1] !== e[2]) audio.play('hit');
+        from('hurt', { x: e[3], y: e[4] }, 30, player(e[1])?.mine ? 1 : 0);
         break;
       case 'die':
+        if (player(e[2])?.mine && e[1] !== e[2]) audio.play('hit');
         audio.play('playerDie', near({ x: e[4], y: e[5] }, 60, 0.25));
         break;
       case 'planted':
@@ -1264,8 +1317,13 @@ class App {
         break;
       case 'end': {
         audio.stop('planting', 'planted');
+        // Whoever only practices as a terrorist can defuse it too.
+        const winner = e[2] === 'defused' || (e[1] === COUNTER && e[2] !== 'exploded') ? 'ct' : 't';
+        // After what has just been said, or after the bang.
+        audio.play(winner, 1, { after: e[2] === 'defused' ? audio.leftOf('defused', 5) : e[2] === 'exploded' ? 1 : 0.4 });
+        if (audio.hasFile(winner)) break; // then that is the only thing to hear
         const mine = session.hud().players.filter((p) => p.mine);
-        audio.play(mine.length > 0 && mine.every((p) => p.team !== e[1]) ? 'gameOver' : 'victory');
+        audio.play(mine.length > 0 && mine.every((p) => p.team !== e[1]) ? 'gameOver' : 'victory', 0.6);
         break;
       }
     }
@@ -1284,11 +1342,15 @@ class App {
   isLearning = false;
 
   private watchedAt = 0;
+  private lookUntil = 0;
 
   /** Runs with every picture for as long as there is a controller. In between, the game asks too. */
   private watchPads(isRunning = false) {
     if (this.isWatching && !isRunning) return;
     const now = performance.now();
+    // The browser has just said that there is a new one. The list can still be from a moment ago, when the game has asked,
+    // and not have it yet. So this goes on looking for a while.
+    if (!isRunning) this.lookUntil = now + 500;
     // The press that makes the browser show a controller counts like any other.
     if (!this.isWatching) this.wasInMenu = this.isInMenu;
     this.pads.read(now);
@@ -1298,9 +1360,7 @@ class App {
     if (!this.isLearning) for (const pad of this.pads.all) this.serve(pad, now, now - this.watchedAt);
     this.watchedAt = now;
     if (this.isInMenu) keepRing();
-    // A new one may not be in the list yet: the game has only just asked, and nobody does that twice in a row. So this
-    // looks at least once more.
-    this.isWatching = !isRunning || this.pads.all.length > 0;
+    this.isWatching = this.pads.all.length > 0 || now < this.lookUntil;
     if (this.isWatching) requestAnimationFrame(() => this.watchPads(true));
   }
 
@@ -1342,6 +1402,7 @@ class App {
     if (Math.abs(y) > 0.35) scrollBy(0, y * SCROLL_SPEED * Math.min(0.05, passed / 1000));
     if (pad.use(map.buttons.fire)) pressRing();
     else if (pad.use(map.buttons.second)) pressBack();
+    else if (pad.use(map.buttons.take)) pressExtra();
     pad.flush();
   }
 
@@ -1765,8 +1826,8 @@ class App {
     } else if (message.t === 'team') {
       const seat = room.seats.find((other) => other.id === message.seat && other.computer === number);
       if (seat) this.changeTeam(seat, message.team);
-    } else if (message.t === 'buy') {
-      if (this.s.session instanceof HostSession) this.s.session.buy(number, message.player, message.item);
+    } else if (message.t === 'buy' || message.t === 'refund') {
+      if (this.s.session instanceof HostSession) this.s.session.trade(message.t, number, message.player, message.item);
     } else if (message.t === 'players') {
       const theirs = room.seats.filter((seat) => seat.computer === number);
       const others = this.people.length - theirs.length;
@@ -1855,7 +1916,7 @@ class App {
         session?.setRules(liveRules(message.room));
         break;
       case 'start': {
-        this.endSession();
+        this.endSession(true);
         const { mine } = message;
         this.attach(
           new GuestSession({

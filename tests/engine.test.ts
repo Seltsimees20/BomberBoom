@@ -23,7 +23,7 @@ import {
 } from '../src/game/constants';
 import { changeRules, createWorld, removePlayer, shotSpeed, stepWorld } from '../src/game/engine';
 import { MAPS, buildTiles, hasBlocks, pickMap, spawnsFor } from '../src/game/maps';
-import { MODES, isRules, mapsFor, type Rules } from '../src/game/modes';
+import { HILL_MAPS, MODES, isRules, mapsFor, type Rules } from '../src/game/modes';
 import { blocksLeft, strikePosition } from '../src/game/player';
 import {
   BTN_FIRE,
@@ -62,10 +62,11 @@ const FIRE = (t: number) => (t === 0 ? BTN_FIRE : 0);
 const crowded = () => 1;
 
 describe('maps', () => {
-  it('has the 14 maps, each closed off by a wall border', () => {
+  it('has the 14 maps, and 6 for King of the hill, each closed off by a wall border', () => {
     expect(MAPS.map((m) => m.name)).toEqual([
       'Classic', 'Open Arena', 'Crossroads', 'The Tunnels', 'The Fortress', 'Empty Box', 'Maze Runner',
       'Twin Peaks', 'Checkers', 'The Colosseum', 'Scattered Isles', 'The Grid', 'The Quarry', 'Pincer Movement',
+      'Crossing', 'Roundabout', 'Old Town', 'Canyon', 'Twister', 'Fort',
     ]);
     for (let m = 0; m < MAPS.length; m++) {
       const tiles = buildTiles(m, spawnsFor(m), crowded);
@@ -104,12 +105,17 @@ describe('maps', () => {
 
 describe('which maps can come up', () => {
   const names = (maps: number[]) => maps.map((map) => MAPS[map].name);
-  const everywhere = MAPS.map((m) => m.name);
+  const everywhere = MAPS.flatMap((m) => (m.hill ? [] : [m.name]));
   const withBlocks = everywhere.filter((name) => name !== 'The Fortress' && name !== 'Empty Box');
   const modeOf = (name: string) => MODES.findIndex((mode) => mode.name === name);
 
   it('on all but two maps a bomb gets at blocks: one has none, and on the other they are behind walls', () => {
-    expect(names(MAPS.flatMap((_, map) => (hasBlocks(map) ? [map] : [])))).toEqual(withBlocks);
+    expect(names(MAPS.flatMap(({ hill }, map) => (!hill && hasBlocks(map) ? [map] : [])))).toEqual(withBlocks);
+  });
+
+  it('King of the hill has its own, for every mode', () => {
+    for (const { name } of MODES) expect(names(mapsFor(modeOf(name), rules(name), true))).toEqual(['Crossing', 'Roundabout', 'Old Town', 'Canyon', 'Twister', 'Fort']);
+    for (const map of HILL_MAPS) expect(hasBlocks(map)).toBe(true);
   });
 
   it('those two are not for Hard, whatever the host makes of it', () => {
@@ -2166,7 +2172,7 @@ describe('flashbang', () => {
     return { w, p: w.players[0], events: run(w, 1, () => [btnTile(at(x, y)) | BTN_FIRE]) };
   };
 
-  it('flies to the crosshair at 12 tiles per second, and goes off 3 seconds after it was thrown', () => {
+  it('flies to the crosshair at 12 tiles per second, and goes off half a second after it has landed', () => {
     const { w, p, events } = thrown(true);
     expect(of(events, 'strike').map(([, s]) => [s.kind, s.ex, s.ey])).toEqual([[StrikeKind.Flash, 22, 8]]);
     expect(p.ammo[WEAPON.flashbang]).toBe(1);
@@ -2175,7 +2181,7 @@ describe('flashbang', () => {
     expect(where()).toBeCloseTo(21.8);
     run(w, 1);
     expect(where()).toBe(22);
-    expect(of(run(w, 119), 'flash')).toHaveLength(0);
+    expect(of(run(w, 29), 'flash')).toHaveLength(0);
     expect(where()).toBe(22);
     expect(of(run(w, 1), 'flash')).toEqual([['flash', 22, 8, 0]]);
     run(w, 60);
@@ -2199,14 +2205,13 @@ describe('flashbang', () => {
     expect(of(events, 'flash')).toHaveLength(0);
   });
 
-  it('can be shot on the floor as well, and gets there in time however far it is', () => {
+  it('can be shot on the floor as well, until it goes off', () => {
     const { w } = thrown(true, 26, 8);
-    run(w, 100);
+    run(w, 82);
     Object.assign(place(w, 1, 28, 8, LEFT), { weapon: WEAPON.gun });
     const events = run(w, 100, () => [0, BTN_FIRE]);
     expect(of(events, 'strike-')).toHaveLength(1);
     expect(of(events, 'flash')).toHaveLength(0);
-    expect(Math.hypot(GRID_W - 3, GRID_H - 3) / FLASHBANG_SPEED).toBeLessThan(3);
   });
 
   it('only works online: at one screen you have none, find none and get none back', () => {

@@ -14,7 +14,7 @@ import { HostSession } from '../play/host';
 import type { GameKind, PlantRoom, Room } from '../play/messages';
 import type { Hud, HudPlayer, Session } from '../play/session';
 import { paintMap } from '../render/renderer';
-import { ICONS, SPRITES, dataUrl, spriteUrl } from '../render/sprites';
+import { ICONS, SPRITES, dataUrl, iconOf, spriteUrl } from '../render/sprites';
 import { takeName, useDevices } from './devices';
 import { isTouch } from './TouchPad';
 import { useWindowScale } from './screen';
@@ -42,6 +42,7 @@ const GAMES: { game: GameKind; name: string; picture: ReactNode }[] = [
       </span>
     ),
   },
+  { game: 'hill', name: 'King of the hill', picture: <img src={spriteUrl('crown')} alt="" draggable={false} className="size-6" /> },
   { game: 'plant', name: 'Bomb plant', picture: <img src={dataUrl(SPRITES.c4)} alt="" draggable={false} className="size-6" /> },
 ];
 export const gameName = (game: GameKind) => GAMES.find((other) => other.game === game)!.name;
@@ -49,7 +50,7 @@ export const gameName = (game: GameKind) => GAMES.find((other) => other.game ===
 /** Only the host can change what is played. Bomb plant is only there online. */
 export function GameBar({ room, host }: { room: Room; host: boolean }) {
   return (
-    <div role="radiogroup" aria-label="Game" className="mb-5 flex gap-2">
+    <div role="radiogroup" aria-label="Game" className="mb-5 grid grid-cols-2 gap-2 @xl:grid-cols-[repeat(auto-fit,minmax(0,1fr))] @xl:grid-flow-col">
       {GAMES.filter(({ game }) => game !== 'plant' || room.host).map(({ game, name, picture }) => (
         <button
           key={game}
@@ -57,7 +58,7 @@ export function GameBar({ room, host }: { room: Room; host: boolean }) {
           role="radio"
           aria-checked={game === room.game}
           disabled={!host}
-          className={`tile-edge flex flex-1 items-center justify-center gap-x-3 gap-y-1.5 px-2 py-2.5 text-xs max-sm:flex-col max-sm:justify-start max-sm:text-[10px] max-sm:leading-4 ${
+          className={`tile-edge flex items-center justify-center gap-x-3 px-2 py-2.5 text-xs leading-4 max-sm:gap-x-2 max-sm:text-[10px] @max-xl:last:odd:col-span-2 ${
             game === room.game ? 'border-yellow-600 bg-yellow-500 text-gray-950' : 'border-gray-800 bg-gray-700 text-white enabled:hover:bg-gray-600 disabled:opacity-45'
           }`}
           onClick={() => {
@@ -84,7 +85,7 @@ export function BigMapPicture({ map, tile, className = '' }: { map: number; tile
 export function BigMapPanel({ plant, host }: { plant: PlantRoom; host: boolean }) {
   return (
     <Panel title="Map" side={<span className="text-xs text-white">{BIG_MAPS[plant.map].name}</span>}>
-      <div role="radiogroup" aria-label="Map" className="grid grid-cols-2 gap-3">
+      <div role="radiogroup" aria-label="Map" className="grid grid-cols-3 gap-2">
         {BIG_MAPS.map(({ name }, map) => (
           <button
             key={name}
@@ -99,7 +100,7 @@ export function BigMapPanel({ plant, host }: { plant: PlantRoom; host: boolean }
               app.changePlant({ map });
             }}
           >
-            <BigMapPicture map={map} tile={5} />
+            <BigMapPicture map={map} tile={4} />
           </button>
         ))}
       </div>
@@ -156,7 +157,7 @@ export function MatchPanel({ room, plant, host }: { room: Room; plant: PlantRoom
 /** What there is to buy, so that nobody has to find out in the first ten seconds. */
 export const PricePanel = () => (
   <Panel title="Prices">
-    <ul className="grid grid-cols-2 gap-x-6 gap-y-1.5 text-[10px] text-white">
+    <ul className="grid gap-x-6 gap-y-1.5 text-[10px] text-white sm:grid-cols-2">
       {WARES.map(({ item, price }) => (
         <li key={item} className="flex items-center gap-2.5">
           <Icon name={ICONS[item]} className="size-6 shrink-0" />
@@ -322,7 +323,7 @@ export function PlantFeed({ players, tile }: { players: HudPlayer[]; tile: numbe
           ) : (
             <>
               {k.by >= 0 && k.by !== k.victim && name(k.by)}
-              {k.cause === 'c4' ? <C4Picture className="size-[1.7em]" /> : <Icon name={k.cause === 'air' ? 'airstrike' : k.cause} className="size-[1.7em]" />}
+              {k.cause === 'c4' ? <C4Picture className="size-[1.7em]" /> : <Icon name={iconOf(k.cause)} className="size-[1.7em]" />}
               {name(k.victim)}
             </>
           )}

@@ -55,8 +55,8 @@ export const KAMIKAZE_RADIUS = 2; // 5 x 5 tiles, and on and on in all four dire
 export const STRIKE_MISSILE_SPEED = 8; // implosion and fortification
 export const STRIKE_LAUNCH_TICKS = ms(100); // from then on they can be shot down
 export const FLASHBANG_SPEED = 12;
-/** A flashbang goes off this long after it was thrown. Once it has landed, it lies there and waits. */
-export const GRENADE_FUSE = ms(3000);
+/** Every grenade goes off this long after it has landed. */
+export const GRENADE_FUSE = ms(500);
 /** How long a flashbang blinds, in seconds: right next to it, and from FLASH_FAR tiles on. */
 export const FLASH_TIME = { near: 4, far: 2 };
 export const FLASH_FAR = 20;

@@ -3,7 +3,7 @@
 // Everything counts for whole teams. Without teams everybody is simply a team of their own.
 
 import { BACK_TICKS, MAX_PLAYERS, PLAYER_COLORS } from './constants';
-import { spawnsFor } from './maps';
+import { isInside, spawnsFor, type Area } from './maps';
 
 /** One shade for each player in a team, so that you can tell them apart. */
 export const TEAMS = [
@@ -62,13 +62,19 @@ export const backAfter = (players: { team: number }[], slot: number) => BACK_TIC
 
 interface Wipeout {
   isWipeout: boolean;
+  /** King of the hill: there everybody comes back. */
+  hill?: unknown;
   winner: number | null;
   players: { team: number; alive: boolean }[];
 }
 
-/** Team wipeout: whether this team still gets its players back. That takes somebody who is still there. */
-export const isAwaited = ({ isWipeout, winner, players }: Wipeout, team: number) =>
-  isWipeout && winner === null && players.some((p) => p.alive && p.team === team);
+/** Whether this team still gets its players back. In Team wipeout that takes somebody who is still there. */
+export const isAwaited = ({ isWipeout, hill, winner, players }: Wipeout, team: number) =>
+  winner === null && (hill ? true : isWipeout && players.some((p) => p.alive && p.team === team));
+
+/** King of the hill: which teams have somebody there. */
+export const teamsOnHill = (area: Area, players: { team: number; alive: boolean; x: number; y: number }[]) =>
+  [...new Set(players.filter((p) => p.alive && isInside(area, p)).map((p) => p.team))].sort();
 
 export const teamsLeft = (players: { team: number; alive: boolean }[]) =>
   new Set(players.filter((p) => p.alive).map((p) => p.team)).size;

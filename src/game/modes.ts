@@ -48,13 +48,18 @@ export const isUsual = (mode: number, rules: Rules) =>
   (Object.entries(MODES[mode].rules) as [keyof Rules, Rules[keyof Rules]][]).every(([key, value]) => String(rules[key]) === String(value));
 
 const HARD = MODES.findIndex((mode) => mode.name === 'Hard');
-const WITH_BLOCKS = MAPS.flatMap((_, map) => (hasBlocks(map) ? [map] : []));
+const ALL = MAPS.map((_, map) => map);
+/** Those for King of the hill, and those for everything else. */
+export const HILL_MAPS = ALL.filter((map) => MAPS[map].hill);
+const USUAL_MAPS = ALL.filter((map) => !MAPS[map].hill);
+const WITH_BLOCKS = USUAL_MAPS.filter(hasBlocks);
 
 /** The maps for a mode. Where everybody has to find their weapons, there has to be something to find. That
  *  is always so in Hard, and in every other mode that starts with nothing but bombs. */
-export function mapsFor(mode: number, { start }: Rules) {
+export function mapsFor(mode: number, { start }: Rules, isHill = false) {
+  if (isHill) return HILL_MAPS;
   const isPoor = mode === HARD || WEAPONS.every((_, weapon) => weapon === WEAPON.bomb || start[weapon] === 0);
-  return isPoor ? WITH_BLOCKS : MAPS.map((_, map) => map);
+  return isPoor ? WITH_BLOCKS : USUAL_MAPS;
 }
 
 export const MAX_START = 99;

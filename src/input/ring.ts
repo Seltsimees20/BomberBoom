@@ -4,7 +4,8 @@
 //
 // The screens mark a few things for this. data-layer: covers everything below it. data-main: what the start
 // button does. data-back: what the secondary fire button does. data-first: where the ring begins, if that
-// is not the main button. data-play: a game, whose own buttons are not for controllers.
+// is not the main button. data-extra: a small button on another one, which the interact button presses while
+// the ring is around that. data-play: a game, whose own buttons are not for controllers.
 
 import type { Dir } from '../game/types';
 
@@ -20,7 +21,7 @@ let menu: Element | null = null;
 const topmost = () => [...document.querySelectorAll('[data-layer]')].at(-1) ?? document.querySelector('main:not([data-play])');
 
 const targets = () =>
-  [...(topmost()?.querySelectorAll<HTMLElement>('button, input, select') ?? [])].filter((el) => !el.matches(':disabled') && el.getClientRects().length > 0);
+  [...(topmost()?.querySelectorAll<HTMLElement>('button, input, select') ?? [])].filter((el) => !el.matches(':disabled, [data-extra]') && el.getClientRects().length > 0);
 
 const middle = (el: Element) => {
   const { left, top, width, height } = el.getBoundingClientRect();
@@ -111,5 +112,6 @@ export function pressRing() {
   if (ringed instanceof HTMLSelectElement) choose(ringed, 1);
   else ringed?.click();
 }
+export const pressExtra = () => isShown && ringed?.parentElement?.querySelector<HTMLElement>('[data-extra]')?.click();
 export const pressMain = () => topmost()?.querySelector<HTMLElement>('[data-main]:not(:disabled)')?.click();
 export const pressBack = () => topmost()?.querySelector<HTMLElement>('[data-back]:not(:disabled)')?.click();

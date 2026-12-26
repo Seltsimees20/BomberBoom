@@ -2,13 +2,13 @@
 // everything else that flies straight ahead. Who a flashbang blinds. And which part of the board is on
 // the screen.
 
-import { DT, FLASH_FAR, FLASH_TIME, GRID_H, GRID_W, TOUCH_DISTANCE } from '../game/constants';
+import { DT, FLASH_FAR, FLASH_TIME, GRID_H, GRID_W, TOUCH_DISTANCE, TPS } from '../game/constants';
 import { shotSpeed } from '../game/engine';
-import { castRay, reaches } from '../game/plant';
+import { FADE_TICKS, SNIPER, castRay, rangeOf, reaches } from '../game/plant';
 import { SHOTS } from '../game/player';
 import { canHurt } from '../game/teams';
 import { DX, DY, FLOOR, ShotKind, columnOf, inGrid, isBorder, rowOf, tileAt, type Board, type Point } from '../game/types';
-import type { Frame, FramePlayer } from './session';
+import { between, type Frame, type FramePlayer } from './session';
 
 /** The player, bomb, brick or wall that it would hit first, or the end of the board. */
 export function sight(frame: Frame, p: FramePlayer): { x: number; y: number } | null {
@@ -46,13 +46,31 @@ export function sight(frame: Frame, p: FramePlayer): { x: number; y: number } | 
  *  smoke does not show up here either. */
 export function sightAlong(frame: Frame, p: FramePlayer, isHidden: (q: FramePlayer) => boolean) {
   const angle = p.soldier?.aim ?? 0;
-  let { distance } = castRay(frame, p.x, p.y, angle, 60);
+  let { distance } = castRay(frame, p.x, p.y, angle, Math.min(60, rangeOf(p.weapon)));
   for (const q of frame.players) {
     if (!q.alive || q.slot === p.slot || !canHurt(frame, p.slot, q.slot) || isHidden(q)) continue;
     distance = Math.min(distance, reaches(p, angle, q, 0.45) ?? Infinity);
   }
   return { x: p.x + Math.cos(angle) * distance, y: p.y + Math.sin(angle) * distance };
 }
+
+/** Whether somebody stands in smoke, where nobody sees them. */
+export const isHidden = (frame: Frame, p: Point) => {
+  const here = tileAt(frame, p.x, p.y);
+  return frame.plant?.smokes.some((s) => frame.tick >= s.t0 + TPS / 3 && frame.tick < s.t1 - TPS / 2 && s.tiles.includes(here)) ?? false;
+};
+
+/** How well somebody can be seen, from 0 to 1. Whoever stands still and holds the walk button fades away. Their own side
+ *  still finds them, but for the others they are like a satchel. */
+export function clarityOf({ players }: Pick<Frame, 'players'>, p: FramePlayer) {
+  if (!p.soldier) return 1;
+  const mine = players.filter((q) => q.mine);
+  const least = p.mine ? 0.5 : mine.length === 0 || mine.some((q) => q.team === p.team) ? 0.7 : 0.13;
+  return least + (1 - least) * Math.min(1, p.soldier.shown / FADE_TICKS);
+}
+
+/** Nobody has to know that they are there: no name, no health, and no crosshair that stops at them. */
+export const isUnseen = (frame: Frame, p: FramePlayer) => isHidden(frame, p) || clarityOf(frame, p) < 0.45;
 
 /** Whether you can see one tile from another: nothing solid is on the straight line between them. */
 export function sees(board: Board, x: number, y: number, toX: number, toY: number) {
@@ -113,6 +131,10 @@ export interface View extends Point {
 const MARGIN = { x: 7, y: 5 };
 /** How long it takes to get to somebody else, in milliseconds. */
 const GLIDE = 350;
+/** Whoever has a sniper rifle in their hands sees further where they aim: so many tiles at most. It takes a moment to
+ *  get there, in milliseconds. */
+const AHEAD = 6;
+const SWING = 130;
 
 const heightOf = (view: View) => (view.width * GRID_H) / GRID_W;
 /** From the picture to the board: `at` counts in tiles as if everything had its usual size. */
@@ -129,6 +151,9 @@ export class Camera {
   private since = -Infinity;
   /** Somebody who is out looks at one of the others. */
   private choice = 0;
+  /** How far the middle of the picture is from the player, in tiles. */
+  private lead: Point = { x: 0, y: 0 };
+  private last = 0;
 
   /** To the next one, for somebody who is out. */
   next() {
@@ -139,6 +164,7 @@ export class Camera {
   follow(frame: Frame, now: number, isShared: boolean): View {
     if (frame.width <= GRID_W && frame.height <= GRID_H) return (this.view = { x: 0, y: 0, width: GRID_W });
     const watched = this.pick(frame, isShared);
+    this.lookAhead(watched, now);
     const key = watched.map(({ slot }) => slot).join();
     if (key !== this.watched) {
       // Not at the very beginning. That is not a move.
@@ -151,6 +177,15 @@ export class Camera {
     const ease = k * k * (3 - 2 * k);
     const mix = (a: number, b: number) => a + (b - a) * ease;
     return (this.view = { x: mix(this.from.x, to.x), y: mix(this.from.y, to.y), width: mix(this.from.width, to.width) });
+  }
+
+  private lookAhead([p, ...others]: FramePlayer[], now: number) {
+    const s = others.length === 0 && p?.weapon === SNIPER ? p.soldier : null;
+    const far = s ? Math.min(AHEAD, 0.6 * s.reach) : 0;
+    const to = s ? { x: Math.cos(s.aim) * far, y: Math.sin(s.aim) * far } : { x: 0, y: 0 };
+    const k = 1 - Math.exp((this.last - now) / SWING);
+    this.lead = between(this.lead, to, k);
+    this.last = now;
   }
 
   private pick({ players }: Frame, isShared: boolean): FramePlayer[] {
@@ -170,6 +205,12 @@ export class Camera {
     return Math.max(0, 1 - (Math.hypot(dx, dy) * GRID_W) / view.width / far);
   }
 
+  /** On which side something is, from -1 on the left to 1 on the right. */
+  sideOf({ x }: Point) {
+    const { view } = this;
+    return Math.max(-1, Math.min(1, (2 * (x + 0.5 - view.x)) / view.width - 1));
+  }
+
   /** The player whose view this is, while our own are out. */
   watching({ players }: Frame) {
     const [only, ...more] = this.watched.split(',').map((slot) => players[Number(slot)]);
@@ -185,6 +226,6 @@ export class Camera {
     const height = heightOf({ x: 0, y: 0, width });
     // Never beyond the edge of the board, unless all of it is in the picture.
     const place = (middle: number, size: number, board: number) => (size >= board ? (board - size) / 2 : Math.max(0, Math.min(board - size, middle + 0.5 - size / 2)));
-    return { x: place((left + right) / 2, width, boardWidth), y: place((top + bottom) / 2, height, boardHeight), width };
+    return { x: place((left + right) / 2 + this.lead.x, width, boardWidth), y: place((top + bottom) / 2 + this.lead.y, height, boardHeight), width };
   }
 }

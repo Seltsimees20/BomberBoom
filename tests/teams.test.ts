@@ -4,10 +4,10 @@ import { describe, expect, it } from 'vitest';
 import { BOT_ORDER, Bot, LEVELS } from '../src/game/bots';
 import { INFINITE, MAX_PLAYERS, SAFE_TICKS, TPS, WEAPON } from '../src/game/constants';
 import { changeLoadout, createWorld, removePlayer, stepWorld } from '../src/game/engine';
-import { MAPS } from '../src/game/maps';
-import { MODES, mapsFor } from '../src/game/modes';
+import { MAPS, buildTiles, isInside, spawnsFor } from '../src/game/maps';
+import { HILL_MAPS, MODES, mapsFor } from '../src/game/modes';
 import { TEAMS, TEAM_COUNTS, canHurt, fillTeams, isAwaited, lineUp, teamSize } from '../src/game/teams';
-import { BTN_FIRE, FLOOR, ShotKind, StrikeKind, brick, type World } from '../src/game/types';
+import { BTN_FIRE, FLOOR, ShotKind, StrikeKind, brick, isBrick, type World } from '../src/game/types';
 import { LEFT, RIGHT, at, mapIndex, of, place, run, world } from './helpers';
 
 const CHOICES = TEAM_COUNTS.filter((teams) => teams > 0);
@@ -436,6 +436,197 @@ describe('Team wipeout', () => {
     run(w, 5 * TPS);
     expect(w.players[0].loadout).toEqual([0, 11, 8]);
     expect(w.players[2].loadout).toEqual([0, 1, 2]);
+  });
+});
+
+describe('King of the hill', () => {
+  const GOAL = 3 * TPS;
+  const BACK = 2 * TPS;
+  const game = (players = 4, map = 'Crossing', options = {}) => world(players, { map, teams: 2, hill: { goal: GOAL, back: BACK }, ...options });
+  const middle = (map: number) => {
+    const { left, top, right, bottom } = MAPS[map].hill!;
+    return { x: Math.floor((left + right) / 2), y: Math.floor((top + bottom) / 2) };
+  };
+  const onHill = (w: World, slot: number, dx = 0) => {
+    const { x, y } = middle(w.map);
+    return place(w, slot, x + dx, y);
+  };
+
+  describe.each(HILL_MAPS.map((map) => [MAPS[map].name, map] as const))('%s', (_, map) => {
+    const starts = spawnsFor(map);
+    const tiles = buildTiles(map, starts, () => 0.5);
+    const index = ({ x, y }: { x: number; y: number }) => at(x, y);
+    const { left, top, right, bottom } = MAPS[map].hill!;
+    /** How many steps it is to every tile on the road, without breaking anything. */
+    const walk = (from: number) => {
+      const steps = new Map([[from, 0]]);
+      for (const [i, n] of steps) for (const j of [i - 1, i + 1, i - 30, i + 30]) if (tiles[j] === FLOOR && !steps.has(j)) steps.set(j, n + 1);
+      return steps;
+    };
+
+    it('has roads everywhere, and nobody has to break anything', () => {
+      const roads = [...tiles.keys()].filter((i) => tiles[i] === FLOOR);
+      expect(walk(index(starts[0])).size).toBe(roads.length);
+      expect(roads.length).toBeGreaterThan(200);
+      expect([...tiles].filter(isBrick).length).toBeGreaterThan(50); // there is something to find too
+      // Two people fit next to each other on every road, so that one bomb does not close it.
+      const isWide = (i: number) => [0, -1, -30, -31].some((from) => [0, 1, 30, 31].every((n) => tiles[i + from + n] === FLOOR));
+      expect(roads.filter((i) => !isWide(i)).map((i) => [i % 30, Math.floor(i / 30)])).toEqual([]);
+    });
+
+    it('has a hill that is free, not too small, and as far away for both teams', () => {
+      const hill = [...tiles.keys()].filter((i) => isInside(MAPS[map].hill!, { x: i % 30, y: Math.floor(i / 30) }));
+      expect(hill.length).toBe((right - left + 1) * (bottom - top + 1));
+      expect(hill.every((i) => tiles[i] === FLOOR)).toBe(true);
+      expect(hill.length).toBeGreaterThanOrEqual(24);
+      expect([left + right, top + bottom]).toEqual([29, 17]);
+      const far = (team: number) =>
+        lineUp(map, 2, [team, team, team, team]).map((start) => {
+          const steps = walk(index(start));
+          return Math.min(...hill.map((i) => steps.get(i) ?? Infinity));
+        });
+      expect(far(0)).toEqual(far(1));
+      expect(Math.min(...far(0))).toBeGreaterThan(6);
+      expect(Math.max(...far(0))).toBeLessThan(16);
+      expect(new Set(starts.map(index)).size).toBe(8);
+      expect(starts.every((start) => tiles[index(start)] === FLOOR && !isInside(MAPS[map].hill!, start))).toBe(true);
+    });
+
+    it('can be left in more than one way', () => {
+      const edge = [...walk(index(middle(map)))].filter(([i]) => !isInside(MAPS[map].hill!, { x: i % 30, y: Math.floor(i / 30) })).filter(([i]) => [i - 1, i + 1, i - 30, i + 30].some((j) => isInside(MAPS[map].hill!, { x: j % 30, y: Math.floor(j / 30) })));
+      expect(edge.length).toBeGreaterThanOrEqual(8);
+      expect(new Set(edge.map(([i]) => (i % 30 < left ? 'left' : i % 30 > right ? 'right' : i / 30 < top ? 'top' : 'bottom'))).size).toBeGreaterThanOrEqual(2);
+    });
+  });
+
+  it('has maps of its own, and the other games keep theirs', () => {
+    expect(HILL_MAPS.length).toBe(6);
+    for (const [mode, { rules }] of MODES.entries()) {
+      expect(mapsFor(mode, rules, true)).toEqual(HILL_MAPS);
+      expect(mapsFor(mode, rules).some((map) => HILL_MAPS.includes(map))).toBe(false);
+    }
+    expect(mapsFor(0, MODES[0].rules).length).toBe(14);
+  });
+
+  it('counts only for a team that is there alone, and keeps what it has', () => {
+    const w = game();
+    const held = () => w.hill!.held;
+    expect(w.players.map((p) => p.team)).toEqual([0, 1, 0, 1]);
+    expect(of(run(w, 10), 'hill')).toEqual([]);
+    onHill(w, 0);
+    expect(of(run(w, 60), 'hill')).toEqual([['hill', [0], [1, 0]]]);
+    expect(held()).toEqual([60, 0]);
+    onHill(w, 2, 1); // two of them are not faster
+    expect(of(run(w, 30), 'hill')).toEqual([]);
+    expect(held()).toEqual([90, 0]);
+    onHill(w, 1, -1); // now somebody from the other team too
+    expect(of(run(w, 30), 'hill')).toEqual([['hill', [0, 1], [90, 0]]]);
+    place(w, 0, 1, 8);
+    place(w, 2, 1, 9);
+    expect(of(run(w, 45), 'hill')).toEqual([['hill', [1], [90, 1]]]);
+    expect(held()).toEqual([90, 45]);
+    place(w, 1, 28, 8);
+    expect(of(run(w, 100), 'hill')).toEqual([['hill', [], [90, 45]]]);
+    expect(held()).toEqual([90, 45]);
+    expect(w.winner).toBe(null);
+  });
+
+  it('is won by whoever has been there for long enough, all in all', () => {
+    const w = game();
+    onHill(w, 1);
+    run(w, GOAL - 20);
+    place(w, 1, 28, 8);
+    onHill(w, 0);
+    run(w, 100);
+    place(w, 0, 1, 8);
+    expect(w.winner).toBe(null);
+    onHill(w, 3);
+    const events = run(w, 30);
+    expect([w.winner, w.hill!.held]).toEqual([1, [100, GOAL]]);
+    expect(of(events, 'end')).toEqual([['end', 1]]);
+    run(w, 100);
+    expect(w.hill!.held).toEqual([100, GOAL]); // that is where it stops
+  });
+
+  it('brings everybody back to where they have started, also when a whole team is dead', () => {
+    const w = game();
+    const from = w.players.map(({ x, y }) => [x, y]);
+    w.friendlyFire = true;
+    const die = (slot: number) => {
+      const p = place(w, slot, 14, 3);
+      w.shots.push({ id: w.nextId++, kind: ShotKind.Bullet, x: p.x - 1, y: p.y, dir: RIGHT, owner: 1 - slot, hp: 1, clear: true, wait: 0, hit: [] });
+      return run(w, 6);
+    };
+    expect(of(die(1), 'die').length).toBe(1);
+    expect(of(die(3), 'die').length).toBe(1);
+    expect([alive(w), w.winner]).toEqual([[true, false, true, false], null]); // nobody of the second team is left, and it goes on
+    run(w, BACK - 14);
+    expect(alive(w)).toEqual([true, false, true, false]);
+    const back = of(run(w, 20), 'spawn');
+    expect(back.map(([, slot, x, y]) => [slot, x, y])).toEqual([[1, ...from[1]], [3, ...from[3]]]);
+    expect(alive(w)).toEqual([true, true, true, true]);
+    // Like in Team wipeout they start over, and nothing can hurt them for a moment.
+    expect(w.players[1].ammo[WEAPON.gun]).toBe(MODES[0].rules.start[WEAPON.gun]);
+    expect(w.players[1].safeUntil - w.tick).toBeGreaterThan(SAFE_TICKS - 20);
+    // What they had lies where they have died.
+    expect(w.items.length).toBeGreaterThan(0);
+  });
+
+  it('does not count for somebody who is dead, and nobody comes back after the end', () => {
+    const w = game();
+    onHill(w, 0);
+    run(w, 10);
+    w.players[0].alive = false;
+    w.players[0].respawnAt = w.tick + 500;
+    run(w, 50);
+    expect(w.hill!.held).toEqual([10, 0]);
+    expect(w.hill!.there).toEqual([]);
+    onHill(w, 1);
+    run(w, GOAL + 600);
+    expect([w.winner, w.players[0].alive]).toEqual([1, false]);
+  });
+
+  it('is over when a whole team has left', () => {
+    const w = game();
+    removePlayer(w, 1);
+    run(w, 5);
+    expect(w.winner).toBe(null);
+    removePlayer(w, 3);
+    run(w, 5);
+    expect(w.winner).toBe(0);
+  });
+
+  it('can be tried out alone', () => {
+    const w = game(1);
+    run(w, 100);
+    expect(w.winner).toBe(null);
+    onHill(w, 0);
+    run(w, GOAL + 5);
+    expect(w.winner).toBe(0);
+  });
+
+  it.each(HILL_MAPS.map((map) => MAPS[map].name))('bots go there, fight for it, and one team wins: %s', (map) => {
+    const seconds: number[] = [];
+    let kills = 0;
+    let both = 0;
+    const wins = [0, 0];
+    for (let seed = 1; seed <= 2; seed++) {
+      const goal = 40 * TPS;
+      const seats = Array.from({ length: 6 }, (_, i) => ({ name: `B${i}`, team: i % 2, order: BOT_ORDER, freeLook: true }));
+      const w = createWorld(MAPS.findIndex(({ name }) => name === map), MODES[0].rules, seats, seed, { teams: 2, hill: { goal, back: 5 * TPS } });
+      const bots = w.players.map((_, slot) => new Bot(slot, slot % 3, seed));
+      while (w.winner === null && w.tick < 8 * 60 * TPS) {
+        const events = stepWorld(w, bots.map((bot) => [{ btn: bot.think(w), view: w.tick + 1 }]));
+        kills += of(events, 'die').length;
+        both += Number(w.hill!.there.length > 1);
+      }
+      seconds.push(Math.round(w.tick / TPS));
+      if (w.winner !== null) wins[w.winner]++;
+    }
+    console.log(`${map}: ${seconds.join(', ')} seconds until 40 are full, ${kills} kills, both there for ${Math.round(both / TPS)} s, wins ${wins}`);
+    expect(wins[0] + wins[1]).toBe(2);
+    expect(Math.max(...seconds)).toBeLessThan(5 * 60);
+    expect(kills).toBeGreaterThan(4);
   });
 });
 

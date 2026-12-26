@@ -1,16 +1,42 @@
 // Paints the board on a canvas. The floor and bricks are kept as one finished picture and only
 // repainted where a tile changed, so a full board with 8 players stays smooth.
 
-import { AIRSTRIKE_RADIUS, BOMB_FUSE, FORT_RADIUS, FORT_WALL, GRID_H, GRID_W, INFINITE, ITEM_FLAME, TPS, VORTEX_RADIUS, WEAPON, WEAPONS } from '../game/constants';
-import { COUNTER, FRAG, FRAG_RADIUS, RIFLE, SMOKE, SMOKE_RADIUS, TERRORISTS, armName, isThrown, partsOf, ticksFor } from '../game/plant';
+import { AIRSTRIKE_RADIUS, BOMB_FUSE, BULLET_SPEED, FORT_RADIUS, FORT_WALL, GRID_H, GRID_W, INFINITE, ITEM_FLAME, TPS, VORTEX_RADIUS, WEAPON, WEAPONS } from '../game/constants';
+import {
+  COUNTER,
+  FIREBOMB,
+  FIRE_RADIUS,
+  FRAG,
+  FRAG_RADIUS,
+  GUNS,
+  MACHINE_GUN,
+  REVOLVER,
+  RIFLE,
+  SHOTGUN,
+  SMG,
+  SMOKE,
+  SMOKE_RADIUS,
+  SNIPER,
+  TERRORISTS,
+  armName,
+  castRay,
+  fireAt,
+  isThrown,
+  partsOf,
+  ticksFor,
+} from '../game/plant';
+import type { Area } from '../game/maps';
 import { BIG_MAPS, Zone, type BigMap, type Colors } from '../game/sites';
-import { DX, DY, FLOOR, ShotKind, StrikeKind, WALL, columnOf, hpOf, isBrick, isFort, rowOf, tileAt, type BlastKind, type Board, type Burst, type GameEvent, type Point } from '../game/types';
+import { TEAMS } from '../game/teams';
+import { DX, DY, FLOOR, ShotKind, StrikeKind, WALL, columnOf, hpOf, isBrick, isFort, rowOf, type BlastKind, type Board, type Burst, type GameEvent, type Point } from '../game/types';
 import type { Frame, FramePlayer } from '../play/session';
-import { blinded, inView, type View } from '../play/sight';
+import { blinded, clarityOf, inView, isHidden, isUnseen, type View } from '../play/sight';
 import { FACE, HOT_BOMB, ICONS, SPRITES, angleOf, dataUrl, playerSvg } from './sprites';
 
 const FONT = '"Press Start 2P", monospace';
 const TELEPORT_COLOR = '#9f7aea';
+/** The hill, while nobody is there. */
+const HILL_COLOR = '#facc15';
 
 interface Particle {
   x: number;
@@ -21,6 +47,8 @@ interface Particle {
   life: number;
   size: number;
   color: string;
+  /** What has been thrown out of a gun: so many times longer than it is wide, turning, and it comes to rest at this height. */
+  shell?: { length: number; turn: number; ground: number };
 }
 
 interface Ring {
@@ -42,6 +70,36 @@ const FLARE_TIME = 0.5;
 
 /** A blinded player sees nothing at first, and then more and more. */
 const BLIND_PART = 0.55;
+
+/** Somebody has just fired: what with, how long ago, and which way the flash is turned. */
+interface Bang {
+  weapon: number;
+  age: number;
+  turn: number;
+}
+
+/** Where a bullet has hit a wall or a brick. */
+interface Mark extends Point {
+  tile: number;
+  age: number;
+  size: number;
+}
+const MARK_TIME = 9;
+
+/** The thin line that a sniper's bullet leaves in the air. */
+interface Trace {
+  from: Point;
+  to: Point;
+  age: number;
+}
+const TRACE_TIME = 0.6;
+
+/** One of our own has hit somebody. */
+interface Hit extends Point {
+  age: number;
+  isKill: boolean;
+}
+const HIT_TIME = 0.3;
 
 interface Label {
   x: number;
@@ -199,7 +257,40 @@ const THINGS: Record<StrikeKind, [name: keyof typeof SPRITES, scale: number]> = 
   [StrikeKind.Flash]: ['flashbang', 0.8],
   [StrikeKind.Frag]: ['frag', 0.8],
   [StrikeKind.Smoke]: ['smoke', 0.8],
+  [StrikeKind.Fire]: ['firebomb', 0.8],
 };
+
+/** How a gun looks when somebody fires it. Everything is in tiles, only the height of the barrel is that in its picture. */
+interface Look {
+  /** How far in front of them it is, and how big. */
+  far: number;
+  size: number;
+  barrel: number;
+  /** How big the flash is, how far the gun jumps back, and how long and wide the streak of a bullet is. */
+  flash: number;
+  recoil: number;
+  streak: [length: number, width: number];
+  /** What falls out of it. */
+  shell?: string;
+}
+const BRASS = '#fbbf24';
+const LOOKS: Record<number, Look> = {
+  [WEAPON.gun]: { far: 0.5, size: 0.46, barrel: 12, flash: 0.8, recoil: 0.1, streak: [0.8, 0.1], shell: BRASS },
+  [REVOLVER]: { far: 0.5, size: 0.54, barrel: 11.5, flash: 1.2, recoil: 0.2, streak: [1, 0.14] },
+  [SMG]: { far: 0.42, size: 0.66, barrel: 12.5, flash: 0.7, recoil: 0.06, streak: [0.65, 0.08], shell: BRASS },
+  [SHOTGUN]: { far: 0.42, size: 0.84, barrel: 12.4, flash: 1.5, recoil: 0.24, streak: [0.45, 0.09], shell: '#dc2626' },
+  [RIFLE]: { far: 0.44, size: 0.8, barrel: 13.6, flash: 0.95, recoil: 0.09, streak: [1, 0.1], shell: BRASS },
+  [WEAPON.rocket]: { far: 0.4, size: 0.66, barrel: 16, flash: 1.4, recoil: 0.2, streak: [1, 0.1] },
+  [MACHINE_GUN]: { far: 0.42, size: 0.92, barrel: 12.4, flash: 1.1, recoil: 0.08, streak: [1.1, 0.12], shell: BRASS },
+  [SNIPER]: { far: 0.5, size: 1, barrel: 12.2, flash: 1.6, recoil: 0.26, streak: [2, 0.14], shell: BRASS },
+};
+/** In the usual games nobody has their gun in their hands. */
+const EMPTY_HANDED = 0.55;
+const looksOf = (weapon?: number) => LOOKS[weapon ?? WEAPON.gun] ?? LOOKS[WEAPON.gun];
+const FLASH_LENGTH = 0.075;
+const RECOIL_TIME = 0.13;
+/** Which gun makes which sound. */
+const SHOTS_BY_SOUND = new Map<string, number>(Object.entries(GUNS).map(([weapon, { sound }]) => [sound, Number(weapon)]));
 
 export class Renderer {
   private ctx: CanvasRenderingContext2D;
@@ -220,6 +311,17 @@ export class Renderer {
   private rings: Ring[] = [];
   private labels: Label[] = [];
   private flares: Flare[] = [];
+  /** By slot. */
+  private bangs = new Map<number, Bang>();
+  private marks: Mark[] = [];
+  private traces = new Map<number, Trace>();
+  private hits: Hit[] = [];
+  /** The shots of the last picture, by their ids. */
+  private flying = new Map<number, Frame['shots'][number]>();
+  /** Told where a bullet has hit a wall or a brick. */
+  onImpact: ((at: Point) => void) | null = null;
+  /** How far the picture has been pushed by a shot of our own, in tiles. */
+  private push = { x: 0, y: 0 };
   /** Who cannot see anything at the moment: since when, and for how long. */
   private blind = new Map<number, { from: number; time: number }>();
   private shake = 0;
@@ -324,8 +426,15 @@ export class Renderer {
         this.scatter(x, y, ['#fde047', '#f97316'], 6, 7, 0.07, 0.5);
         break;
       }
+      case 'sfx': {
+        const weapon = SHOTS_BY_SOUND.get(e[1]);
+        const p = frame.players[e[2]];
+        if (weapon !== undefined && p) this.fire(p, weapon);
+        break;
+      }
       case 'hurt':
         this.scatter(e[3], e[4], ['#ef4444', '#fca5a5', '#fff'], 8, 5, 0.09, 0.45);
+        if (e[1] !== e[2] && frame.players[e[2]]?.mine) this.hits.push({ x: e[3], y: e[4], age: 0, isKill: false });
         break;
       case 'defused':
         if (frame.plant) this.rings.push({ x: frame.plant.x, y: frame.plant.y, color: '#60a5fa', age: 0, size: 2.4 });
@@ -334,6 +443,7 @@ export class Renderer {
         const color = frame.players[e[1]]?.color ?? '#fff';
         this.scatter(e[4], e[5], [color, color, '#fff'], 22, 6, 0.13, 0.8);
         this.rings.push({ x: e[4], y: e[5], color, age: 0, size: 1.6 });
+        if (e[1] !== e[2] && frame.players[e[2]]?.mine) this.hits.push({ x: e[4], y: e[5], age: 0, isKill: true });
         break;
       }
       case 'fizzle':
@@ -397,6 +507,188 @@ export class Renderer {
     }
   }
 
+  // --- Shots -------------------------------------------------------------------
+
+  /** Where the barrel of somebody's gun ends, and which way it points. */
+  private muzzle(p: FramePlayer, weapon: number) {
+    const angle = p.soldier?.aim ?? (angleOf(p.dir) * Math.PI) / 180;
+    const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
+    const { far, size, barrel } = looksOf(weapon);
+    const reach = p.soldier ? far + size * 0.47 : EMPTY_HANDED;
+    const above = p.soldier ? ((barrel - 16) / 32) * size * (cos < 0 ? -1 : 1) : 0;
+    return { angle, x: p.x + cos * reach - sin * above, y: p.y + sin * reach + cos * above };
+  }
+
+  private fire(p: FramePlayer, weapon: number) {
+    const { flash, recoil, shell } = looksOf(weapon);
+    if (!this.isNear(p.x, p.y)) return;
+    this.bangs.set(p.slot, { weapon, age: 0, turn: Math.random() * Math.PI });
+    const { angle, x, y } = this.muzzle(p, weapon);
+    const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
+    if (p.mine) this.push = { x: -cos * recoil * 0.5, y: -sin * recoil * 0.5 };
+    // A little smoke in front of the barrel.
+    for (let n = 0; n < 2 + 3 * flash; n++) {
+      const v = 1 + Math.random() * 2.5 * flash;
+      const way = angle + (Math.random() - 0.5) * 0.9;
+      this.spark({ x, y, vx: Math.cos(way) * v, vy: Math.sin(way) * v - 1.6, life: 0.2 + Math.random() * 0.2, size: 0.1 * flash, color: n % 2 ? '#d1d5db' : '#9ca3af' });
+    }
+    if (!shell || !p.soldier) return;
+    // The shell jumps out to the side and stays on the floor for a moment.
+    const side = cos < 0 ? 1 : -1;
+    const v = 2 + Math.random() * 1.4;
+    this.spark({
+      x: p.x + cos * 0.35, y: p.y + sin * 0.35, vx: (-sin * side * 0.6 - cos * 0.5) * v, vy: cos * side * 0.4 * v - 3.2 - Math.random(), life: 1.1, size: weapon === SHOTGUN ? 0.1 : 0.07, color: shell,
+      shell: { length: 1.9, turn: Math.random() * 3, ground: p.y + 0.36 + Math.random() * 0.3 },
+    });
+  }
+
+  private spark(p: Omit<Particle, 'age'>) {
+    if (this.particles.length < 500) this.particles.push({ ...p, age: 0 });
+  }
+
+  /** Bullets that were there in the last picture and are gone now. If there is something solid right in front of where
+   *  they were, that is what they have hit. */
+  private followShots(frame: Frame, dt: number) {
+    const now = new Map(frame.shots.map((s) => [s.id, s]));
+    for (const [id, s] of this.flying) {
+      if (now.has(id) || s.kind !== ShotKind.Bullet) continue;
+      const angle = s.angle ?? (angleOf(s.dir) * Math.PI) / 180;
+      const { distance, tile } = castRay(frame, s.x, s.y, angle, BULLET_SPEED * dt + 0.35);
+      if (tile !== null && this.isNear(s.x, s.y)) this.strike({ x: s.x + Math.cos(angle) * distance, y: s.y + Math.sin(angle) * distance }, angle, tile, frame.tiles[tile], s.weapon);
+    }
+    for (const s of frame.shots) {
+      if (s.weapon !== SNIPER) continue;
+      const trace = this.traces.get(s.id);
+      if (trace) Object.assign(trace, { to: { x: s.x, y: s.y }, age: 0 });
+      else if (s.flown !== undefined && s.angle !== undefined) {
+        const back = Math.max(0, s.flown - 1);
+        this.traces.set(s.id, { from: { x: s.x - Math.cos(s.angle) * back, y: s.y - Math.sin(s.angle) * back }, to: { x: s.x, y: s.y }, age: 0 });
+      }
+    }
+    this.flying = now;
+  }
+
+  /** Sparks from a wall, or chips from a brick, and a mark that stays for a while. */
+  private strike(at: Point, angle: number, tile: number, kind: number, weapon?: number) {
+    const colors = kind === WALL ? ['#fff', '#fde68a', '#fbbf24', '#cbd5e1'] : ['#e7b35a', '#b97a14', '#854d0e', '#d6d3d1'];
+    const { streak: [, width] } = looksOf(weapon);
+    for (let n = 0; n < 6; n++) {
+      const way = angle + Math.PI + (Math.random() - 0.5) * 2.3;
+      const v = 2 + Math.random() * 5;
+      this.spark({ ...at, vx: Math.cos(way) * v, vy: Math.sin(way) * v - 1, life: 0.12 + Math.random() * 0.22, size: 0.05 + Math.random() * 0.05, color: colors[n % colors.length] });
+    }
+    this.marks.push({ x: at.x + Math.cos(angle) * 0.07, y: at.y + Math.sin(angle) * 0.07, tile, age: 0, size: width * 0.62 });
+    if (this.marks.length > 90) this.marks.shift();
+    this.onImpact?.(at);
+  }
+
+  private paintMarks(frame: Frame, dt: number) {
+    const { ctx, t } = this;
+    this.marks = this.marks.filter((mark) => (mark.age += dt) < MARK_TIME && frame.tiles[mark.tile] !== FLOOR);
+    for (const { x, y, age, size } of this.marks) {
+      ctx.globalAlpha = Math.min(1, (MARK_TIME - age) / 2);
+      for (const [color, r, up] of [['rgba(255,255,255,.35)', 1.25, 0.25], ['rgba(8,10,16,.85)', 1, 0]] as const) {
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc((x + 0.5) * t, (y + 0.5 + size * up) * t, size * r * t, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  private paintTraces(dt: number) {
+    const { ctx, t } = this;
+    for (const [id, trace] of this.traces) {
+      trace.age += dt;
+      if (trace.age > TRACE_TIME) {
+        this.traces.delete(id);
+        continue;
+      }
+      const left = 1 - trace.age / TRACE_TIME;
+      ctx.strokeStyle = `rgba(241,245,249,${0.5 * left})`;
+      ctx.lineWidth = t * (0.05 + 0.07 * (1 - left));
+      ctx.beginPath();
+      ctx.moveTo((trace.from.x + 0.5) * t, (trace.from.y + 0.5) * t);
+      ctx.lineTo((trace.to.x + 0.5) * t, (trace.to.y + 0.5) * t);
+      ctx.stroke();
+    }
+  }
+
+  /** The flash in front of the barrel, and its light around it. */
+  private paintBangs({ players }: Frame, dt: number) {
+    const { ctx, t } = this;
+    for (const [slot, bang] of this.bangs) {
+      const p = players[slot];
+      bang.age += dt;
+      if (!p?.alive || bang.age > RECOIL_TIME) {
+        this.bangs.delete(slot);
+        continue;
+      }
+      if (bang.age - dt > FLASH_LENGTH) continue;
+      const { flash } = looksOf(bang.weapon);
+      const { x, y, angle } = this.muzzle(p, bang.weapon);
+      const left = Math.max(0.35, 1 - bang.age / FLASH_LENGTH);
+      const glow = this.stamp('glow', Math.round(t * 2.4), (c, size) => {
+        const light = c.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+        light.addColorStop(0, 'rgba(255,236,170,.85)');
+        light.addColorStop(0.3, 'rgba(253,186,60,.36)');
+        light.addColorStop(1, 'rgba(249,115,22,0)');
+        c.fillStyle = light;
+        c.fillRect(0, 0, size, size);
+        return true;
+      });
+      this.put(glow, x, y, { alpha: left * (this.calm ? 0.5 : 0.9), scale: 0.55 + 0.45 * flash });
+      ctx.save();
+      ctx.translate((x + 0.5) * t, (y + 0.5) * t);
+      ctx.rotate(angle);
+      for (const [color, r] of [['rgba(249,115,22,.9)', 1], ['#fde047', 0.72], ['#fff', 0.42]] as const) {
+        const size = t * 0.3 * flash * r * (0.6 + 0.4 * left);
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        // One long tongue to the front, and shorter ones to the sides.
+        for (let n = 0; n < 9; n++) {
+          const way = (n * 2 * Math.PI) / 9;
+          const reach = n === 0 ? 2.3 : n % 2 ? 0.36 : 0.75 + 0.4 * Math.abs(Math.sin(bang.turn * 7 + n));
+          ctx.lineTo(Math.cos(way) * reach * size, Math.sin(way) * reach * size);
+        }
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
+  /** How far somebody's gun has jumped back, in tiles. */
+  private recoilOf(slot: number) {
+    const bang = this.bangs.get(slot);
+    return bang ? looksOf(bang.weapon).recoil * Math.max(0, 1 - bang.age / RECOIL_TIME) ** 2 : 0;
+  }
+
+  /** A cross around whoever was hit by one of our own players. */
+  private paintHits(dt: number) {
+    const { ctx, t } = this;
+    this.hits = this.hits.filter((hit) => (hit.age += dt) < HIT_TIME);
+    ctx.lineCap = 'round';
+    for (const { x, y, age, isKill } of this.hits) {
+      const k = age / HIT_TIME;
+      const [near, far] = [0.3 + 0.16 * Math.sqrt(k), 0.52 + 0.2 * Math.sqrt(k)];
+      ctx.globalAlpha = 1 - k * k;
+      for (const [color, width] of [['rgba(11,15,23,.8)', 0.15], [isKill ? '#f87171' : '#fff', 0.07]] as const) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = Math.max(1, t * width);
+        ctx.beginPath();
+        for (const [dx, dy] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+          ctx.moveTo((x + 0.5 + dx * near * 0.8) * t, (y + 0.5 + dy * near * 0.8) * t);
+          ctx.lineTo((x + 0.5 + dx * far * 0.8) * t, (y + 0.5 + dy * far * 0.8) * t);
+        }
+        ctx.stroke();
+      }
+    }
+    ctx.globalAlpha = 1;
+    ctx.lineCap = 'butt';
+  }
+
   // --- Painting ----------------------------------------------------------------
 
   draw(frame: Frame, now: number, view: View) {
@@ -408,6 +700,7 @@ export class Renderer {
     this.lastTime = now;
     this.seconds += dt;
     this.last = frame;
+    this.followShots(frame, dt);
 
     const big = frame.plant ? BIG_MAPS[frame.map] : null;
     this.shake = Math.max(0, this.shake - dt * 3.2);
@@ -420,21 +713,29 @@ export class Renderer {
       const zoom = this.cols / view.width;
       ctx.setTransform(zoom, 0, 0, zoom, Math.round(x - view.x * t * zoom), Math.round(y - view.y * t * zoom));
     };
-    look(Math.round(Math.sin(angle) * jolt), Math.round(Math.cos(angle * 1.3) * jolt));
+    const fade = Math.exp(-dt * 18);
+    this.push = this.calm ? { x: 0, y: 0 } : { x: this.push.x * fade, y: this.push.y * fade };
+    look(Math.round(Math.sin(angle) * jolt + this.push.x * t), Math.round(Math.cos(angle * 1.3) * jolt + this.push.y * t));
     this.paintGround(frame, big);
+    this.paintMarks(frame, dt);
     if (big) this.paintLetters(big);
+    this.paintHill(frame);
     this.paintItems(frame);
     this.paintCharges(frame);
     this.paintC4(frame);
     this.paintBombs(frame);
     this.paintVortexes(frame);
+    this.paintFires(frame);
+    this.paintTraces(dt);
     this.paintShots(frame);
     this.paintBlasts(frame);
     this.paintPlayers(frame);
+    this.paintBangs(frame, dt);
     this.paintStrikes(frame);
     this.paintSmokes(frame);
     this.paintAims(frame);
     this.paintParticles(dt);
+    this.paintHits(dt);
     this.paintFlares(dt);
     look(0, 0); // when the board shakes, the mouse does not
     if (big) this.paintSigns(frame, big);
@@ -507,6 +808,49 @@ export class Renderer {
       ctx.fillText(name, (x + 0.64) * t, (y + 0.62) * t);
     }
     ctx.globalAlpha = 1;
+  }
+
+  /** King of the hill: in the colour of the team that is there, and in the colours of all of them while they fight for it. */
+  private paintHill({ hill }: Frame) {
+    if (!hill) return;
+    const { ctx, t } = this;
+    const { left, top, right, bottom } = hill.area;
+    const [x, y, w, h] = [left * t, top * t, (right - left + 1) * t, (bottom - top + 1) * t];
+    const colors = hill.there.length > 0 ? hill.there.map((team) => TEAMS[team].colors[0]) : [HILL_COLOR];
+    const isHeld = colors.length === 1 && hill.there.length > 0;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, y, w, h);
+    ctx.clip();
+    ctx.globalAlpha = isHeld ? 0.3 + 0.06 * Math.sin(this.seconds * 5) : 0.26;
+    // One stripe after the other, on their way to the right.
+    const wide = 1.5 * t;
+    const all = wide * colors.length;
+    for (let from = x - h - all + ((this.seconds * t) % all), n = 0; from < x + w; from += wide, n++) {
+      ctx.fillStyle = colors[n % colors.length];
+      ctx.beginPath();
+      ctx.moveTo(from, y + h);
+      ctx.lineTo(from + wide + 1, y + h);
+      ctx.lineTo(from + wide + h + 1, y);
+      ctx.lineTo(from + h, y);
+      ctx.fill();
+      if (colors.length === 1) {
+        // All of it at once.
+        ctx.fillRect(x, y, w, h);
+        break;
+      }
+    }
+    ctx.restore();
+    const line = Math.max(2, Math.round(t * 0.12));
+    ctx.lineWidth = line;
+    colors.forEach((color, n) => {
+      ctx.strokeStyle = color;
+      ctx.setLineDash(colors.length > 1 ? [t / 2, (colors.length - 1) * (t / 2)] : []);
+      ctx.lineDashOffset = -n * (t / 2) - this.seconds * t * 0.6;
+      ctx.strokeRect(x + line / 2, y + line / 2, w - line, h - line);
+    });
+    ctx.setLineDash([]);
+    this.put(this.sprite('crown', SPRITES.crown, 2.4), (left + right) / 2, (top + bottom) / 2, { alpha: 0.4 });
   }
 
   /** On the floor, planted, or with the terrorist who has it. The others do not get to know who that is. */
@@ -592,7 +936,7 @@ export class Renderer {
       this.put(cloud, s.x + Math.sin(this.seconds * 0.9) * wobble, s.y + Math.cos(this.seconds * 0.7) * wobble, { alpha: strength, scale: 2 });
     }
     for (const key of this.cache.keys()) if (key.startsWith('cloud') && !smokes.some((s) => key === `cloud ${s.id}`)) this.cache.delete(key);
-    for (const p of frame.players) if (p.mine && p.alive && isHidden(frame, p)) this.paintPlayer(p, 0.75);
+    for (const p of frame.players) if (p.mine && p.alive && isHidden(frame, p)) this.paintPlayer(p, 0.75 * clarityOf(frame, p));
     ctx.globalAlpha = 1;
   }
 
@@ -800,29 +1144,72 @@ export class Renderer {
     const names = { [ShotKind.Rocket]: 'rocket', [ShotKind.Blockbuster]: 'blockbuster', [ShotKind.BlockLayer]: 'blocklayer', [ShotKind.Carpet]: 'carpet' } as const;
     for (const s of frame.shots) {
       const angle = s.angle ?? (angleOf(s.dir) * Math.PI) / 180;
-      if ((s.flown ?? 1) < 0.55) continue; // it still comes out of the gun
+      const { far, size, streak: [length, width] } = looksOf(s.weapon);
+      const barrel = far + size * 0.47;
+      const flown = s.flown ?? Infinity;
+      if (flown < barrel) continue; // it still comes out of the gun
       if (s.kind !== ShotKind.Bullet) {
         const name = names[s.kind];
         this.put(this.sprite(name, SPRITES[name], 1.1), s.x, s.y, { angle });
         continue;
       }
+      // A streak that gets thinner towards its end. Below it is something darker, so that it can be seen on any floor.
+      const back = t * Math.min(length, flown - barrel + 0.15);
+      const thick = t * width;
       ctx.save();
       ctx.translate((s.x + 0.5) * t, (s.y + 0.5) * t);
       ctx.rotate(angle);
-      const tail = ctx.createLinearGradient(-t * 0.6, 0, 0, 0);
-      tail.addColorStop(0, 'rgba(253,224,71,0)');
-      tail.addColorStop(1, 'rgba(253,224,71,.75)');
-      ctx.fillStyle = tail;
-      ctx.fillRect(-t * 0.6, -t * 0.06, t * 0.6, t * 0.12);
-      ctx.fillStyle = 'rgba(252,211,77,.35)';
+      const wedge = (tail: number, half: number) => {
+        ctx.beginPath();
+        ctx.moveTo(-tail, 0);
+        ctx.lineTo(0, -half);
+        ctx.arc(0, 0, half, -Math.PI / 2, Math.PI / 2);
+        ctx.closePath();
+        ctx.fill();
+      };
+      const fading = (from: string, to: string) => {
+        const color = ctx.createLinearGradient(-back, 0, thick, 0);
+        color.addColorStop(0, from);
+        color.addColorStop(1, to);
+        return color;
+      };
+      ctx.fillStyle = fading('rgba(67,20,7,0)', 'rgba(67,20,7,.6)');
+      wedge(back, thick * 1.05);
+      ctx.fillStyle = 'rgba(253,186,60,.3)';
       ctx.beginPath();
-      ctx.arc(0, 0, t * 0.2, 0, Math.PI * 2);
+      ctx.arc(0, 0, thick * 1.9, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#fef9c3';
-      ctx.beginPath();
-      ctx.arc(0, 0, t * 0.11, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.fillStyle = fading('rgba(251,146,60,0)', '#fde047');
+      wedge(back * 0.94, thick * 0.72);
+      ctx.fillStyle = fading('rgba(255,255,255,0)', '#fff');
+      wedge(back * 0.5, thick * 0.42);
       ctx.restore();
+    }
+  }
+
+  /** The floor where a fire grenade has gone off. */
+  private paintFires(frame: Frame) {
+    const { plant, tick } = frame;
+    if (!plant || plant.fires.length === 0) return;
+    const { ctx, t } = this;
+    const flame = this.sprite('flame', SPRITES.flame, 0.9);
+    for (const { x: mx, y: my, t0, t1, tiles } of plant.fires) {
+      const [age, left] = [(tick - t0) / TPS, (t1 - tick) / TPS];
+      if (age < 0 || left <= 0 || !this.isNear(mx, my)) continue;
+      // From the back to the front, so that the flames cover each other in the right order.
+      for (const i of tiles.toSorted((a, b) => a - b)) {
+        if (!fireAt(plant, i, tick)) continue; // there is smoke
+        const [x, y] = [columnOf(frame, i), rowOf(frame, i)];
+        const strength = Math.min(1, Math.max(0, age * 7 - Math.hypot(x - mx, y - my)), left / 0.9);
+        if (strength <= 0) continue;
+        const beat = (n: number) => Math.sin(this.seconds * (7 + n) + i * 2.4 + n * 1.9);
+        ctx.fillStyle = `rgba(234,88,12,${strength * (0.34 + 0.08 * beat(0))})`;
+        ctx.fillRect(x * t, y * t, t, t);
+        for (const [n, dx, dy] of [[1, -0.24, -0.14], [2, 0.25, -0.02], [3, -0.02, 0.2]] as const) {
+          const size = (0.46 + 0.13 * beat(n)) * strength;
+          this.put(flame, x + dx + 0.03 * beat(n + 3), y + dy - size * 0.32, { alpha: 0.86 * strength, scale: size, isFlipped: false, angle: 0.13 * beat(n + 2) });
+        }
+      }
     }
   }
 
@@ -876,6 +1263,7 @@ export class Renderer {
   }
 
   private paintPlayer(p: FramePlayer, alpha = 1) {
+    if (alpha <= 0) return;
     const step = p.moving ? ((1 + (Math.floor(this.seconds / 0.15) % 2)) as 1 | 2) : 0;
     const { soldier } = p;
     if (!soldier) return this.put(this.sprite(`p-${p.color}-${p.dir}-${step}`, playerSvg(p.color, p.dir, step)), p.x, p.y, { alpha });
@@ -884,10 +1272,11 @@ export class Renderer {
     this.put(this.sprite(`p-${p.color}--${step}`, playerSvg(p.color, null, step)), p.x, p.y, { alpha });
     this.put(this.sprite('face', FACE), p.x, p.y - 2.5 / 32, { alpha, angle: aim });
     const name = ICONS[p.weapon];
-    const isGun = p.weapon === RIFLE || p.weapon === WEAPON.gun || p.weapon === WEAPON.rocket;
-    const [far, size] = p.weapon === RIFLE ? [0.44, 0.8] : p.weapon === WEAPON.rocket ? [0.4, 0.66] : isGun ? [0.5, 0.46] : [0.46, 0.4];
+    const gun = LOOKS[p.weapon];
+    const { far, size } = gun ?? { far: 0.46, size: 0.4 };
+    const reach = far - this.recoilOf(p.slot);
     const isLeft = Math.cos(aim) < 0; // not upside down
-    this.put(this.sprite(name, SPRITES[name], size), p.x + Math.cos(aim) * far, p.y + Math.sin(aim) * far, isGun ? { alpha, angle: aim, isFlipped: isLeft } : { alpha });
+    this.put(this.sprite(name, SPRITES[name], size), p.x + Math.cos(aim) * reach, p.y + Math.sin(aim) * reach, gun ? { alpha, angle: aim, isFlipped: isLeft } : { alpha });
   }
 
   private paintPlayers(frame: Frame) {
@@ -895,7 +1284,8 @@ export class Renderer {
     const crowd = frame.players.length;
     const mine = frame.players.filter((p) => p.mine);
     for (const p of frame.players.filter((q) => q.alive).sort((a, b) => a.y - b.y)) {
-      ctx.fillStyle = 'rgba(11,15,23,.3)';
+      const clarity = clarityOf(frame, p);
+      ctx.fillStyle = `rgba(11,15,23,${0.3 * clarity})`;
       ctx.beginPath();
       ctx.ellipse((p.x + 0.5) * t, (p.y + 0.93) * t, t * 0.3, t * 0.08, 0, 0, Math.PI * 2);
       ctx.fill();
@@ -907,21 +1297,21 @@ export class Renderer {
         ctx.stroke();
       }
       // Whoever has only just come back flickers, for as long as nothing can hurt them.
-      this.paintPlayer(p, p.isSafe && Math.floor(this.seconds * 8) % 2 ? 0.45 : 1);
+      this.paintPlayer(p, p.isSafe && Math.floor(this.seconds * 8) % 2 ? 0.45 : clarity);
       if (p.isSafe) this.rim(p.x, p.y, 'rgba(255,255,255,.75)', 0.62);
       const isFriend = mine.length === 0 || mine.some((q) => q.team === p.team);
       if (frame.plant?.carrier === p.slot && p.team === TERRORISTS && isFriend) {
         this.put(this.sprite('c4', SPRITES.c4, 0.45), p.x + 0.34, p.y + 0.3);
       }
       const { soldier } = p;
-      if (soldier && (soldier.health < 100 || p.mine) && !isHidden(frame, p)) {
+      if (soldier && (soldier.health < 100 || p.mine) && !isUnseen(frame, p)) {
         const part = Math.max(0, soldier.health) / 100;
         this.bar(p.x, p.y + (crowd > 1 ? -0.99 : -0.62), 0.8, 0.1, part, part > 0.6 ? '#4ade80' : part > 0.3 ? '#facc15' : '#ef4444');
       }
     }
     // At the start, point out which one is you. On a shared screen everybody wants to know.
     const isStart = frame.tick <= 2.5 * TPS;
-    if (crowd > 1) for (const p of frame.players) if (p.alive && !isHidden(frame, p)) this.nameTag(p, isStart && (p.mine || frame.party));
+    if (crowd > 1) for (const p of frame.players) if (p.alive && !isUnseen(frame, p)) this.nameTag(p, isStart && (p.mine || frame.party));
   }
 
   /** A name around this point, in pixels. */
@@ -1112,8 +1502,9 @@ export class Renderer {
         ctx.fillStyle = 'rgba(255,255,255,.13)'; // whoever is here would see it
         for (const i of inView(frame, x, y)) ctx.fillRect(columnOf(frame, i) * t, rowOf(frame, i) * t, t, t);
         this.crosshair(x, y, p.color);
-      } else if (p.weapon === FRAG || p.weapon === SMOKE) {
-        this.area(x, y, p.weapon === FRAG ? FRAG_RADIUS : SMOKE_RADIUS, p.weapon === FRAG ? p.color : '#e2e8f0', strength);
+      } else if (p.weapon === FRAG || p.weapon === SMOKE || p.weapon === FIREBOMB) {
+        const [radius, color] = p.weapon === FRAG ? [FRAG_RADIUS, p.color] : p.weapon === SMOKE ? [SMOKE_RADIUS, '#e2e8f0'] : [FIRE_RADIUS, '#fb923c'];
+        this.area(x, y, radius, color, strength);
         this.crosshair(x, y, p.color);
       } else if (p.weapon === WEAPON.fortify) {
         this.area(x, y, FORT_RADIUS, p.color, strength);
@@ -1147,6 +1538,25 @@ export class Renderer {
         ctx.restore();
       }
     }
+  }
+
+  private paintShell(p: Particle, shell: NonNullable<Particle['shell']>, dt: number) {
+    const { ctx, t } = this;
+    if (p.y >= shell.ground && p.vy > 0) {
+      p.y = shell.ground;
+      p.vy = p.vy > 2 ? -p.vy * 0.35 : 0;
+      p.vx *= 0.45;
+    }
+    shell.turn += p.vx * 7 * dt;
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, (p.life - p.age) * 4);
+    ctx.translate((p.x + 0.5) * t, (p.y + 0.5) * t);
+    ctx.rotate(shell.turn);
+    const [long, thick] = [Math.max(2, p.size * shell.length * t), Math.max(1.5, p.size * t)];
+    ctx.fillRect(-long / 2, -thick / 2, long, thick);
+    ctx.fillStyle = 'rgba(67,20,7,.55)';
+    ctx.fillRect(-long / 2, thick * 0.1, long, thick * 0.4);
+    ctx.restore();
   }
 
   private paintFlares(dt: number) {
@@ -1216,8 +1626,12 @@ export class Renderer {
       p.vy += 14 * dt;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
-      const size = p.size * t * (1 - p.age / p.life);
       ctx.fillStyle = p.color;
+      if (p.shell) {
+        this.paintShell(p, p.shell, dt);
+        continue;
+      }
+      const size = p.size * t * (1 - p.age / p.life);
       ctx.fillRect((p.x + 0.5) * t - size / 2, (p.y + 0.5) * t - size / 2, size, size);
     }
     this.rings = this.rings.filter((r) => (r.age += dt) < 0.45);
@@ -1250,14 +1664,8 @@ export class Renderer {
   }
 }
 
-/** Whether somebody stands in smoke, where nobody sees them. */
-export const isHidden = (frame: Frame, p: Point) => {
-  const here = tileAt(frame, p.x, p.y);
-  return frame.plant?.smokes.some((s) => frame.tick >= s.t0 + TPS / 3 && frame.tick < s.t1 - TPS / 2 && s.tiles.includes(here)) ?? false;
-};
-
 /** Small picture of a map, with a dot where each player starts. */
-export function paintMap(canvas: HTMLCanvasElement, board: Board, tile: number, starts: { x: number; y: number; color: string }[], big?: BigMap) {
+export function paintMap(canvas: HTMLCanvasElement, board: Board, tile: number, starts: { x: number; y: number; color: string }[], big?: BigMap, hill?: Area) {
   canvas.width = board.width * tile;
   canvas.height = board.height * tile;
   const ctx = canvas.getContext('2d')!;
@@ -1271,6 +1679,17 @@ export function paintMap(canvas: HTMLCanvasElement, board: Board, tile: number, 
     ctx.fillStyle = zone === Zone.A ? '#d98a72' : zone === Zone.B ? '#7d9fdc' : zone === Zone.Terrorists ? '#e3b04b' : '#6fa3c8';
     ctx.fillRect(x, y, tile, tile);
   });
+  if (hill) {
+    const { left, top, right, bottom } = hill;
+    const [x, y, w, h] = [left, top, right - left + 1, bottom - top + 1].map((n) => n * tile);
+    ctx.fillStyle = HILL_COLOR;
+    ctx.globalAlpha = 0.45;
+    ctx.fillRect(x, y, w, h);
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = HILL_COLOR;
+    ctx.lineWidth = Math.max(1, tile / 3);
+    ctx.strokeRect(x + ctx.lineWidth / 2, y + ctx.lineWidth / 2, w - ctx.lineWidth, h - ctx.lineWidth);
+  }
   for (const { name, x, y } of big?.middles ?? []) {
     ctx.font = `${Math.round(tile * 5)}px ${FONT}`;
     ctx.textAlign = 'center';

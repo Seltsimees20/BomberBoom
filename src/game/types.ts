@@ -1,4 +1,5 @@
 import type { SfxName } from '../audio/names';
+import type { Area } from './maps';
 import { GRID_H, GRID_W } from './constants';
 import type { Rules } from './modes';
 
@@ -105,6 +106,8 @@ export interface Soldier {
   kit: boolean;
   /** Ticks until they can fire again. */
   wait: number;
+  /** The same for their big gun, which goes on while they have something else in their hands. */
+  cool: number;
   /** For how many more ticks the last press of the fire button counts, if it came too early for that. */
   wish: number;
   /** Whether the fire button and the interact button were down in the last tick. */
@@ -117,6 +120,11 @@ export interface Soldier {
   /** Where they aim, in radians and clockwise from the right, and how far a grenade would go. */
   aim: number;
   reach: number;
+  /** For how many more ticks they can be seen as usual, if they go on standing still with the walk button held.
+   *  At 0 the other side can hardly see them. */
+  shown: number;
+  /** What they have bought in this round and could still give back. */
+  bought: number[];
 }
 
 export interface Bomb {
@@ -173,7 +181,7 @@ export interface Shot {
   flown?: number;
 }
 
-export const StrikeKind = { Plane: 0, Implosion: 1, Fortify: 2, Flash: 3, Frag: 4, Smoke: 5 } as const;
+export const StrikeKind = { Plane: 0, Implosion: 1, Fortify: 2, Flash: 3, Frag: 4, Smoke: 5, Fire: 6 } as const;
 export type StrikeKind = (typeof StrikeKind)[keyof typeof StrikeKind];
 
 export interface Strike {
@@ -218,6 +226,12 @@ export interface Smoke {
   t1: number;
 }
 
+/** Where a fire grenade has set the floor on fire. */
+export interface Fire extends Smoke {
+  /** Whose it was. */
+  by: number;
+}
+
 /** The C4 of bomb plant mode, and what else is only there. */
 export interface Plant {
   /** Who has the C4. Null: it lies at x, y. */
@@ -231,6 +245,7 @@ export interface Plant {
   /** Somebody is alone and tries everything out, so they can plant it and defuse it too. */
   isPractice: boolean;
   smokes: Smoke[];
+  fires: Fire[];
 }
 
 export type BlastKind = 'bomb' | 'rocket' | 'air' | 'kamikaze' | 'satchel' | 'frag' | 'c4';
@@ -243,7 +258,8 @@ export interface Burst extends Point {
   isCross: boolean;
 }
 
-export type DeathCause = BlastKind | 'gun' | 'rifle' | 'left';
+export type GunCause = 'gun' | 'revolver' | 'smg' | 'shotgun' | 'rifle' | 'machinegun' | 'sniper';
+export type DeathCause = BlastKind | GunCause | 'fire' | 'left';
 /** How a round of bomb plant mode ended. */
 export type Ending = 'dead' | 'time' | 'exploded' | 'defused';
 
@@ -268,7 +284,8 @@ export type GameEvent =
   | [type: 'bomb-', id: number]
   | [type: 'satchel', id: number, x: number, y: number, owner: number]
   | [type: 'satchel-', id: number]
-  | [type: 'shot', id: number, kind: ShotKind, x: number, y: number, dir: Dir, owner: number, angle?: number]
+  /** The last two only in bomb plant mode. */
+  | [type: 'shot', id: number, kind: ShotKind, x: number, y: number, dir: Dir, owner: number, angle?: number, weapon?: number]
   | [type: 'shot-', id: number]
   | [type: 'strike', strike: Strike]
   /** Shot down on the way. */
@@ -285,16 +302,32 @@ export type GameEvent =
   | [type: 'die', slot: number, by: number, cause: DeathCause, x: number, y: number]
   | [type: 'spawn', slot: number, x: number, y: number]
   | [type: 'end', winner: number, how?: Ending]
+  /** King of the hill: other teams are there now than a moment ago, and how long each of them has been there so far. */
+  | [type: 'hill', there: number[], held: number[]]
   // Only in bomb plant mode:
-  /** Hit by a bullet, but not dead. */
+  /** Hit by a bullet, or burnt, but not dead. */
   | [type: 'hurt', slot: number, by: number, x: number, y: number]
   | [type: 'smoke', smoke: Smoke]
+  | [type: 'fire', fire: Fire]
   | [type: 'planted', slot: number, x: number, y: number]
   | [type: 'defused', slot: number]
   /** The C4 has fallen down, or somebody has picked it up. */
   | [type: 'c4', slot: number | null, x: number, y: number]
-  /** Somebody has bought this. */
-  | [type: 'bought', slot: number, item: number];
+  /** Somebody has bought this, or has given it back. */
+  | [type: 'bought', slot: number, item: number]
+  | [type: 'refund', slot: number, item: number];
+
+/** King of the hill: a team wins when somebody from it has been there for long enough, all in all. That only counts while
+ *  nobody from another team is there too. */
+export interface Hill {
+  area: Area;
+  /** Ticks until a team has won, and until somebody who has died is back. */
+  goal: number;
+  back: number;
+  /** Which teams are there right now, and for how many ticks each of them has been so far. */
+  there: number[];
+  held: number[];
+}
 
 export interface World extends Board {
   tick: number;
@@ -326,6 +359,8 @@ export interface World extends Board {
   lastBlow: { tick: number; deaths: { slot: number; by: number[] }[] };
   /** Tiles that became free recently, and when. See isWalkable. */
   opened: Map<number, number>;
+  /** Only in King of the hill. */
+  hill: Hill | null;
   /** Only in bomb plant mode. */
   plant: Plant | null;
   /** Bomb plant mode: where everybody was in the last few ticks, by tick. */

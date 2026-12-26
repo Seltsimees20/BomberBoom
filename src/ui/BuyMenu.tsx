@@ -2,7 +2,8 @@
 // are clicked one after the other trade places. That also goes with number keys: the column, the
 // weapon, and then the slot. The first slot is only for the bomb.
 //
-// In bomb plant mode everything has its price instead: a click or a number key buys at once.
+// In bomb plant mode everything has its price instead: a click buys at once, or two number keys, that of the
+// slot and that of the weapon. What somebody has only just bought they can also give back.
 
 import { useEffect, useRef, useState, type CSSProperties, type DragEvent } from 'react';
 import { app } from '../app/app';
@@ -11,7 +12,7 @@ import { useStore } from '../app/store';
 import { DEFAULT_ORDER, INFINITE, MAX_LOCAL, PLAYER_COLORS, TPS, WEAPON, WEAPONS, needsOwnScreen } from '../game/constants';
 import { loadoutFor } from '../game/engine';
 import { MODES } from '../game/modes';
-import { KIT, MARKET_TICKS, MOST, RIFLE, WARES, armName, type Refusal, type Ware } from '../game/plant';
+import { KIT, MARKET_TICKS, MOST, WARES, armName, isGun, slotOf, type Refusal, type Ware } from '../game/plant';
 import { ABOUT, SHOP, slotsOf, trade } from '../game/shop';
 import { keyName } from '../input/keyboard';
 import { HostSession } from '../play/host';
@@ -21,6 +22,7 @@ import { Glyph } from './Glyph';
 import { dollars } from './Plant';
 import { startsOf } from './Players';
 import { isTouch } from './TouchPad';
+import { padButton, useDevices } from './devices';
 import { Button, Face, Icon, Unlimited } from './parts';
 import { useWindowScale } from './screen';
 
@@ -310,13 +312,14 @@ function Shop({ player }: { player: number }) {
 
 // --- Bomb plant mode ------------------------------------------------------------------
 
-/** Next to each other, or in rows on a phone held upright. */
+/** By the slot that something goes into. The key for a shelf is the number of its slot, and then comes that of the thing. */
 const SHELVES = [
-  { name: 'Guns, slot 2', items: [RIFLE, WEAPON.rocket], place: 'col-span-2 @2xl:col-span-1' },
-  { name: 'Slot 3', items: [WEAPON.satchel], place: '' },
-  { name: 'Grenades, slot 4', items: WARES.map(({ item }) => item).slice(3, 6), place: 'order-1 col-span-full @2xl:order-none @2xl:col-span-1' },
-  { name: 'Gear', items: [KIT], place: '' },
-];
+  { key: 2, name: 'Guns' },
+  { key: 3, name: 'Pistol' },
+  { key: 4, name: 'Grenades' },
+  { key: 5, name: 'Satchel' },
+  { key: 6, name: 'Gear' },
+].map((shelf) => ({ ...shelf, wares: WARES.filter(({ item }) => (item === KIT ? 6 : slotOf(item) + 1) === shelf.key) }));
 
 /** Whatever only the other side can buy is not shown at all. */
 type Reason = Exclude<Refusal, 'side'>;
@@ -328,6 +331,9 @@ const WHY_NOT: Record<Reason, string> = {
   place: 'You can only buy where you start.',
   money: 'You do not have enough money.',
 };
+
+/** On a narrow screen this one takes two lines. */
+const labelOf = (item: number) => armName(item).replace('Flashb', 'Flash\u00adb');
 
 const has = ({ ammo, soldier }: HudPlayer, item: number) => (item === KIT ? Number(soldier?.kit ?? false) : (ammo[item] ?? 0));
 
@@ -355,33 +361,64 @@ function Market({ session, player }: { session: Session; player: number }) {
   const { mine, countdown } = useBuyers(session);
   const [seen, setSeen] = useState<Ware | null>(null);
   const [refused, setRefused] = useState<Reason | null>(null);
+  /** The shelf that was picked with its number key. */
+  const [picked, setPicked] = useState<number | null>(null);
   const p = mine[player];
+  const { pad } = useDevices()[player] ?? {};
+  const undo = pad && padButton(player, pad, 'take');
+  const whyNot = (ware: Ware) => p?.wares[WARES.indexOf(ware)] ?? null;
+  const canReturn = (ware: Ware) => p?.refunds[WARES.indexOf(ware)] ?? false;
+  const shelves = SHELVES.filter(({ wares }) => wares.some((ware) => whyNot(ware) !== 'side'));
 
-  const buy = (nth: number) => {
-    const ware = WARES[nth];
-    const why = p?.wares[nth] ?? null;
-    if (!ware || !p || why === 'side') return;
+  // What counts is how things are at this very moment. What is on the screen can be a blink older.
+  const now = (ware: Ware) => {
+    const { wares, refunds } = session.hud().players.filter((q) => q.mine)[player];
+    const i = WARES.indexOf(ware);
+    return { why: wares[i], canReturn: refunds[i] };
+  };
+  const buy = (ware: Ware) => {
+    setPicked(null);
+    if (!p) return;
+    const { why } = now(ware);
+    if (why === 'side') return;
     setSeen(ware);
     setRefused(why);
-    if (why) return;
-    app.buy(player, ware.item);
+    if (!why) app.trade('buy', player, ware.item);
+  };
+  const giveBack = (ware: Ware) => {
+    if (!now(ware).canReturn) return;
+    app.click();
+    setSeen(ware);
+    setRefused(null);
+    app.trade('refund', player, ware.item);
   };
   useEffect(() => {
     const press = (e: KeyboardEvent) => {
-      const key = /^(?:Digit|Numpad)([1-9])$/.exec(e.code)?.[1];
-      if (key && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) buy(Number(key) - 1);
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.code === 'Backspace') return setPicked(null);
+      const key = Number(/^(?:Digit|Numpad)([1-9])$/.exec(e.code)?.[1]);
+      if (!key || e.repeat) return;
+      const ware = shelves.find((shelf) => shelf.key === picked)?.wares[key - 1];
+      if (ware) return buy(ware);
+      const shelf = shelves.find((other) => other.key === key);
+      if (shelf?.wares.length === 1) buy(shelf.wares[0]);
+      else setPicked(shelf?.key ?? null);
     };
     addEventListener('keydown', press);
     return () => removeEventListener('keydown', press);
   });
+  const closed = p?.wares.find((why) => why === 'time' || why === 'place');
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    // It closes by itself when buy time ends, and for somebody who is out: it should not hide the game.
+    if (closed && wasOpen.current) app.closeBuyMenu();
+    wasOpen.current = !closed;
+  }, [closed]);
   if (!p) return null;
-  const closed = p.wares.find((why) => why === 'time' || why === 'place');
-  const isForUs = (item: number) => p.wares[WARES.findIndex((ware) => ware.item === item)] !== 'side';
-  const shelves = SHELVES.filter(({ items }) => items.some(isForUs));
 
   return (
     <div className="@container border-4 border-gray-700 bg-gray-900 p-2.5 sm:p-4 short:p-2">
-      <div className="mb-3 flex flex-wrap items-center gap-x-5 gap-y-2 short:mb-1.5">
+      <div className="mb-3 flex flex-wrap items-center gap-x-5 gap-y-2 short:mb-1">
         <h2 className="text-base text-yellow-300">Buy</h2>
         {mine.length > 1 && (
           <div role="radiogroup" aria-label="Who buys" className="flex flex-wrap gap-1.5">
@@ -406,7 +443,7 @@ function Market({ session, player }: { session: Session; player: number }) {
         <span aria-label="Money" className="text-lg text-green-400">
           {dollars(p.soldier?.money ?? 0)}
         </span>
-        <span role="timer" className={`text-[10px] ${closed ? 'text-orange-300' : 'text-gray-300'}`}>
+        <span role="timer" className={`order-1 basis-full text-[10px] @2xl:order-none @2xl:basis-auto ${closed ? 'text-orange-300' : 'text-gray-300'}`}>
           {closed ? WHY_NOT[closed] : countdown > 0 ? `The round starts in ${countdown}` : `Until ${MARKET_TICKS / TPS} seconds after the start`}
         </span>
         <Button look="go" className="ml-auto short:!py-1" data-main data-back onClick={() => app.closeBuyMenu()}>
@@ -414,61 +451,97 @@ function Market({ session, player }: { session: Session; player: number }) {
         </Button>
       </div>
 
-      <div className={`grid gap-2.5 short:gap-1.5 ${shelves.length > 3 ? 'grid-cols-2 @2xl:grid-cols-[2fr_1fr_3fr_1fr]' : 'grid-cols-3 @2xl:grid-cols-[2fr_1fr_3fr]'}`}>
-        {shelves.map(({ name, items, place }) => (
-          <section key={name} aria-label={name} className={`bg-gray-950/60 p-1.5 short:p-1 ${place}`}>
-            <h3 className="mb-1.5 px-1 text-[10px] text-gray-400 short:mb-1">{name}</h3>
-            <div className="grid gap-1.5 short:gap-1" style={{ gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }}>
-              {items.map((item) => {
-                const nth = WARES.findIndex((ware) => ware.item === item);
-                const ware = WARES[nth];
-                const why = p.wares[nth] ?? null;
-                const amount = has(p, item);
-                return (
-                  <button
-                    key={item}
-                    type="button"
-                    data-first={nth === 0 ? '' : undefined}
-                    aria-label={`${armName(item)}, ${dollars(ware.price)}`}
-                    aria-disabled={why !== null}
-                    onPointerEnter={() => {
-                      setSeen(ware);
-                      setRefused(null);
-                    }}
-                    onFocus={() => setSeen(ware)}
-                    onClick={() => {
-                      app.click();
-                      buy(nth);
-                    }}
-                    className={`relative grid h-[128px] justify-items-center gap-1 border-4 px-1 pt-3 pb-2 text-[10px] leading-3 short:h-[94px] short:pt-1.5 short:pb-1 short:text-[8px] ${
-                      why === null
-                        ? 'border-gray-600 bg-gray-800 text-white hover:border-yellow-400'
-                        : why === 'full'
-                          ? 'border-yellow-600 bg-yellow-500/15 text-yellow-100'
-                          : 'border-gray-700 bg-gray-800 text-gray-300 opacity-45'
-                    }`}
-                  >
-                    {!isTouch && <span className="absolute top-1.5 left-2 text-yellow-400">{nth + 1}</span>}
-                    {amount > 0 && <span className="absolute top-1.5 right-2 text-yellow-200">{MOST[item] > 1 && item !== RIFLE ? `${amount} of ${MOST[item]}` : 'yours'}</span>}
-                    <Icon name={ICONS[item]} className="size-12 short:size-8" />
-                    <span className="self-end text-center">{armName(item)}</span>
-                    <span className={`text-xs short:text-[10px] ${why === 'money' ? 'text-red-400' : 'text-green-400'}`}>{dollars(ware.price)}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-        ))}
+      <div className="flex flex-wrap gap-2.5 short:gap-1.5">
+        {shelves.map(({ key, name, wares }) => {
+          const isPicked = key === picked;
+          return (
+            <section
+              key={key}
+              aria-label={name}
+              className={`min-w-0 p-1.5 short:p-1 ${isPicked ? 'bg-yellow-500/15' : 'bg-gray-950/60'} ${wares.length > 5 ? 'basis-full' : wares.length > 1 ? 'order-1 basis-full @2xl:order-none @2xl:basis-0' : 'basis-0'}`}
+              style={{ flexGrow: wares.length }}
+            >
+              <h3 className={`mb-1.5 flex items-center gap-2 px-1 text-[10px] short:mb-1 ${isPicked ? 'text-yellow-200' : 'text-gray-400'}`}>
+                {!isTouch && <kbd className={`px-1.5 py-1 leading-none ${isPicked ? 'bg-yellow-400 text-gray-950' : 'bg-gray-700 text-white'}`}>{key}</kbd>}
+                {name}
+              </h3>
+              <ul className={`grid gap-1.5 short:gap-1 ${wares.length > 5 ? 'grid-cols-3 @2xl:grid-cols-6' : wares.length > 1 ? 'grid-cols-4' : ''}`}>
+                {wares.map((ware, nth) => {
+                  const { item, price } = ware;
+                  const why = whyNot(ware);
+                  const amount = has(p, item);
+                  const isOurs = isGun(item) ? p.loadout.includes(item) : amount > 0;
+                  return (
+                    <li
+                      key={item}
+                      className="relative min-w-0"
+                      onPointerEnter={() => {
+                        setSeen(ware);
+                        setRefused(null);
+                      }}
+                    >
+                      <button
+                        type="button"
+                        data-first={ware === WARES[0] ? '' : undefined}
+                        aria-label={`${armName(item)}, ${dollars(price)}`}
+                        aria-disabled={why !== null}
+                        onFocus={() => setSeen(ware)}
+                        onClick={() => {
+                          app.click();
+                          buy(ware);
+                        }}
+                        onContextMenu={() => giveBack(ware)}
+                        className={`relative grid h-[116px] w-full justify-items-center gap-1 border-4 px-1 pt-3 pb-2 text-[10px] leading-3 @max-2xl:text-[9px] @max-2xl:tracking-tighter short:h-[84px] short:gap-0.5 short:pt-1.5 short:pb-1 short:text-[8px] short:leading-[10px] ${
+                          why === null
+                            ? 'border-gray-600 bg-gray-800 text-white hover:border-yellow-400'
+                            : why === 'full'
+                              ? 'border-yellow-600 bg-yellow-500/15 text-yellow-100'
+                              : 'border-gray-700 bg-gray-800 text-gray-300 opacity-45'
+                        }`}
+                      >
+                        {!isTouch && wares.length > 1 && <span className={`absolute top-1.5 left-2 ${isPicked ? 'text-yellow-400' : 'text-gray-500'}`}>{nth + 1}</span>}
+                        {isOurs && !canReturn(ware) && <span className="absolute top-1.5 right-2 text-yellow-200">{!isGun(item) && MOST[item] > 1 ? `${amount} of ${MOST[item]}` : 'yours'}</span>}
+                        <Icon name={ICONS[item]} className="size-11 short:size-7" />
+                        <span className="self-end text-center">{labelOf(item)}</span>
+                        <span className={`text-xs tracking-normal short:text-[10px] short:leading-3 ${why === 'money' ? 'text-red-400' : 'text-green-400'}`}>{dollars(price)}</span>
+                      </button>
+                      {canReturn(ware) && (
+                        <button
+                          type="button"
+                          data-extra
+                          aria-label={`Give back: ${armName(item)}`}
+                          title={`Give back, ${dollars(price)}`}
+                          className={`absolute top-1 right-1 flex items-center gap-1.5 border-2 border-red-900 bg-red-700 text-[9px] leading-none text-white hover:bg-red-600 short:text-[8px] ${isTouch ? 'px-2 py-1.5' : 'px-1.5 py-1'}`}
+                          onClick={() => giveBack(ware)}
+                        >
+                          {amount > 1 && !isGun(item) && amount}
+                          {undo && <kbd className="bg-gray-950 px-1 py-0.5">{undo}</kbd>}
+                          <Glyph name="undo" className="size-3 short:size-2.5" />
+                        </button>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          );
+        })}
       </div>
 
       <p role="status" className="mt-3 grid min-h-8 content-center text-[10px] leading-4 text-gray-300 short:my-1 short:min-h-6 short:text-[8px]">
         {seen ? (
           <span>
             <span className="text-yellow-200">{`${armName(seen.item)}: `}</span>
-            {refused ? <span className="text-orange-300">{WHY_NOT[refused]}</span> : seen.about}
+            {refused && !canReturn(seen) ? (
+              <span className="text-orange-300">{WHY_NOT[refused]}</span>
+            ) : canReturn(seen) ? (
+              `${undo ?? 'The red button'} gives it back for the full ${dollars(seen.price)}, as long as you have not used it.`
+            ) : (
+              seen.about
+            )}
           </span>
         ) : (
-          'The bomb in slot 1 and the pistol in slot 2 are free. If you survive the round, you keep what you have bought.'
+          `The bomb in slot 1 and the pistol in slot 3 are free. If you survive the round, you keep what you have.${isTouch ? '' : ' Keys: first the number of the slot, then that of the weapon.'}`
         )}
       </p>
     </div>

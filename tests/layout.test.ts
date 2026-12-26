@@ -119,6 +119,7 @@ describe('the films in the tutorial', () => {
     expect(deaths).toEqual({
       hit: [[1, 'gun']],
       wipeout: [[0, 'gun'], [2, 'gun'], [3, 'gun']],
+      hill: [[0, 'gun'], [1, 'gun']],
       defusing: [[1, 'rifle']],
       gun: [[1, 'bomb']],
       rocket: [[1, 'rocket']],
@@ -158,6 +159,8 @@ describe('the films in the tutorial', () => {
     expect(show('last').w.winner).not.toBeNull();
     const wipeout = show('wipeout');
     expect([of(wipeout.events, 'spawn').map((e) => e[1]), wipeout.w.winner]).toEqual([[0], 0]);
+    const hill = show('hill');
+    expect([of(hill.events, 'spawn').map((e) => e[1]), hill.w.winner, hill.w.hill!.held[0] / TPS]).toEqual([[0, 1], 0, 8]);
     const planting = show('planting');
     expect([of(planting.events, 'planted').length, of(planting.events, 'end')]).toEqual([1, [['end', 0, 'exploded']]]);
     const defusing = show('defusing');

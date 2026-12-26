@@ -2,8 +2,8 @@
 // fits all of them. The same drawings are used on the board (painted to a canvas) and in menus.
 
 import { ITEM_FLAME, WEAPON } from '../game/constants';
-import { FRAG, KIT, RIFLE, SMOKE } from '../game/plant';
-import type { Dir } from '../game/types';
+import { FIREBOMB, FRAG, KIT, MACHINE_GUN, REVOLVER, RIFLE, SHOTGUN, SMG, SMOKE, SNIPER } from '../game/plant';
+import type { DeathCause, Dir } from '../game/types';
 
 const svg = (body: string, defs = '') =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">${defs ? `<defs>${defs}</defs>` : ''}${body}</svg>`;
@@ -18,6 +18,13 @@ const flame = (x: number, y: number, size: number) =>
 const INK = '#0b0f17';
 
 export const SPRITES = {
+  crown: svg(
+    `<path d="M3.6 9.2 L10.4 14.8 L16 4.6 L21.6 14.8 L28.4 9.2 L26.2 24 H5.8 Z" fill="url(#w)" stroke="${INK}" stroke-width="1.6" stroke-linejoin="round"/>
+     <rect x="5.4" y="22.4" width="21.2" height="5.2" rx="1.2" fill="#d97706" stroke="${INK}" stroke-width="1.5"/>
+     <path d="M9.6 25 H22.4" stroke="#fde68a" stroke-width="1.3"/>
+     <g stroke="${INK}" stroke-width="1.2"><circle cx="3.8" cy="8.4" r="2.1" fill="#fde047"/><circle cx="16" cy="4.6" r="2.3" fill="#fde047"/><circle cx="28.2" cy="8.4" r="2.1" fill="#fde047"/><circle cx="16" cy="18.4" r="2.4" fill="#ef4444"/></g>`,
+    vertical('w', [0, '#fde047'], [1, '#f59e0b']),
+  ),
   bomb: svg(
     `<path d="M20.5 8.5 C21 4.5 24.5 3 27 5" stroke="#a16207" stroke-width="2.6" fill="none" stroke-linecap="round"/>
      <rect x="15.7" y="5.6" width="8" height="6" rx="1" transform="rotate(32 19.7 8.6)" fill="#64748b" stroke="${INK}" stroke-width="1.2"/>
@@ -124,6 +131,70 @@ export const SPRITES = {
      <path d="M9.6 17 H12.8 L11.8 23 H8.4 Z" fill="#8a5a2b" stroke="${INK}" stroke-width="1.2" stroke-linejoin="round"/>`,
     vertical('y', [0, '#94a3b8'], [1, '#475569']),
   ),
+  revolver: svg(
+    `<path d="M8.4 10.6 L4.4 7.4 M27.6 9.6 V7.6" stroke="${INK}" stroke-width="2.2" stroke-linecap="round"/>
+     <path d="M8.2 16 L3.2 26.2 Q5.4 29.4 10 27.8 L13 17 Z" fill="#8a5a2b" stroke="${INK}" stroke-width="1.5" stroke-linejoin="round"/>
+     <path d="M12.8 17 Q13 22 18.4 20.8 V17" fill="none" stroke="${INK}" stroke-width="1.6"/>
+     <path d="M7.6 9.4 H30.4 V13.6 H19.6 V17.4 H7.6 Z" fill="url(#t)" stroke="${INK}" stroke-width="1.5" stroke-linejoin="round"/>
+     <rect x="10.6" y="8.8" width="9.4" height="8.8" rx="1.8" fill="#dbe3ee" stroke="${INK}" stroke-width="1.4"/>
+     <path d="M11.4 11.7 H19.2 M11.4 14.7 H19.2" stroke="#64748b" stroke-width="1.2"/>`,
+    vertical('t', [0, '#b8c4d4'], [1, '#64748b']),
+  ),
+  smg: svg(
+    `<path d="M9 11.4 H2.4 V18.6" stroke="${INK}" stroke-width="4" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+     <path d="M9 11.4 H2.4 V18.6" stroke="#64748b" stroke-width="1.8" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+     <path d="M15.4 15.4 H19.8 L20.6 28 H16.2 Z" fill="#334155" stroke="${INK}" stroke-width="1.3" stroke-linejoin="round"/>
+     <path d="M9.4 15.4 H13.2 L12 23 H8.2 Z" fill="#334155" stroke="${INK}" stroke-width="1.3" stroke-linejoin="round"/>
+     <path d="M23 11 H30.4 V14 H23 Z" fill="#475569" stroke="${INK}" stroke-width="1.2"/>
+     <path d="M7.6 9 H24 V16 H7.6 Z" fill="url(#u)" stroke="${INK}" stroke-width="1.5" stroke-linejoin="round"/>
+     <path d="M11 9 V7 H20.6 V9" stroke="${INK}" stroke-width="1.6" fill="none"/>
+     <path d="M15.4 11 H21.6" stroke="${INK}" stroke-width="1.5"/>`,
+    vertical('u', [0, '#7d8ca3'], [1, '#3b485c']),
+  ),
+  shotgun: svg(
+    `<path d="M1.2 14.4 L9.4 11 V16.8 L3.6 21.6 H1.2 Z" fill="#8a5a2b" stroke="${INK}" stroke-width="1.4" stroke-linejoin="round"/>
+     <path d="M10.4 16.6 Q10.8 21 15.2 20 V16.6" fill="none" stroke="${INK}" stroke-width="1.5"/>
+     <path d="M16 10.6 H31 V13.8 H16 Z" fill="#94a3b8" stroke="${INK}" stroke-width="1.2"/>
+     <path d="M16 13.8 H28.4 V16.8 H16 Z" fill="#475569" stroke="${INK}" stroke-width="1.2"/>
+     <path d="M8.6 10 H17 V17 H8.6 Z" fill="url(#v)" stroke="${INK}" stroke-width="1.4"/>
+     <path d="M18.8 13.2 H26.2 V18.8 H18.8 Z" fill="#a16a35" stroke="${INK}" stroke-width="1.3"/>
+     <path d="M20.8 13.8 V18.2 M22.5 13.8 V18.2 M24.2 13.8 V18.2" stroke="#5f3a16" stroke-width="1"/>`,
+    vertical('v', [0, '#a8b3c4'], [1, '#56657a']),
+  ),
+  machinegun: svg(
+    `<path d="M26 14 L22.6 23.4 M26 14 L29.4 23.4" stroke="${INK}" stroke-width="2.2" stroke-linecap="round"/>
+     <path d="M1.2 11 H8.4 V16.6 H4 L1.2 20.4 Z" fill="#475569" stroke="${INK}" stroke-width="1.4" stroke-linejoin="round"/>
+     <path d="M20.6 10.6 H31 V14.2 H20.6 Z" fill="#475569" stroke="${INK}" stroke-width="1.2"/>
+     <path d="M23 10.8 V14 M25.2 10.8 V14 M27.4 10.8 V14" stroke="${INK}" stroke-width="1"/>
+     <path d="M11.4 16.6 H20.6 V26 H11.4 Z" fill="#62753f" stroke="${INK}" stroke-width="1.4" stroke-linejoin="round"/>
+     <path d="M12.4 19.6 H19.6" stroke="#8ea35f" stroke-width="1.2"/>
+     <path d="M7.4 8.8 H21.4 V17 H7.4 Z" fill="url(#w)" stroke="${INK}" stroke-width="1.5" stroke-linejoin="round"/>
+     <path d="M13 15 H20.4" stroke="#facc15" stroke-width="2.2" stroke-dasharray="1.2 .7"/>
+     <path d="M9.6 8.8 L10.6 5.8 H17 L18 8.8" stroke="${INK}" stroke-width="1.6" fill="none" stroke-linejoin="round"/>`,
+    vertical('w', [0, '#8391a7'], [1, '#414e62']),
+  ),
+  sniper: svg(
+    `<path d="M0.9 14.2 L8.4 12 H19 V16.2 H11.6 L5 21 H0.9 Z" fill="#5f7a45" stroke="${INK}" stroke-width="1.4" stroke-linejoin="round"/>
+     <path d="M12.6 16.2 H16.4 V20.6 H12.6 Z" fill="#334155" stroke="${INK}" stroke-width="1.2"/>
+     <path d="M9.6 10.8 H20.6 V13.8 H9.6 Z" fill="url(#x)" stroke="${INK}" stroke-width="1.2"/>
+     <path d="M20.6 11.2 H31 V13.2 H20.6 Z" fill="#475569" stroke="${INK}" stroke-width="1"/>
+     <path d="M28.2 10.2 H31.2 V14.2 H28.2 Z" fill="#334155" stroke="${INK}" stroke-width="1"/>
+     <path d="M12 9.4 V11 M17.6 9.4 V11" stroke="${INK}" stroke-width="2"/>
+     <path d="M7.4 5.4 H10 L11.4 6.2 H18 L19.4 4.8 H22.6 V10 H19.4 L18 8.8 H11.4 L10 9.6 H7.4 Z" fill="#334155" stroke="${INK}" stroke-width="1.2" stroke-linejoin="round"/>
+     <path d="M21.6 5.6 V9.2" stroke="#7dd3fc" stroke-width="1.5"/>`,
+    vertical('x', [0, '#94a3b8'], [1, '#475569']),
+  ),
+  firebomb: svg(
+    `<g transform="rotate(-10 16 16)">
+       <circle cx="9.4" cy="6" r="2.9" fill="none" stroke="#facc15" stroke-width="1.8"/>
+       <path d="M19 5.6 H24.4 L26 16.4" stroke="${INK}" stroke-width="4" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+       <path d="M19 5.6 H24.4 L26 16.4" stroke="#cbd5e1" stroke-width="2" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+       <rect x="12.2" y="2.8" width="7.6" height="6.4" rx="1.2" fill="#64748b" stroke="${INK}" stroke-width="1.3"/>
+       <rect x="9" y="8.6" width="14" height="20.4" rx="2.6" fill="url(#z)" stroke="${INK}" stroke-width="1.5"/>
+       <path d="M16.2 11.4 C17 15 20.8 16.2 20.8 20.6 A4.8 4.8 0 0 1 11.2 20.6 C11.2 18.2 12.6 17.6 13.2 15.6 C14.2 16.2 14.6 17 14.6 17.8 C15.8 16.2 16.4 14 16.2 11.4 Z" fill="#fde047" stroke="#7c2d12" stroke-width=".9" stroke-linejoin="round"/>
+     </g>`,
+    vertical('z', [0, '#ef5b3c'], [1, '#9f2412']),
+  ),
   frag: svg(
     `<circle cx="9.6" cy="7.4" r="3.1" fill="none" stroke="#facc15" stroke-width="1.9"/>
      <path d="M17.6 6.4 H22.4 Q26 9 26.4 16" stroke="${INK}" stroke-width="4" fill="none" stroke-linecap="round"/>
@@ -181,7 +252,13 @@ export const HOT_BOMB = SPRITES.bomb
 export const ICONS: SpriteName[] = [];
 for (const [id, index] of Object.entries(WEAPON)) ICONS[index] = id as SpriteName;
 ICONS[ITEM_FLAME] = 'flame';
-Object.assign(ICONS, { [RIFLE]: 'rifle', [FRAG]: 'frag', [SMOKE]: 'smoke', [KIT]: 'kit' });
+Object.assign(ICONS, {
+  [RIFLE]: 'rifle', [FRAG]: 'frag', [SMOKE]: 'smoke', [KIT]: 'kit', [REVOLVER]: 'revolver', [SMG]: 'smg', [SHOTGUN]: 'shotgun', [SNIPER]: 'sniper',
+  [MACHINE_GUN]: 'machinegun', [FIREBOMB]: 'firebomb',
+});
+
+/** What somebody was killed with. */
+export const iconOf = (cause: Exclude<DeathCause, 'left'>): SpriteName => (cause === 'air' ? 'airstrike' : cause === 'fire' ? 'firebomb' : cause);
 
 export const spriteUrl = (name: SpriteName) => dataUrl(SPRITES[name]);
 

@@ -4,6 +4,7 @@
 import { Bot } from '../game/bots';
 import { BRICK_HP, DEFAULT_ORDER, LOADOUT_SIZE, TPS, WEAPON, WEAPONS, pickupOf, type WeaponId } from '../game/constants';
 import { createWorld } from '../game/engine';
+import type { Area } from '../game/maps';
 import type { Rules } from '../game/modes';
 import { COUNTER, RIFLE, TERRORISTS, bareOutfit, type Outfit } from '../game/plant';
 import {
@@ -57,6 +58,8 @@ export interface Scene {
   drops?: (WeaponId | 'flame')[];
   /** What lies on the floor. */
   items?: { x: number; y: number; kind: WeaponId }[];
+  /** King of the hill: where that is, how many seconds a team has to be there, and after how many somebody is back. */
+  hill?: { area: Area; goal: number; back: number };
   /** Bomb plant mode, on this part of a big map. */
   plant?: { map: number; left: number; top: number };
 }
@@ -560,8 +563,8 @@ const flashbang: Scene = {
         yield* aim(s, { x: 4, y: 8 }, { x: 8, y: 3 }, 0.9);
         yield* fire(0.1);
         s.hold = 0;
-        s.say('It goes off after 3 seconds');
-        yield* wait(2.9);
+        s.say('It goes off half a second after it lands');
+        yield* wait(1.1);
         s.say('Everybody who can see it is blind for a few seconds');
         yield* wait(3);
       },
@@ -663,6 +666,76 @@ const wipeout: Scene = {
   ],
 };
 
+const hill: Scene = {
+  rows: draw(WIDE, [1, 5, '1'], [15, 5, '2'], [1, 8, '3'], [3, 2, '++'], [12, 2, '++'], [3, 8, '++'], [12, 8, '++'], [8, 2, '#'], [8, 8, '#']),
+  teams: 2,
+  hill: { area: { left: 6, top: 4, right: 10, bottom: 6 }, goal: 8, back: 3 },
+  caption: 'The first team with 8 seconds on the hill wins',
+  cast: [
+    {
+      name: 'You',
+      team: 0,
+      has: { gun: 25, bomb: 1 },
+      *script(s) {
+        const [, rival, friend] = s.w.players;
+        s.hold = btnLook(4);
+        yield* wait(1.4);
+        s.say('Get on the hill', 'walk');
+        yield* walk(s, 4, 6);
+        s.say('Your timer runs for as long as you are there');
+        while (rival.x > 10.4) yield 0;
+        s.say('Somebody from the other team is there too. Now no timer runs');
+        while (s.me.alive) yield 0;
+        s.say('You are out. Now their timer runs, but yours keeps what it has');
+        while (!s.me.alive) yield 0;
+        s.say('You are back where you have started');
+        yield* wait(0.4);
+        while (rival.alive) yield 0;
+        s.say('Any of you will do. Now it is your timer again');
+        yield* walk(s, 4, 6);
+        while (friend.alive && s.w.winner === null) yield 0;
+        s.say('That is it. You win');
+        yield* wait(2);
+      },
+    },
+    {
+      name: 'Red',
+      team: 1,
+      has: { gun: 25, bomb: 1 },
+      *script(s) {
+        const [you] = s.w.players;
+        s.hold = btnLook(3);
+        yield* wait(4.6);
+        yield* walk(s, 3, 5);
+        yield* wait(1.4);
+        yield* take(s, 'gun');
+        while (you.alive) yield* fire(0.4);
+        yield* wait(9);
+      },
+    },
+    {
+      name: 'Friend',
+      team: 0,
+      has: { gun: 25, bomb: 1 },
+      *script(s) {
+        const [you, rival] = s.w.players;
+        yield* wait(4);
+        while (you.alive) yield 0;
+        yield* wait(1.8);
+        yield* walk(s, 1, 2);
+        yield* walk(s, 4, 4);
+        s.hold = btnLook(1);
+        yield* take(s, 'gun');
+        s.hold = btnLook(4);
+        yield* wait(0.2);
+        yield* walk(s, 1, 1);
+        while (rival.alive) yield* fire(0.4);
+        yield* walk(s, 4, 2);
+      },
+    },
+  ],
+};
+
 /** Bombsite B of the first big map. */
 const SITE = { map: 0, left: 24, top: 4 };
 const spot = (x: number, y: number): Point => ({ x: SITE.left + x, y: SITE.top + y });
@@ -745,7 +818,7 @@ const defusing: Scene = {
 };
 
 export const SCENES = {
-  bomb, chain, hit, swap, move, last, wipeout, planting, defusing,
+  bomb, chain, hit, swap, move, last, wipeout, hill, planting, defusing,
   gun, rocket, blockbuster, blocklayer, carpet, airstrike, fortify, teleport, implosion, kamikaze, satchel, flashbang,
 };
 export type SceneName = keyof typeof SCENES;
@@ -782,7 +855,7 @@ export class Film {
     private onEvent: EventSink = () => {},
     seed = 7,
   ) {
-    const { rows, cast, teams = 0, isWipeout = false, drops = [], items = [], plant } = scene;
+    const { rows, cast, teams = 0, isWipeout = false, drops = [], items = [], hill, plant } = scene;
     this.caption = { text: scene.caption ?? '', cue: null };
     this.height = rows.length;
     this.view = { x: plant?.left ?? 0, y: plant?.top ?? 0, width: rows[0].length };
@@ -810,6 +883,7 @@ export class Film {
       w.width = this.view.width;
       w.height = this.height;
       w.tiles = Uint8Array.from(rows.join(''), (mark) => (mark === '#' ? WALL : mark === '+' ? brick(BRICK_HP) : FLOOR));
+      if (hill) w.hill = { area: hill.area, goal: hill.goal * TPS, back: hill.back * TPS, there: [], held: [0, 0] };
       w.items = items.map(({ x, y, kind }) => ({ id: w.nextId++, i: tileAt(w, x, y), kind: WEAPON[kind], n: pickupOf(WEAPON[kind]) }));
       if (this.hasBots) w.tick = LATE;
     }

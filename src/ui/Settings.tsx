@@ -236,9 +236,9 @@ function Volume() {
   );
 }
 
-const OWN_NAMES: Record<OwnSound, string> = { planting: 'Planting', planted: 'Planted', defused: 'Defused' };
+const OWN_NAMES: Record<OwnSound, string> = { planting: 'Planting', planted: 'Planted', defused: 'Defused', t: 'Terrorists win', ct: 'Counter-terrorists win' };
 
-/** Three sounds of bomb plant mode can be any file that somebody has. */
+/** The voices of bomb plant mode can be any file that somebody has. */
 function OwnSounds() {
   const files = useStore(audio.files);
   const input = useRef<HTMLInputElement>(null);

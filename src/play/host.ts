@@ -1,9 +1,9 @@
 // Runs the real game. Used for local games (no guests) and by the player who hosts online.
 
 import { DT, TPS } from '../game/constants';
-import { buyItem, buyTime, changeLoadout, changeRules, createWorld, removePlayer, shotSpeed, stepWorld, strikeSpeed, type GameOptions, type Seat } from '../game/engine';
+import { buyItem, buyTime, changeLoadout, changeRules, createWorld, removePlayer, sellItem, shotSpeed, stepWorld, strikeSpeed, type GameOptions, type Seat } from '../game/engine';
 import type { LiveRules, Rules } from '../game/modes';
-import { FREEZE_TICKS, REST_TICKS, SPEED, WARES, gunOffer, jobOf, refusal } from '../game/plant';
+import { FREEZE_TICKS, REST_TICKS, SPEED, WARES, canReturn, gunOffer, jobOf, refusal } from '../game/plant';
 import { offerFor, strikePosition } from '../game/player';
 import { isAwaited } from '../game/teams';
 import { DX, DY, type Ending, type GameEvent, type Point, type TickInput, type World } from '../game/types';
@@ -16,6 +16,7 @@ import {
   farthest,
   frozen,
   secondsUntil,
+  showHill,
   showPlant,
   type EventSink,
   type Frame,
@@ -47,10 +48,12 @@ interface Guest {
   sent: number;
 }
 
-/** Plays instead of a person: looks at the world in every tick, and says which buttons it presses. */
+/** Plays instead of a person: looks at the world in every tick, and says which buttons it presses. In bomb plant mode
+ *  also what it buys right now. */
 export interface Mind {
   slot: number;
   think(w: World): number;
+  shop?(w: World): number[];
 }
 
 /** Ticks from one update to the next. */
@@ -162,10 +165,10 @@ export class HostSession implements Session {
     slots.forEach((slot, i) => orders[i] && changeLoadout(this.world, slot, orders[i]));
   }
 
-  /** Bomb plant mode: a player at this computer, or at that of a guest, buys something. */
-  buy(computer: number, index: number, item: number) {
+  /** Bomb plant mode: a player at this computer, or at that of a guest, buys something or gives it back. */
+  trade(what: 'buy' | 'refund', computer: number, index: number, item: number) {
     const slots = computer === 0 ? this.options.mine : (this.guests.get(computer)?.slots ?? []);
-    if (slots[index] !== undefined) this.publish(buyItem(this.world, slots[index], item));
+    if (slots[index] !== undefined) this.publish((what === 'buy' ? buyItem : sellItem)(this.world, slots[index], item));
   }
 
   /** The guests hear of it with the room. */
@@ -191,6 +194,7 @@ export class HostSession implements Session {
       strikes: w.strikes,
       vortexes: w.vortexes,
       items: w.items,
+      hill: w.hill,
       plant: w.plant,
       winner: w.winner,
     };
@@ -226,7 +230,10 @@ export class HostSession implements Session {
       inputs[slot] = [{ btn: ready ? btn : frozen(btn, this.isPlant), view: w.tick + 1 }];
     });
 
-    for (const bot of this.bots) inputs[bot.slot] = [{ btn: ready ? bot.think(w) : 0, view: w.tick + 1 }];
+    for (const bot of this.bots) {
+      inputs[bot.slot] = [{ btn: ready ? bot.think(w) : 0, view: w.tick + 1 }];
+      for (const item of bot.shop?.(w) ?? []) this.publish(buyItem(w, bot.slot, item));
+    }
     for (const g of this.guests.values()) {
       // Normally one tick of keys per tick of game. If some piled up, catch up gently.
       const due = g.queue.splice(0, g.queue.length > 12 ? 4 : g.queue.length > 4 ? 2 : 1);
@@ -307,10 +314,11 @@ export class HostSession implements Session {
       shots: w.shots.map((s) => {
         if (s.angle !== undefined) {
           const back = Math.min(s.flown ?? 0, (1 - alpha) * SPEED[s.kind]! * DT);
-          return { kind: s.kind, dir: s.dir, x: s.x - Math.cos(s.angle) * back, y: s.y - Math.sin(s.angle) * back, angle: s.angle, flown: (s.flown ?? 0) - back };
+          const { id, kind, dir, angle, weapon } = s;
+          return { id, kind, dir, x: s.x - Math.cos(angle) * back, y: s.y - Math.sin(angle) * back, angle, flown: (s.flown ?? 0) - back, weapon };
         }
         const back = (1 - alpha) * shotSpeed(s.kind) * DT;
-        return { kind: s.kind, dir: s.dir, x: s.x - DX[s.dir] * back, y: s.y - DY[s.dir] * back };
+        return { id: s.id, kind: s.kind, dir: s.dir, x: s.x - DX[s.dir] * back, y: s.y - DY[s.dir] * back };
       }),
       strikes: w.strikes
         .filter((s) => w.tick < s.t1)
@@ -320,6 +328,7 @@ export class HostSession implements Session {
       friendlyFire: w.friendlyFire,
       players: w.players.map((p, i) => ({ ...p, ...this.movers[i].at(alpha), mine: this.options.mine.includes(p.slot), isSafe: w.tick < p.safeUntil })),
       map: w.map,
+      hill: w.hill,
       plant: w.plant,
       party: this.party,
       sights: [],
@@ -338,6 +347,7 @@ export class HostSession implements Session {
       winner: w.winner,
       teams: w.teams,
       isWipeout: w.isWipeout,
+      hill: showHill(w.hill),
       plant: showPlant(w.plant, w.map, w.tick, this.how),
       players: w.players.map((p) => ({
         slot: p.slot,
@@ -359,6 +369,7 @@ export class HostSession implements Session {
         soldier: p.soldier && { health: p.soldier.health, money: p.soldier.money, kit: p.soldier.kit },
         job: p.alive ? jobOf(w, p) : null,
         wares: p.soldier && this.options.mine.includes(p.slot) ? WARES.map((ware) => refusal(w, p, ware)) : [],
+        refunds: p.soldier && this.options.mine.includes(p.slot) ? WARES.map((ware) => canReturn(w, p, ware)) : [],
       })),
     };
   }

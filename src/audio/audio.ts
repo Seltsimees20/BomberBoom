@@ -6,10 +6,21 @@ import { Music } from './music';
 import type { SfxName } from './names';
 
 /** Shortest time between two of the same sound, so a chain of 30 bombs does not become a roar. */
-const GAP: Partial<Record<SfxName, number>> = { explosion: 0.045, blockPlace: 0.05, playerMove: 0.03 };
+const GAP: Partial<Record<SfxName, number>> = { explosion: 0.045, blockPlace: 0.05, playerMove: 0.03, ricochet: 0.03, hit: 0.04 };
 
 /** These play a little higher or lower each time, so many in a row do not sound like a machine. */
-const VARIED: SfxName[] = ['explosion', 'shootGun', 'shootRifle', 'hurt', 'playerMove', 'blockPlace', 'keypad'];
+const VARIED: SfxName[] = [
+  'explosion', 'shootGun', 'shootRevolver', 'shootSmg', 'shootShotgun', 'shootRifle', 'shootMachineGun', 'shootSniper', 'shootRocket', 'ricochet', 'hurt', 'playerMove', 'blockPlace', 'keypad',
+];
+
+/** Where a sound comes from: on which side, from -1 on the left to 1 on the right, and how far away, from 0 to 1. In how
+ *  many seconds, and how fast it is played: if that is less than 1, it is longer and deeper. */
+interface Placing {
+  side?: number;
+  distance?: number;
+  after?: number;
+  pace?: number;
+}
 
 class Audio {
   private ctx: AudioContext | null = null;
@@ -30,7 +41,7 @@ class Audio {
   readonly files = new Store<Partial<Record<OwnSound, string>>>({});
   private isLoaded = false;
   /** Of the sounds that can be long, those that can be heard right now. */
-  private running = new Map<SfxName, { source: AudioBufferSourceNode; out: GainNode }>();
+  private running = new Map<SfxName, { source: AudioBufferSourceNode; out: GainNode; end: number }>();
 
   /** Browsers only allow sound after a click or key press, so this is called on every one. */
   unlock() {
@@ -97,11 +108,11 @@ class Audio {
     }
   }
 
-  play(name: SfxName, volume = 1) {
+  play(name: SfxName, volume = 1, { side = 0, distance = 0, after = 0, pace = 1 }: Placing = {}) {
     const { ctx } = this;
     const clip = this.clipFor(name);
     const effect = clip?.buffer ?? this.effects.get(name);
-    if (!ctx || !effect || this.muted || ctx.state !== 'running') return;
+    if (!ctx || !effect || this.muted || ctx.state !== 'running' || volume < 0.003) return;
     if (name === 'keypad' && this.clipFor('planting')) return; // whoever has their own file for that wants to hear only that
     const now = ctx.currentTime;
     if (now - (this.lastPlayed.get(name) ?? -1) < (GAP[name] ?? 0.01)) return;
@@ -110,14 +121,35 @@ class Audio {
     const source = ctx.createBufferSource();
     const out = ctx.createGain();
     source.buffer = effect;
-    if (VARIED.includes(name)) source.playbackRate.value = 0.94 + Math.random() * 0.12;
+    source.playbackRate.value = pace * (VARIED.includes(name) ? 0.94 + Math.random() * 0.12 : 1);
     out.gain.value = volume * (clip?.gain ?? 1);
-    source.connect(out).connect(this.sfxGain);
-    source.start();
+    let last: AudioNode = source.connect(out);
+    if (distance > 0.1) {
+      // From far away only the low part gets here.
+      const dull = ctx.createBiquadFilter();
+      dull.type = 'lowpass';
+      dull.frequency.value = 18_000 * 0.05 ** distance;
+      last = last.connect(dull);
+    }
+    if (Math.abs(side) > 0.05) {
+      const pan = ctx.createStereoPanner();
+      pan.pan.value = side;
+      last = last.connect(pan);
+    }
+    last.connect(this.sfxGain);
+    source.start(now + after);
     if (!OWN_SOUNDS.some((own) => own === name)) return;
     this.stop(name);
-    this.running.set(name, { source, out });
+    this.running.set(name, { source, out, end: now + after + effect.duration });
   }
+
+  /** How many seconds one of the long ones still goes on, but at most so many. */
+  leftOf(name: OwnSound, most: number) {
+    return this.ctx ? Math.max(0, Math.min(most, (this.running.get(name)?.end ?? 0) - this.ctx.currentTime)) : 0;
+  }
+
+  /** Whether somebody has a file of their own for this. */
+  hasFile = (name: OwnSound) => this.clipFor(name) !== undefined;
 
   /** Ends sounds that would go on for longer than what they are about. */
   stop(...names: SfxName[]) {
@@ -179,7 +211,7 @@ class Audio {
 }
 
 /** The sounds that somebody can have a file of their own for. */
-export const OWN_SOUNDS = ['planting', 'planted', 'defused'] as const;
+export const OWN_SOUNDS = ['planting', 'planted', 'defused', 't', 'ct'] as const;
 export type OwnSound = (typeof OWN_SOUNDS)[number];
 
 /** In bytes, and in seconds. */
@@ -219,8 +251,8 @@ async function readClip(data: ArrayBuffer): Promise<Clip> {
 export const addressesOf = (files: Record<string, string>): Partial<Record<OwnSound, string>> =>
   Object.fromEntries(Object.entries(files).map(([path, url]) => [path.slice(2, path.lastIndexOf('.')).toLowerCase(), new URL(url, import.meta.url).href]));
 
-/** Files that lie next to this one and are called planting, planted or defused, whatever their ending is. They are for
- *  everybody who plays on this site, see README.md. */
+/** Files that lie next to this one and are called planting, planted, defused, t or ct, whatever their ending is. They
+ *  are for everybody who plays on this site, see README.md. */
 export const SITE_SOUNDS = addressesOf(
   import.meta.glob<string>('./*.{wav,mp3,ogg,oga,opus,m4a,aac,flac,webm,WAV,MP3,OGG,M4A,FLAC}', { eager: true, query: '?url', import: 'default' }),
 );

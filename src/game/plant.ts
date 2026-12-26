@@ -25,17 +25,21 @@ import {
   type Burst,
   type Charge,
   type Ending,
+  type Fire,
   type GameEvent,
   type Grid,
+  type GunCause,
   type Item,
   type Plant,
   type Player,
   type Point,
   type Shot,
+  type Smoke,
   type Soldier,
   type Strike,
   type World,
 } from './types';
+import type { SfxName } from '../audio/names';
 
 // --- The two sides ---------------------------------------------------------------
 
@@ -66,10 +70,17 @@ export const MARKET_TICKS = 20 * TPS;
 /** From the end of a round to the next one. */
 export const REST_TICKS = 6 * TPS;
 export const SMOKE_TICKS = 15 * TPS;
+export const FIRE_TICKS = 7 * TPS;
+/** So often a fire hurts whoever stands in it, and how much. */
+const BURN_TICKS = 15;
+export const BURN = 10;
 
 /** What it takes with it when it goes off, in tiles. */
 const C4_RADIUS = 8;
 export const FRAG_RADIUS = 2; // 5 x 5 tiles
+/** Of a rocket. It is smaller than in the other games. */
+export const BLAST_RADIUS = 2; // 5 x 5 tiles
+export const FIRE_RADIUS = 2; // 5 x 5 tiles
 export const SMOKE_RADIUS = 3; // 7 x 7 tiles
 /** How far a grenade can be thrown, in tiles. */
 export const THROW_RANGE = 10;
@@ -84,51 +95,118 @@ export const RIFLE = ITEM_FLAME + 1;
 export const FRAG = RIFLE + 1;
 export const SMOKE = RIFLE + 2;
 export const KIT = RIFLE + 3;
-const KINDS = KIT + 1;
+export const REVOLVER = RIFLE + 4;
+export const SMG = RIFLE + 5;
+export const SHOTGUN = RIFLE + 6;
+export const SNIPER = RIFLE + 7;
+export const MACHINE_GUN = RIFLE + 8;
+export const FIREBOMB = RIFLE + 9;
+const KINDS = FIREBOMB + 1;
 
 const NAMES: Record<number, string> = {
   [WEAPON.gun]: 'Pistol',
-  [WEAPON.rocket]: 'Rocket launcher',
+  [REVOLVER]: 'Revolver',
+  [SMG]: 'Submachine gun',
+  [SHOTGUN]: 'Shotgun',
   [RIFLE]: 'Rifle',
+  [WEAPON.rocket]: 'Rocket launcher',
+  [MACHINE_GUN]: 'Machine gun',
+  [SNIPER]: 'Sniper rifle',
   [FRAG]: 'Frag grenade',
   [SMOKE]: 'Smoke grenade',
+  [FIREBOMB]: 'Fire grenade',
   [KIT]: 'Defuse kit',
 };
 export const armName = (kind: number) => NAMES[kind] ?? WEAPONS[kind].name;
 
-/** The four slots: the bomb, a gun, satchels, and one of the grenades. */
-export const GUN_SLOT = 1;
+export interface Gun {
+  /** It comes with so many bullets, and there are no more for it. */
+  bullets: number;
+  /** What one of them does to somebody. They have 100. */
+  damage: number;
+  /** Ticks from one shot to the next. */
+  pause: number;
+  /** It goes on firing for as long as the button is held. */
+  isAutomatic: boolean;
+  /** How far a bullet goes astray at most, in radians. Nobody holds a gun perfectly still. */
+  spread: number;
+  /** So many of them come out at once, side by side. */
+  pellets: number;
+  /** How far they get, in tiles. */
+  range: number;
+  /** How fast somebody walks with it in their hands. 1 is as always. */
+  pace: number;
+  sound: SfxName;
+  /** For the list of who got whom. */
+  cause: GunCause | 'rocket';
+}
+
+const gun = (cause: Gun['cause'], sound: SfxName, bullets: number, damage: number, pause: number, more: Partial<Gun> = {}): Gun => ({
+  cause, sound, bullets, damage, pause, isAutomatic: false, spread: 0, pellets: 1, range: Infinity, pace: 1, ...more,
+});
+
+export const GUNS: Record<number, Gun> = {
+  [WEAPON.gun]: gun('gun', 'shootGun', 30, 25, 10),
+  [REVOLVER]: gun('revolver', 'shootRevolver', 12, 50, 24),
+  [SMG]: gun('smg', 'shootSmg', 120, 20, 4, { isAutomatic: true, spread: 0.07 }),
+  [SHOTGUN]: gun('shotgun', 'shootShotgun', 24, 15, 45, { pellets: 7, spread: 0.17, range: 10 }),
+  [RIFLE]: gun('rifle', 'shootRifle', 90, 34, 6, { isAutomatic: true, spread: 0.03 }),
+  [WEAPON.rocket]: gun('rocket', 'shootRocket', 2, 100, 45),
+  [MACHINE_GUN]: gun('machinegun', 'shootMachineGun', 200, 30, 5, { isAutomatic: true, spread: 0.06, pace: 0.75 }),
+  [SNIPER]: gun('sniper', 'shootSniper', 10, 100, 80, { pace: 0.8 }),
+};
+export const isGun = (kind: number) => GUNS[kind] !== undefined;
+/** The first pistol does not count. Everybody has one, and nobody has to pick one up. */
+const isLoot = (kind: number | null): kind is number => kind !== null && kind !== WEAPON.gun && isGun(kind);
+/** How fast somebody is with this in their hands, compared with everything else. */
+export const paceWith = (weapon: number) => GUNS[weapon]?.pace ?? 1;
+
+/** The five slots: the bomb, a big gun, a pistol, one of the grenades, and satchels. */
+export const MAIN_SLOT = 1;
+export const PISTOL_SLOT = 2;
 export const GRENADE_SLOT = 3;
-export const GRENADES = [FRAG, SMOKE, WEAPON.flashbang];
+export const SATCHEL_SLOT = 4;
+export const SLOTS = 5;
+export const GRENADES = [FRAG, SMOKE, WEAPON.flashbang, FIREBOMB];
 const isGrenade = (kind: number) => GRENADES.includes(kind);
-/** The pistol does not count. Everybody has one, and nobody has to pick one up. */
-const isBigGun = (kind: number) => kind === RIFLE || kind === WEAPON.rocket;
+export function slotOf(kind: number) {
+  if (kind === WEAPON.gun || kind === REVOLVER) return PISTOL_SLOT;
+  if (isGun(kind)) return MAIN_SLOT;
+  return isGrenade(kind) ? GRENADE_SLOT : kind === WEAPON.satchel ? SATCHEL_SLOT : 0;
+}
 
 /** How much of it you can have. A gun comes with that much. */
 export const MOST: Record<number, number> = {
+  ...Object.fromEntries(Object.entries(GUNS).map(([kind, { bullets }]) => [kind, bullets])),
   [WEAPON.bomb]: 1,
-  [WEAPON.gun]: 30,
-  [RIFLE]: 90,
-  [WEAPON.rocket]: 2,
   [WEAPON.satchel]: 2,
   [FRAG]: 1,
   [SMOKE]: 1,
   [WEAPON.flashbang]: 2,
+  [FIREBOMB]: 1,
   [KIT]: 1,
 };
 const BLAST_SIZE = 4;
 
-/** What a bullet does to somebody. They have 100. */
-export const DAMAGE: Record<number, number> = { [WEAPON.gun]: 25, [RIFLE]: 34 };
-/** Ticks from one shot to the next. */
-const PAUSE: Record<number, number> = { [WEAPON.gun]: 10, [RIFLE]: 6, [WEAPON.rocket]: 45, [WEAPON.bomb]: 8, [WEAPON.satchel]: 12 };
+/** Ticks from one to the next, for everything that is not a gun. */
+const PAUSE: Record<number, number> = { [WEAPON.bomb]: 8, [WEAPON.satchel]: 12 };
 const PAUSE_ELSE = 24;
-/** How much a rifle shakes, in radians. */
-const SPREAD = 0.03;
+/** Whoever takes something else into their hands does not have to wait any longer than this. */
+const DRAW_TICKS = 15;
 /** A press of the fire button that comes a little too early still counts, for so many ticks. */
 const PATIENCE = 12;
 
-const STRIKES: Record<number, StrikeKind> = { [FRAG]: StrikeKind.Frag, [SMOKE]: StrikeKind.Smoke, [WEAPON.flashbang]: StrikeKind.Flash };
+/** Whoever stands still and holds the walk button fades away in this time. */
+export const FADE_TICKS = 24;
+/** After a shot, a hit, and while they plant or defuse, it takes longer than that. */
+const SEEN_TICKS = 75;
+
+const STRIKES: Record<number, StrikeKind> = {
+  [FRAG]: StrikeKind.Frag,
+  [SMOKE]: StrikeKind.Smoke,
+  [WEAPON.flashbang]: StrikeKind.Flash,
+  [FIREBOMB]: StrikeKind.Fire,
+};
 export const isThrown = (kind: StrikeKind) => kind >= StrikeKind.Flash;
 
 // --- What somebody has -----------------------------------------------------------
@@ -136,43 +214,47 @@ export const isThrown = (kind: StrikeKind) => kind >= StrikeKind.Flash;
 /** What a player brings into a round. */
 export interface Outfit {
   money: number;
-  gun: number;
+  /** The big one, if they have any. */
+  gun: number | null;
+  pistol: number;
   /** Of the satchels and of each grenade, by its number. */
   extra: Record<number, number>;
   kit: boolean;
 }
 
-export const bareOutfit = (money: number): Outfit => ({ money, gun: WEAPON.gun, extra: {}, kit: false });
+export const bareOutfit = (money: number): Outfit => ({ money, gun: null, pistol: WEAPON.gun, extra: {}, kit: false });
 
 /** What a survivor takes into the next round. The guns are full again then. */
 export const outfitOf = (p: Player): Outfit => ({
   money: p.soldier!.money,
-  gun: p.loadout[GUN_SLOT] ?? WEAPON.gun,
+  gun: p.loadout[MAIN_SLOT] ?? null,
+  pistol: p.loadout[PISTOL_SLOT] ?? WEAPON.gun,
   extra: Object.fromEntries([WEAPON.satchel, ...GRENADES].map((kind) => [kind, p.ammo[kind]])),
   kit: p.soldier!.kit,
 });
 
-export function dress(p: Player, { money, gun, extra, kit }: Outfit) {
+export function dress(p: Player, { money, gun, pistol, extra, kit }: Outfit) {
   p.ammo = Array.from({ length: KINDS }, (_, kind) => extra[kind] ?? 0);
-  p.ammo[WEAPON.bomb] = MOST[WEAPON.bomb];
-  p.ammo[WEAPON.gun] = MOST[WEAPON.gun]; // it stays in the pocket when they have a better one
-  p.ammo[gun] = MOST[gun];
+  // The first pistol stays in the pocket when they have a better one.
+  for (const kind of [WEAPON.bomb, WEAPON.gun, pistol, gun ?? pistol]) p.ammo[kind] = MOST[kind];
   p.flame = BLAST_SIZE;
-  p.loadout = [WEAPON.bomb, gun, null, null];
+  p.loadout = [WEAPON.bomb, gun, pistol, null, null];
+  p.weapon = bestGun(p);
   tidy(p);
-  p.weapon = gun;
-  p.soldier = { health: 100, money, kit, wait: 0, wish: 0, firing: false, using: false, work: 0, isDone: false, aim: 0, reach: 0 };
+  p.soldier = {
+    health: 100, money, kit, wait: 0, cool: 0, wish: 0, firing: false, using: false, work: 0, isDone: false, aim: 0, reach: 0, shown: FADE_TICKS, bought: [],
+  };
 }
+
+const bestGun = ({ loadout }: Player) => loadout[MAIN_SLOT] ?? loadout[PISTOL_SLOT] ?? WEAPON.gun;
 
 /** Whatever is used up goes, and something else takes its place if there is anything. */
 function tidy(p: Player) {
-  const [, gun, , grenade] = p.loadout;
   const { ammo } = p;
-  const inHand = p.loadout.indexOf(p.weapon);
-  const next = grenade !== null && ammo[grenade] > 0 ? grenade : (GRENADES.find((kind) => ammo[kind] > 0) ?? null);
-  p.loadout = [WEAPON.bomb, gun !== null && ammo[gun] > 0 ? gun : WEAPON.gun, ammo[WEAPON.satchel] > 0 ? WEAPON.satchel : null, next];
+  const [, gun, pistol, grenade] = p.loadout.map((kind) => (kind !== null && ammo[kind] > 0 ? kind : null));
+  p.loadout = [WEAPON.bomb, gun, pistol ?? WEAPON.gun, grenade ?? GRENADES.find((kind) => ammo[kind] > 0) ?? null, ammo[WEAPON.satchel] > 0 ? WEAPON.satchel : null];
   if (p.loadout.includes(p.weapon)) return;
-  p.weapon = p.loadout[inHand === GUN_SLOT ? inHand : GUN_SLOT]!;
+  p.weapon = bestGun(p);
   p.aiming = false;
 }
 
@@ -228,6 +310,7 @@ export function stepSoldier(arena: Arena, p: Player, btn: number, view: number, 
   if (!s) return;
   const orders = readOrders(btn);
   if (s.wait > 0) s.wait--;
+  if (s.cool > 0) s.cool--;
   if (s.wish > 0) s.wish--;
   p.moving = false;
   const letGo = () => {
@@ -236,6 +319,7 @@ export function stepSoldier(arena: Arena, p: Player, btn: number, view: number, 
   };
   if (!orders) {
     s.firing = s.using = s.isDone = false;
+    s.shown = Math.max(s.shown - 1, FADE_TICKS);
     return letGo();
   }
 
@@ -255,7 +339,7 @@ export function stepSoldier(arena: Arena, p: Player, btn: number, view: number, 
     act.work(job);
   } else if (job === 'defuse') {
     if (s.work === 1) act.sfx('blockPlace'); // everybody close by hears that
-  } else if (s.work === 1) act.sfx('planting'); // and only their own side hears this
+  } else if (s.work === 1) act.sfx('planting'); // and this everybody, wherever they are
   else if (s.work % KEY_TICKS === 1) act.sfx('keypad');
   if (isNew && !job) act.take();
 
@@ -263,7 +347,7 @@ export function stepSoldier(arena: Arena, p: Player, btn: number, view: number, 
   if (change && !isBusy) switchArm(p, change, act);
   if (second && !isBusy) act.detonate(); // whatever weapon is in hand
   if (move !== null && !isBusy) {
-    slide(arena, p, move, stepLength(arena.rules, pace), view);
+    slide(arena, p, move, stepLength(arena.rules, pace) * paceWith(p.weapon), view);
     p.moving = true;
   }
   p.tx = p.x;
@@ -271,8 +355,10 @@ export function stepSoldier(arena: Arena, p: Player, btn: number, view: number, 
   p.dir = Math.abs(Math.cos(aim)) > Math.SQRT1_2 ? (Math.cos(aim) > 0 ? 4 : 3) : Math.sin(aim) > 0 ? 2 : 1;
   p.aiming = isGrenade(p.weapon);
   if (p.aiming) ({ x: p.ax, y: p.ay } = landing(arena, p, p.x + Math.cos(aim) * s.reach, p.y + Math.sin(aim) * s.reach));
+  s.shown = isBusy ? SEEN_TICKS : Math.max(s.shown - 1, move === null && pace ? 0 : FADE_TICKS);
   // Last, so that they can turn and fire at once.
-  if (!isBusy && s.wait === 0 && (s.wish > 0 || (fire && p.weapon === RIFLE))) shoot(arena, p, s, act);
+  const isReady = s.wait === 0 && (s.cool === 0 || slotOf(p.weapon) !== MAIN_SLOT);
+  if (!isBusy && isReady && (s.wish > 0 || (fire && GUNS[p.weapon]?.isAutomatic))) shoot(arena, p, s, act);
 }
 
 /** The tile where a grenade comes down. What hits a block rolls back to where it came from. */
@@ -300,6 +386,7 @@ function switchArm(p: Player, change: number, act: Actions) {
     p.loadout = p.loadout.with(slot, had[(had.indexOf(kind) + 1) % had.length]);
   }
   p.weapon = p.loadout[slot]!;
+  p.soldier!.wait = Math.min(p.soldier!.wait, DRAW_TICKS);
   act.sfx('weaponSwitch');
 }
 
@@ -308,6 +395,13 @@ export const spotOf = ({ x, y }: Point): Point => ({ x: Math.round(x * 100) / 10
 
 /** So far from your own satchel there is space for another one, in tiles. A second press at the same place is only a mistake. */
 const APART = 0.3;
+
+/** Which way a bullet goes astray, from -1 to 1. It is the same on every computer, because it goes by how many are left.
+ *  If several come out at once, they are spread evenly. */
+function astray(left: number, nth: number, pellets: number) {
+  const chance = 2 * (((left + 5 * nth) * 0.618034) % 1) - 1;
+  return pellets === 1 ? chance : 0.88 * ((2 * nth) / (pellets - 1) - 1) + 0.12 * chance;
+}
 
 function shoot(arena: Arena, p: Player, s: Soldier, act: Actions) {
   const { weapon } = p;
@@ -326,15 +420,18 @@ function shoot(arena: Arena, p: Player, s: Soldier, act: Actions) {
     act.sfx('throw');
     act.strike(STRIKES[weapon], p.x, p.y, p.ax, p.ay);
   } else {
-    act.sfx(weapon === RIFLE ? 'shootRifle' : weapon === WEAPON.gun ? 'shootGun' : 'shootRocket');
-    // Nobody holds a rifle perfectly still. It is the same on every computer, because it goes by the bullet.
-    const shake = weapon === RIFLE ? (((p.ammo[weapon] * 0.618034) % 1) - 0.5) * 2 * SPREAD : 0;
-    act.shot(weapon === WEAPON.rocket ? ShotKind.Rocket : ShotKind.Bullet, p.x, p.y, p.dir, s.aim + shake);
+    const { sound, pellets, spread } = GUNS[weapon];
+    act.sfx(sound);
+    const kind = weapon === WEAPON.rocket ? ShotKind.Rocket : ShotKind.Bullet;
+    for (let n = 0; n < pellets; n++) act.shot(kind, p.x, p.y, p.dir, s.aim + astray(p.ammo[weapon], n, pellets) * spread);
   }
-  s.wait = PAUSE[weapon] ?? PAUSE_ELSE;
+  s.wait = GUNS[weapon]?.pause ?? PAUSE[weapon] ?? PAUSE_ELSE;
+  if (slotOf(weapon) === MAIN_SLOT) s.cool = s.wait;
+  s.shown = SEEN_TICKS;
   if (weapon === WEAPON.bomb) return;
   p.ammo[weapon]--;
-  if (isGrenade(weapon)) p.weapon = p.loadout[GUN_SLOT]!; // after a throw they have their gun in hand again
+  forgetReceipts(p, weapon);
+  if (isGrenade(weapon)) p.weapon = bestGun(p); // after a throw they have a gun in hand again
   tidy(p);
 }
 
@@ -345,6 +442,8 @@ export const SPEED: Partial<Record<ShotKind, number>> = { [ShotKind.Bullet]: BUL
 /** How close they have to get to a player, and to everything else that can be hit. */
 const HIT = { [ShotKind.Bullet]: 0.45, [ShotKind.Rocket]: 0.6 } as Partial<Record<ShotKind, number>>;
 const HIT_THING = 0.42;
+/** How far something gets that was fired with this, in tiles. */
+export const rangeOf = (weapon = -1) => GUNS[weapon]?.range ?? Infinity;
 /** How far back the others are put for somebody whose screen is late, in ticks. */
 export const MOST_LAG = 15;
 
@@ -397,7 +496,8 @@ export function flyShots(w: World, on: Hits) {
   for (const s of w.shots) {
     if (s.hp <= 0) continue;
     const angle = s.angle ?? 0;
-    const wall = castRay(w, s.x, s.y, angle, SPEED[s.kind]! / TPS);
+    const left = rangeOf(s.weapon) - (s.flown ?? 0);
+    const wall = castRay(w, s.x, s.y, angle, Math.min(left, SPEED[s.kind]! / TPS));
     let best = wall.distance;
     let hit = wall.tile === null ? null : () => w.tiles[wall.tile!] !== WALL && s.kind === ShotKind.Bullet && on.brick(wall.tile!, s);
     const consider = (at: Point, close: number, then: () => void) => {
@@ -429,7 +529,10 @@ export function flyShots(w: World, on: Hits) {
     s.x += Math.cos(angle) * way;
     s.y += Math.sin(angle) * way;
     s.flown = (s.flown ?? 0) + way;
-    if (!isHit) continue;
+    if (!isHit) {
+      if (way >= left) s.hp = 0; // it does not get any further
+      continue;
+    }
     s.hp = 0;
     (hit as () => void)();
     if (s.kind === ShotKind.Rocket) on.rocket(s.x, s.y, s.owner);
@@ -520,7 +623,7 @@ const touched = (floor: Floor, p: Player) =>
 export function gather(floor: Floor, p: Player) {
   const s = p.soldier!;
   const found = touched(floor, p).filter(({ kind }) => {
-    if (isBigGun(kind)) return false;
+    if (isLoot(kind)) return false;
     if (kind === KIT) {
       if (s.kit || p.team !== COUNTER) return false;
       s.kit = true;
@@ -535,31 +638,36 @@ export function gather(floor: Floor, p: Player) {
 }
 
 /** The gun that the interact button would pick up. */
-export const gunOnFloor = (floor: Floor, p: Player) => touched(floor, p).findLast(({ kind }) => isBigGun(kind));
+export const gunOnFloor = (floor: Floor, p: Player) => touched(floor, p).findLast(({ kind }) => isLoot(kind));
 
 export function gunOffer(floor: Floor, p: Player): Offer | null {
   const item = gunOnFloor(floor, p);
-  const old = p.loadout[GUN_SLOT]!;
-  return item ? { i: item.i, kind: item.kind, instead: isBigGun(old) ? old : null } : null;
+  if (!item) return null;
+  const old = p.loadout[slotOf(item.kind)];
+  return { i: item.i, kind: item.kind, instead: isLoot(old) ? old : null };
 }
 
-/** Takes a gun into the hands. Returns the old one, to put down, unless it was only the pistol. */
+/** Takes a gun into the hands. Returns the one that was in its slot, to put down, unless it was only the first pistol. */
 export function takeGun(p: Player, { kind, n }: Pick<Item, 'kind' | 'n'>): Pick<Item, 'kind' | 'n'> | null {
-  const old = p.loadout[GUN_SLOT]!;
-  const left = p.ammo[old];
-  if (isBigGun(old)) p.ammo[old] = 0;
+  const slot = slotOf(kind);
+  const old = p.loadout[slot];
+  const left = isLoot(old) ? p.ammo[old] : 0;
+  if (isLoot(old)) {
+    p.ammo[old] = 0;
+    forgetReceipts(p, old);
+  }
   p.ammo[kind] = n;
-  p.loadout = p.loadout.with(GUN_SLOT, kind);
+  p.loadout = p.loadout.with(slot, kind);
   p.weapon = kind;
   p.aiming = false;
-  return isBigGun(old) && left > 0 ? { kind: old, n: left } : null;
+  return isLoot(old) && left > 0 ? { kind: old, n: left } : null;
 }
 
 /** What falls to the floor when somebody dies, each thing on a tile of its own. */
 export function belongings(p: Player): [kind: number, n: number][] {
-  const gun = p.loadout[GUN_SLOT]!;
+  const guns = p.loadout.filter(isLoot).map((kind): [number, number] => [kind, p.ammo[kind]]);
   const single = [WEAPON.satchel, ...GRENADES].flatMap((kind) => Array.from({ length: p.ammo[kind] }, (): [number, number] => [kind, 1]));
-  return [...(isBigGun(gun) ? [[gun, p.ammo[gun]] as [number, number]] : []), ...single, ...(p.soldier!.kit ? [[KIT, 1] as [number, number]] : [])];
+  return [...guns, ...single, ...(p.soldier!.kit ? [[KIT, 1] as [number, number]] : [])];
 }
 
 // --- Money ---------------------------------------------------------------------------
@@ -582,12 +690,18 @@ export interface Ware {
 }
 
 export const WARES: Ware[] = [
+  { item: SMG, price: 1200, about: 'Fires very fast, but not very straight. 5 hits, and 120 bullets.' },
+  { item: SHOTGUN, price: 1300, about: '7 bullets at once, side by side, up to 10 tiles far. Right in front of somebody one shot is enough. 24 shots.' },
   { item: RIFLE, price: 2700, about: 'Keeps firing for as long as you hold the button. 3 hits, and 90 bullets.' },
-  { item: WEAPON.rocket, price: 3500, about: '2 rockets. Each of them blows a 7 x 7 hole where it hits something.' },
+  { item: WEAPON.rocket, price: 3500, about: '2 rockets. Each of them blows a 5 x 5 hole where it hits something.' },
+  { item: MACHINE_GUN, price: 4200, about: '200 bullets, and it never stops for as long as you hold the button. 4 hits. It is heavy: you walk slower with it.' },
+  { item: SNIPER, price: 4750, about: 'One hit is enough, and you see further to where you aim. 10 bullets, one at a time. You walk a bit slower with it.' },
+  { item: REVOLVER, price: 700, about: 'Takes the place of the pistol. 2 hits, and 12 bullets.' },
+  { item: FRAG, price: 300, about: 'Goes off half a second after it lands. 5 x 5 tiles.' },
+  { item: SMOKE, price: 300, about: 'Half a second after it lands, nobody sees what is in 7 x 7 tiles any more, for 15 seconds.' },
+  { item: WEAPON.flashbang, price: 200, about: 'Goes off half a second after it lands, and blinds everybody who can see it.' },
+  { item: FIREBOMB, price: 500, about: 'Half a second after it lands 5 x 5 tiles burn, for 7 seconds. Whoever stands in there loses 40 every second. Smoke puts it out.' },
   { item: WEAPON.satchel, price: 600, about: 'Barely visible on the floor. Secondary fire sets it off, and so does any shot. 5 x 5 tiles.' },
-  { item: FRAG, price: 300, about: 'Goes off 3 seconds after you throw it. 5 x 5 tiles.' },
-  { item: SMOKE, price: 300, about: 'After 3 seconds nobody sees what is in 7 x 7 tiles, for 15 seconds.' },
-  { item: WEAPON.flashbang, price: 200, about: 'After 3 seconds it blinds everybody who can see it.' },
   { item: KIT, price: 400, about: 'You defuse in 5 seconds instead of 10.', side: COUNTER },
 ];
 
@@ -607,9 +721,21 @@ export function refusal(world: { tick: number; map: number; ownScreens: boolean 
   if (!soldier) return 'time';
   if (side !== undefined && side !== p.team) return 'side';
   if (item === WEAPON.flashbang && !world.ownScreens) return 'screen';
-  const has = item === KIT ? soldier.kit : isBigGun(item) ? loadout[GUN_SLOT] === item && ammo[item] >= MOST[item] : ammo[item] >= MOST[item];
+  const has = item === KIT ? soldier.kit : (!isGun(item) || loadout[slotOf(item)] === item) && ammo[item] >= MOST[item];
   if (has) return 'full';
   return isClosed(world, p) ?? (soldier.money < price ? 'money' : null);
+}
+
+/** Whether somebody can give this back, and get what they have paid for it: only if they have bought it in this very
+ *  round and not used it yet. */
+export const canReturn = (world: { tick: number; map: number }, p: Buyer, { item }: Ware) =>
+  p.soldier !== null && p.soldier.bought.includes(item) && isClosed(world, p) === null;
+
+/** Something that they have bought is not there any more, or not as new. */
+function forgetReceipts({ ammo, soldier }: Player, kind: number) {
+  if (!soldier) return;
+  let left = isGun(kind) ? 0 : ammo[kind];
+  soldier.bought = soldier.bought.filter((item) => item !== kind || left-- > 0);
 }
 
 /** Returns what happens, or nothing if it is not possible. `putDown` is for a gun that they do not need any more. */
@@ -618,24 +744,45 @@ export function buy(w: World, slot: number, item: number, putDown: (p: Player, k
   const ware = WARES.find((other) => other.item === item);
   if (!p?.soldier || !ware || w.winner !== null || refusal(w, p, ware)) return [];
   pay(p, -ware.price);
+  let isNew = true;
   if (item === KIT) p.soldier.kit = true;
-  else if (isBigGun(item)) {
+  else if (isGun(item)) {
     const old = takeGun(p, { kind: item, n: MOST[item] });
-    if (old && old.kind !== item) putDown(p, old.kind, old.n);
+    isNew = old?.kind !== item; // or else only the bullets are, and there is no money back for those
+    if (old && isNew) putDown(p, old.kind, old.n);
   } else {
     p.ammo[item]++;
     tidy(p);
   }
+  if (isNew) p.soldier.bought.push(item);
   return [['bought', slot, item]];
+}
+
+/** Gives something back that they have only just bought. */
+export function giveBack(w: World, slot: number, item: number): GameEvent[] {
+  const p = w.players[slot];
+  const ware = WARES.find((other) => other.item === item);
+  if (!p?.soldier || !ware || w.winner !== null || !canReturn(w, p, ware)) return [];
+  const { soldier } = p;
+  soldier.bought = soldier.bought.toSpliced(soldier.bought.indexOf(item), 1);
+  if (item === KIT) soldier.kit = false;
+  else {
+    p.ammo[item] -= isGun(item) ? p.ammo[item] : 1;
+    tidy(p);
+  }
+  pay(p, ware.price);
+  return [['refund', slot, item]];
 }
 
 // --- The round -----------------------------------------------------------------------
 
-/** One of the terrorists has the C4, by chance. */
-export function newPlant(players: Player[], random: () => number): Plant {
-  const candidates = players.filter((p) => p.team === TERRORISTS);
+/** One of the terrorists has the C4, by chance. The `bots` only get it when there is nobody else. */
+export function newPlant(players: Player[], random: () => number, bots: number[] = []): Plant {
+  const all = players.filter((p) => p.team === TERRORISTS);
+  const people = all.filter((p) => !bots.includes(p.slot));
+  const candidates = people.length > 0 ? people : all;
   const carrier = candidates[Math.floor(random() * candidates.length)]?.slot ?? 0;
-  return { carrier, x: 0, y: 0, end: null, isOver: false, isPractice: players.length === 1, smokes: [] };
+  return { carrier, x: 0, y: 0, end: null, isOver: false, isPractice: players.length === 1, smokes: [], fires: [] };
 }
 
 /** A terrorist who can pick up the C4 from the floor. */
@@ -649,18 +796,37 @@ export function c4Tiles(board: Board, { x, y }: Point) {
   return [...board.tiles.keys()].filter((i) => board.tiles[i] !== WALL && Math.hypot(columnOf(board, i) - x, rowOf(board, i) - y) <= C4_RADIUS);
 }
 
-/** Smoke spreads around corners, but not through solid walls. */
-export function smokeTiles(board: Board, x: number, y: number) {
+/** Everything that something gets to from here, step by step, around corners. */
+function spreadTiles(board: Board, x: number, y: number, radius: number, isOpen: (tile: number) => boolean) {
   const found = new Set([tileAt(board, x, y)]);
   for (const i of found) {
     for (let d = 1; d <= 4; d++) {
       const [nx, ny] = [columnOf(board, i) + DX[d], rowOf(board, i) + DY[d]];
-      const isFar = Math.max(Math.abs(nx - x), Math.abs(ny - y)) > SMOKE_RADIUS;
-      if (!isFar && inGrid(board, nx, ny) && board.tiles[tileAt(board, nx, ny)] !== WALL) found.add(tileAt(board, nx, ny));
+      const isFar = Math.max(Math.abs(nx - x), Math.abs(ny - y)) > radius;
+      if (!isFar && inGrid(board, nx, ny) && isOpen(board.tiles[tileAt(board, nx, ny)])) found.add(tileAt(board, nx, ny));
     }
   }
   return [...found];
 }
+
+/** Smoke does not go through solid walls, and fire not through bricks either. */
+export const smokeTiles = (board: Board, x: number, y: number) => spreadTiles(board, x, y, SMOKE_RADIUS, (tile) => tile !== WALL);
+export const fireTiles = (board: Board, x: number, y: number) => spreadTiles(board, x, y, FIRE_RADIUS, (tile) => tile === FLOOR);
+
+/** The fire on this tile, if there is any. Smoke puts it out. */
+export function fireAt({ fires, smokes }: Pick<Plant, 'fires' | 'smokes'>, i: number, tick: number): Fire | undefined {
+  const isThere = ({ tiles, t0, t1 }: Smoke) => tick >= t0 && tick < t1 && tiles.includes(i);
+  const fire = fires.find(isThere);
+  return fire && !smokes.some(isThere) ? fire : undefined;
+}
+
+/** Whether it hurts whoever stands in it at this very moment. */
+export const isBurning = ({ t0 }: Fire, tick: number) => tick > t0 && (tick - t0) % BURN_TICKS === 0;
+
+/** Something has hurt them: now everybody sees them for a while. */
+export const reveal = (s: Soldier) => {
+  s.shown = SEEN_TICKS;
+};
 
 /** Who has won, and why, if that is clear by now. Whether it has gone off or was defused is not asked here.
  *  `draw` is who wins when nobody is left at all. */

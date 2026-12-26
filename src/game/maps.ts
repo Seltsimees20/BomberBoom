@@ -5,10 +5,20 @@ export type Point = { x: number; y: number };
 /** Returns '#' wall, 'B' brick or ' ' floor for every tile inside the outer border. */
 type Layout = (x: number, y: number, random: () => number) => string;
 
+/** From the first to the last tile, both included. */
+export interface Area {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
 interface MapDef {
   name: string;
   layout: Layout;
   spawns?: Point[];
+  /** Where the hill is. The maps that have one are only for King of the hill, and all the others are not. */
+  hill?: Area;
 }
 
 const midX = W / 2;
@@ -29,6 +39,170 @@ const SPAWNS: Point[] = [
   { x: 14, y: H - 2 },
   { x: 8, y: 8 },
   { x: 21, y: 9 },
+];
+
+/**
+ * King of the hill has maps with roads: nobody has to break a block to get anywhere. The pictures show the left half. The
+ * right half is the same, either as in a mirror or turned around, so that both teams have it equally hard.
+ *
+ * # wall, b blocks, . road, h the hill, 1 where the first team starts
+ */
+function hillMap(name: string, isTurned: boolean, picture: string): MapDef {
+  const rows = picture.trim().split(/\s+/);
+  const at = (x: number, y: number) => (x < midX ? rows[y][x] : rows[isTurned ? H - 1 - y : y][W - 1 - x]);
+  const all = Array.from({ length: CELLS }, (_, i) => ({ x: i % W, y: Math.floor(i / W) }));
+  const hill = all.filter(({ x, y }) => at(x, y) === 'h');
+  const starts = all.filter(({ x, y }) => at(x, y) === '1');
+  const first = starts.filter(({ x }) => x < midX);
+  const second = first.map(({ x, y }) => ({ x: W - 1 - x, y: isTurned ? H - 1 - y : y }));
+  return {
+    name,
+    layout: (x, y) => ({ '#': '#', b: 'B' })[at(x, y)] ?? ' ',
+    // In the order in which two teams get them, see STARTS in teams.ts. The first ones are close to the middle.
+    spawns: [first[1], second[2], first[2], second[1], first[3], second[3], first[0], second[0]],
+    hill: { left: hill[0].x, top: hill[0].y, right: hill.at(-1)!.x, bottom: hill.at(-1)!.y },
+  };
+}
+
+const HILLS = [
+  hillMap(
+    'Crossing',
+    false,
+    `
+    ###############
+    #bbbbbbbbbbbbbb
+    #..............
+    #..............
+    #..bb..bb#bb...
+    #..bb..bb#bb...
+    #1.bb..bbbb.hhh
+    #1.bb..b#b..hhh
+    #...........hhh
+    #...........hhh
+    #1.bb..b#b..hhh
+    #1.bb..bbbb.hhh
+    #..bb..bb#bb...
+    #..bb..bb#bb...
+    #..............
+    #..............
+    #bbbbbbbbbbbbbb
+    ###############`,
+  ),
+  hillMap(
+    'Roundabout',
+    false,
+    `
+    ###############
+    #..bbbbb.......
+    #..bbbb........
+    #..bbb...##..bb
+    #..bb...#bb..bb
+    #1.....#bb.....
+    #1....bbb......
+    #..b..b#...hhhh
+    #..b.......hhhh
+    #..b.......hhhh
+    #..b..b#...hhhh
+    #1....bbb......
+    #1.....#bb.....
+    #..bb...#bb..bb
+    #..bbb...##..bb
+    #..bbbb........
+    #..bbbbb.......
+    ###############`,
+  ),
+  hillMap(
+    'Old Town',
+    false,
+    `
+    ###############
+    #..............
+    #..............
+    #..##b..b##..b#
+    #..b#b..b#b..bb
+    #..bb#..#bb..bb
+    #1..........hhh
+    #1..........hhh
+    #..#bb..bb..hhh
+    #..bb#..#b..hhh
+    #1..........hhh
+    #1..........hhh
+    #..bb#..#bb..bb
+    #..b#b..b#b..bb
+    #..##b..b##..b#
+    #..............
+    #..............
+    ###############`,
+  ),
+  hillMap(
+    'Canyon',
+    false,
+    `
+    ###############
+    #......bb#.....
+    #......bb#.....
+    #..bb........bb
+    #..bb........bb
+    #..bb..bb#...bb
+    #1.....bb#b....
+    #1.....##b.hhhh
+    #...b......hhhh
+    #...b......hhhh
+    #1.....##b.hhhh
+    #1.....bb#b....
+    #..bb..bb#...bb
+    #..bb........bb
+    #..bb........bb
+    #......bb#.....
+    #......bb#.....
+    ###############`,
+  ),
+  hillMap(
+    'Twister',
+    true,
+    `
+    ###############
+    #.........bbbbb
+    #.........bbbbb
+    #..bbb#bb..b#bb
+    #..b#bbbb..bbbb
+    #..bbb..bb.....
+    #1......##.....
+    #1......b#..hhh
+    #...........hhh
+    #...........hhh
+    #1..b#..bb..hhh
+    #1..bb..bb.....
+    #..bbb..#b.....
+    #..b#b..bbb..bb
+    #..bbb.......b#
+    #............bb
+    #........bb..bb
+    ###############`,
+  ),
+  hillMap(
+    'Fort',
+    false,
+    `
+    ###############
+    #..............
+    #..............
+    #..bb..bb..bb..
+    #..bb..bb..bb..
+    #.......######.
+    #1......#......
+    #1.b#b..#..hhhh
+    #..........hhhh
+    #..........hhhh
+    #1.b#b..#..hhhh
+    #1......#......
+    #.......######.
+    #..bb..bb..bb..
+    #..bb..bb..bb..
+    #..............
+    #..............
+    ###############`,
+  ),
 ];
 
 export const MAPS: MapDef[] = [
@@ -103,7 +277,13 @@ export const MAPS: MapDef[] = [
       return topLeft || bottomRight ? '#' : 'B';
     },
   },
+  ...HILLS,
 ];
+
+export function isInside({ left, top, right, bottom }: Area, { x, y }: Point) {
+  const [gx, gy] = [Math.round(x), Math.round(y)];
+  return gx >= left && gx <= right && gy >= top && gy <= bottom;
+}
 
 export const spawnsFor = (map: number): Point[] => MAPS[map].spawns ?? SPAWNS;
 

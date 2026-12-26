@@ -4,7 +4,7 @@ import { BLAST_TICKS, DT, TPS, VORTEX_PULL } from '../game/constants';
 import type { LiveRules } from '../game/modes';
 import { ROUND_TICKS, siteName, type Job, type Refusal } from '../game/plant';
 import { stepLength, type Arena, type Offer } from '../game/player';
-import { BEFORE_START, type BlastKind, type Board, type Burst, type Dir, type Ending, type GameEvent, type Item, type Plant, type Point, type ShotKind, type Soldier, type StrikeKind } from '../game/types';
+import { BEFORE_START, type BlastKind, type Board, type Burst, type Dir, type Ending, type GameEvent, type Hill, type Item, type Plant, type Point, type ShotKind, type Soldier, type StrikeKind } from '../game/types';
 
 /** The crosshair of one of the players. */
 export interface Spot extends Point {
@@ -17,8 +17,8 @@ export interface Frame extends Board {
   items: Item[];
   bombs: { x: number; y: number; fuse: number; hot: boolean; owner: number }[];
   charges: { x: number; y: number; owner: number }[];
-  /** In bomb plant mode with the angle, and how far they have come so far. */
-  shots: { kind: ShotKind; x: number; y: number; dir: Dir; angle?: number; flown?: number }[];
+  /** In bomb plant mode with the angle, how far they have come so far, and what they were fired with. */
+  shots: { id: number; kind: ShotKind; x: number; y: number; dir: Dir; angle?: number; flown?: number; weapon?: number }[];
   strikes: { kind: StrikeKind; x: number; y: number; sx: number; sy: number; ex: number; ey: number; owner: number }[];
   vortexes: { x: number; y: number; left: number }[];
   blasts: { kind: BlastKind; tiles: number[]; burst?: Burst; age: number }[];
@@ -34,6 +34,8 @@ export interface Frame extends Board {
   reach: number[];
   /** Which map it is. */
   map: number;
+  /** King of the hill: where that is, and which teams are there. */
+  hill: Pick<Hill, 'area' | 'there'> | null;
   /** Only in bomb plant mode. */
   plant: Plant | null;
 }
@@ -59,7 +61,7 @@ export interface FramePlayer {
 }
 
 /** What everybody can know about a soldier. */
-export type SeenSoldier = Pick<Soldier, 'health' | 'money' | 'kit' | 'work' | 'aim' | 'reach'>;
+export type SeenSoldier = Pick<Soldier, 'health' | 'money' | 'kit' | 'work' | 'aim' | 'reach' | 'shown'>;
 
 /** What the scoreboard and weapon bars show. */
 export interface Hud {
@@ -77,7 +79,18 @@ export interface Hud {
   /** Whoever dies comes back, for as long as somebody from their team is still there. */
   isWipeout: boolean;
   players: HudPlayer[];
+  hill: HudHill | null;
   plant: HudPlant | null;
+}
+
+/** King of the hill, all in seconds. */
+export interface HudHill {
+  /** How long a team has to be there. */
+  goal: number;
+  /** How long each of them has been there so far. */
+  held: number[];
+  /** Which teams are there right now. */
+  there: number[];
 }
 
 /** Bomb plant mode: the clock, and the C4. */
@@ -99,7 +112,7 @@ export interface HudPlayer {
   color: string;
   mine: boolean;
   alive: boolean;
-  /** Team wipeout: whole seconds until they are back. Null while they are here, and if they do not come back. */
+  /** Whole seconds until they are back. Null while they are here, and if they do not come back. */
   back: number | null;
   weapon: number;
   ammo: number[];
@@ -117,8 +130,9 @@ export interface HudPlayer {
   soldier: Pick<SeenSoldier, 'health' | 'money' | 'kit'> | null;
   /** What the interact button does here if it is held. */
   job: Job | null;
-  /** For everything there is to buy: why they cannot, or null if they can. */
+  /** For everything there is to buy: why they cannot, or null if they can. And whether they can give it back. */
   wares: (Refusal | null)[];
+  refunds: boolean[];
 }
 
 export interface Session {
@@ -150,8 +164,10 @@ export const COUNTDOWN_TICKS = 90;
 /** Before a round begins nobody moves. In bomb plant mode they can look around and choose a weapon by then. */
 export const frozen = (btn: number, isPlant: boolean) => (isPlant ? btn & BEFORE_START : 0);
 
-/** Team wipeout: the seconds until somebody is back, if they are waiting for it. */
+/** The seconds until somebody is back, if they are waiting for it. */
 export const secondsUntil = (respawnAt: number, tick: number) => Math.max(0, Math.ceil((respawnAt - tick) / TPS));
+
+export const showHill = (hill: Hill | null): HudHill | null => hill && { goal: hill.goal / TPS, held: hill.held.map((ticks) => ticks / TPS), there: hill.there };
 
 /** What is shown of the C4 and the clock at this moment. */
 export function showPlant(plant: Plant | null, map: number, tick: number, how: Ending | null): HudPlant | null {

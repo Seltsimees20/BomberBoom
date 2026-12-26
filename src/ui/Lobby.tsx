@@ -1,17 +1,18 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { app, choicesOf, type SentState } from '../app/app';
-import { settings } from '../app/settings';
+import { app, choicesOf, mapsOf, type SentState } from '../app/app';
+import { DEFAULT_HILL, HILL_BACK, HILL_GOAL, settings } from '../app/settings';
 import { useStore } from '../app/store';
 import { GRID_H, GRID_W, MAX_LOCAL, MAX_PLAYERS, MAX_SLOTS } from '../game/constants';
 import { USUAL } from '../game/types';
 import { MAPS, buildTiles } from '../game/maps';
-import { mapsFor } from '../game/modes';
+import { HILL_MAPS } from '../game/modes';
+import { GRENADE_SLOT, SLOTS } from '../game/plant';
 import { hasSwaps, slotsOf } from '../game/shop';
 import { PAD_ACTIONS, type PadAction } from '../input/gamepad';
 import { atKeyboard } from '../input/hands';
 import { keyName, moveKeys } from '../input/keyboard';
 import { NAME_MAX, cleanName, isValidName } from '../net/mailbox';
-import type { Room } from '../play/messages';
+import type { HillRoom, Room } from '../play/messages';
 import { paintMap } from '../render/renderer';
 import { ICONS } from '../render/sprites';
 import { useLoadouts } from './BuyMenu';
@@ -22,7 +23,7 @@ import { BigMapPanel, GameBar, MatchPanel, PricePanel } from './Plant';
 import { Players, startsOf } from './Players';
 import { isTouch } from './TouchPad';
 import { padButton, padStick } from './devices';
-import { Button, Face, Icon, Keys, Panel, Switch } from './parts';
+import { Button, Face, Icon, Keys, Panel, Speed, Switch } from './parts';
 
 export function Lobby() {
   const { room, me } = useStore(app.state);
@@ -53,8 +54,9 @@ export function Lobby() {
     );
   }
   // The loadout is always on the right and the keys are on the left, until the players take up nearly all of the space
-  // there: with one line for each of them, one for each team, and what there is to know about Team wipeout.
-  const isFull = room.seats.length + room.teams + (room.game === 'wipeout' ? 1 : 0) > 8;
+  // there: with one line for each of them, one for each team, and what there is to know about Team wipeout. With the
+  // hill there is so much on the right that the keys always fit.
+  const isFull = !room.hill && room.seats.length + room.teams + (room.game === 'last' ? 0 : 1) > 8;
   return (
     <main className="@container flex w-full flex-col">
       <GameBar room={room} host={host} />
@@ -65,6 +67,7 @@ export function Lobby() {
           {!isFull && keys}
         </div>
         <div className="grid grid-cols-[minmax(0,1fr)] gap-5">
+          {room.hill && <HillPanel hill={room.hill} host={host} />}
           <MapPanel room={room} host={host} />
           <ModePanel room={room} host={host} />
           <Loadouts room={room} me={me} host={host} />
@@ -97,6 +100,22 @@ const StartBar = ({ room, host, isReady }: { room: Room; host: boolean; isReady:
     )}
   </div>
 );
+
+function HillPanel({ hill, host }: { hill: HillRoom; host: boolean }) {
+  return (
+    <Panel title="The hill">
+      <div className="grid gap-y-4">
+        <Speed label="Seconds to win" value={hill.goal} usual={DEFAULT_HILL.goal} {...HILL_GOAL} step={5} disabled={!host} onChange={(goal) => app.changeHill({ goal: Math.round(goal) })}>
+          How long a team has to be on the hill in total.
+        </Speed>
+        <Speed label="Seconds until you are back" value={hill.back} usual={DEFAULT_HILL.back} {...HILL_BACK} step={1} disabled={!host} onChange={(back) => app.changeHill({ back: Math.round(back) })} />
+      </div>
+      <Switch label="Secret timers" on={hill.isSecret} disabled={!host} onChange={(isSecret) => app.changeHill({ isSecret })} className="mt-4 border-t-4 border-gray-800 pt-4">
+        {hill.isSecret ? 'You only see the timer of your own team.' : 'Off: everybody sees both timers.'}
+      </Switch>
+    </Panel>
+  );
+}
 
 function ModePanel({ room, host }: { room: Room; host: boolean }) {
   return (
@@ -311,7 +330,7 @@ export function MapPicture({ map, tile, room, className = '' }: { map: number; t
     let seed = 7;
     const starts = JSON.parse(players) as ReturnType<typeof startsOf>;
     const tiles = buildTiles(map, starts, () => (seed = (seed * 48271) % 2147483647) / 2147483647);
-    paintMap(ref.current, { ...USUAL, tiles }, tile, starts);
+    paintMap(ref.current, { ...USUAL, tiles }, tile, starts, undefined, MAPS[map].hill);
   }, [map, tile, players]);
   return <canvas ref={ref} className={`block w-full ${className}`} style={{ imageRendering: 'pixelated' }} />;
 }
@@ -319,9 +338,13 @@ export function MapPicture({ map, tile, room, className = '' }: { map: number; t
 /** The map that is played next, or all of those that take turns by chance. The host selects, and everybody sees it. */
 function MapPanel({ room, host }: { room: Room; host: boolean }) {
   const { random, pool } = room;
-  const allowed = mapsFor(room.mode, room.rules);
+  const allowed = mapsOf(room);
   const choices = choicesOf(room);
-  const others = MAPS.filter((_, map) => !allowed.includes(map)).map(({ name }) => name);
+  /** All maps of this game, and those of them that do not go with the mode. */
+  const all = MAPS.flatMap((_, map) => (HILL_MAPS.includes(map) === (room.hill !== null) ? [map] : []));
+  const others = all.filter((map) => !allowed.includes(map)).map((map) => MAPS[map].name);
+  /** The host's choice for the other game stays as it is. */
+  const select = (maps: number[]) => app.changeMaps({ pool: [...pool.filter((map) => !all.includes(map)), ...maps] });
   const pick = (map: number) => {
     app.click();
     if (!random) app.changeRoom({ map });
@@ -364,10 +387,10 @@ function MapPanel({ room, host }: { room: Room; host: boolean }) {
               </p>
               {host && (
                 <span className="flex gap-2">
-                  <Button className="!px-3 !py-1.5" onClick={() => app.changeMaps({ pool: MAPS.map((_, map) => map) })}>
+                  <Button className="!px-3 !py-1.5" onClick={() => select(all)}>
                     All
                   </Button>
-                  <Button className="!px-3 !py-1.5" onClick={() => app.changeMaps({ pool: [] })}>
+                  <Button className="!px-3 !py-1.5" onClick={() => select([])}>
                     None
                   </Button>
                 </span>
@@ -376,8 +399,9 @@ function MapPanel({ room, host }: { room: Room; host: boolean }) {
           ) : (
             <MapPicture map={room.map} tile={16} room={room} className="mx-auto max-w-[350px]" />
           )}
-          <div role={random ? 'group' : 'radiogroup'} aria-label={random ? 'Maps' : 'Map'} className="grid grid-cols-5 content-between gap-1.5 @md:grid-cols-4">
-            {MAPS.map(({ name }, map) => {
+          <div role={random ? 'group' : 'radiogroup'} aria-label={random ? 'Maps' : 'Map'} className={`grid content-start gap-1.5 ${all.length > 6 ? 'grid-cols-5 @md:grid-cols-4 @md:content-between' : 'grid-cols-3 @md:grid-cols-2'}`}>
+            {all.map((map) => {
+              const { name } = MAPS[map];
               const isAllowed = allowed.includes(map);
               const isChosen = isAllowed && (random ? pool.includes(map) : map === room.map);
               return (
@@ -414,7 +438,7 @@ function KeyHints({ room }: { room: Room }) {
   const { hands } = useStore(app.state);
   const keyboard = atKeyboard(hands);
   const { plant } = room;
-  const slots = plant ? 4 : slotsOf(room);
+  const slots = plant ? SLOTS : slotsOf(room);
   const lastWeapon = controls.weapons.slice(0, slots).findLast((key) => key) ?? '';
   const canTake = plant !== null || hasSwaps(room);
   const take = plant ? 'Interact' : 'Take';
@@ -431,6 +455,7 @@ function KeyHints({ room }: { room: Room }) {
     if (same) same.players.push(player);
     else pads.push({ players: [player], names });
   });
+  const hide = keyboard.length > 0 ? keyName(walk.pace) : pads[0]?.names.pace;
   return (
     <Panel title={hands.length === 1 ? 'Your keys' : 'Keys'} side={<Button onClick={() => app.go('settings')}>Change</Button>}>
       <ul className="grid gap-2 text-[10px] leading-4 text-gray-300">
@@ -501,10 +526,15 @@ function KeyHints({ room }: { room: Room }) {
             or <Keys names={[keyName(walk.prevWeapon), keyName(walk.nextWeapon)]} />
           </li>
         )}
+        {plant && hide && (
+          <li>
+            Hide: stand still and hold <Keys names={[hide]} />
+          </li>
+        )}
         {plant && keyboard.length > 0 && (
           <li className="flex flex-wrap gap-x-4 gap-y-1">
             <span>
-              Next grenade <Keys names={[keyName(lastWeapon)]} />
+              Next grenade <Keys names={[keyName(controls.weapons[GRENADE_SLOT])]} />
               again
             </span>
             <span>

@@ -25,7 +25,7 @@ export const ABOUT: Record<WeaponId, string> = {
   airstrike: 'Clears 5 x 5 tiles where you aim, even solid walls, and very fast. You can use it as soon as you have broken 5 blocks.',
   implosion: 'Pulls players and bombs in for 5 seconds where you aim.',
   teleport: 'You jump to the free tile you aim at.',
-  flashbang: 'Goes off 3 seconds after you throw it and blinds everybody who can see it, whichever way they look. Only when you all have your own screen.',
+  flashbang: 'Goes off half a second after it lands and blinds everybody who can see it, whichever way they look. Only when you all have your own screen.',
 };
 
 interface Limit {
