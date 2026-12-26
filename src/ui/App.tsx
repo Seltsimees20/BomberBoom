@@ -1,5 +1,7 @@
+import { useEffect } from 'react';
 import { app } from '../app/app';
 import { useStore } from '../app/store';
+import { audio } from '../audio/audio';
 import { BuyMenu } from './BuyMenu';
 import { Game } from './Game';
 import { Home } from './Home';
@@ -14,6 +16,10 @@ import { Arena } from './screen';
 export function App() {
   const { screen, session, room } = useStore(app.state);
   const playing = screen === 'game' && session;
+  const isPlant = room?.game === 'plant' || session?.isPlant === true;
+  useEffect(() => {
+    if (isPlant) audio.wantGuns(); // that takes a moment, so it begins while everybody is still in the lobby
+  }, [isPlant]);
   return (
     <>
       {playing ? (

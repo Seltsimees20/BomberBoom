@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties, type PointerEvent, typ
 import { app, choicesOf } from '../app/app';
 import { DEFAULT_PLANT, settings } from '../app/settings';
 import { useStore } from '../app/store';
-import { audio } from '../audio/audio';
+import { audio, voice } from '../audio/audio';
 import { DT, GRID_H, GRID_W, INFINITE, WALK_SPEED, WEAPON, WEAPONS, isAimed } from '../game/constants';
 import { kamikazeTiles, mapName } from '../game/engine';
 import { C4_TICKS, GRENADES, GRENADE_SLOT, armName, isGun, paceWith } from '../game/plant';
@@ -21,6 +21,7 @@ import { ICONS, iconOf } from '../render/sprites';
 import { C4Picture, Cover, Hints, PlantBar, PlantFeed, PlantNews, PlantOverlay, Radar, canShop, dollars } from './Plant';
 import { FireButtons, LookPad, WalkPad, isTouch } from './TouchPad';
 import { Glyph, type GlyphName } from './Glyph';
+import { VoiceButton } from './Players';
 import { padButton, padStick, takeName, useDevices } from './devices';
 import { COLUMN, GAP, PAD, THUMB, useLayout, type Arrangement } from './layout';
 import { canFullscreen, toggleFullscreen } from './screen';
@@ -55,7 +56,7 @@ export function Game({ session }: { session: Session }) {
   const hasThumbs = isTouch && mouseOwner !== null && !devices[mouseOwner]?.pad;
   const { plant } = hud;
   const cells = plant ? 4 : 1 + Math.max(0, ...mine.map((p) => p.loadout.length));
-  const { kind, tile, scale, rows } = useLayout({ locals: mine.length, rivals: others.length, cells, touch: hasThumbs });
+  const { kind, tile, scale, rows } = useLayout({ locals: mine.length, rivals: others.length, cells, touch: hasThumbs, voice: app.canTalk });
   const part = (area: string, className: string, children: ReactNode, style: CSSProperties = {}) => (
     <div key={area} className={`min-w-0 ${className}`} style={{ gridArea: area, ...style }}>
       {children}
@@ -105,7 +106,7 @@ export function Game({ session }: { session: Session }) {
           {mine.map((p) => <Weapons key={p.slot} player={p} look="column" first />)}
           {radar}
           <Rivals players={others} look="column" />
-          <Tools session={session} hud={hud} />
+          <Tools session={session} hud={hud} inColumn />
         </>, column)}
       {kind === 'sides' &&
         part('left', 'flex flex-col gap-[.8em]', <>
@@ -129,7 +130,7 @@ export function Game({ session }: { session: Session }) {
           {mine.map((p, i) => i % 2 === 1 && <Weapons key={p.slot} player={p} look="grid" first={i === first} onBuy={() => app.openBuyMenu(i)} />)}
           <Rivals players={mine.length > 1 ? others.filter((_, i) => i % 2 === 1) : others} look={mine.length > 1 ? 'column' : 'cards'} />
           <p className="mt-auto text-center text-[.9em] leading-[1.6] text-gray-500">{plant ? BIG_MAPS[session.map].name : mapName(session.map)}</p>
-          <Tools session={session} hud={hud} />
+          <Tools session={session} hud={hud} inColumn />
         </>, column)}
       {kind === 'thumbs' &&
         part('right', 'flex flex-col items-center justify-between gap-[.8em]', <>
@@ -411,6 +412,7 @@ function Board({ session, hud, tile, hasRadar }: { session: Session; hud: Hud; t
           <PlantFeed players={hud.players} tile={tile} />
           <Hints hud={hud} tile={tile} />
           <PlantNews hud={hud} tile={tile} />
+          <Talkers hud={hud} tile={tile} />
           {watched && (
             <p className="pointer-events-none absolute inset-x-0 bottom-[3%] text-center leading-[1.8] text-gray-200" style={{ fontSize: Math.max(8, tile * 0.3) }}>
               <span className="bg-gray-950/85 px-[.9em] py-[.5em]">{`You are out. Watching ${watched}`}</span>
@@ -421,6 +423,7 @@ function Board({ session, hud, tile, hasRadar }: { session: Session; hud: Hud; t
       ) : (
         <>
           <Offers players={hud.players} tile={tile} party={session.party} />
+          <Talkers hud={hud} tile={tile} />
           <KeyHint hud={hud} tile={tile} />
           <KillFeed players={hud.players} tile={tile} />
           {hud.hill ? <HillScore hud={hud} hill={hud.hill} tile={tile} party={session.party} /> : hud.isWipeout ? <WipeoutScore hud={hud} tile={tile} /> : <Score hud={hud} tile={tile} />}
@@ -687,7 +690,7 @@ function KeyHint({ hud, tile }: { hud: Hud; tile: number }) {
   );
   return (
     <p
-      className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-center gap-x-[1.7em] overflow-hidden bg-gray-950/85 leading-none whitespace-nowrap"
+      className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-center gap-x-[1.7em] overflow-hidden bg-gray-950 leading-none whitespace-nowrap"
       style={{ height: tile, fontSize: Math.max(6, tile * 0.28) }}
     >
       {pad ? (
@@ -728,8 +731,9 @@ function footsteps() {
 }
 
 /** Buy menu, sound, full screen, pause. */
-function Tools({ session, hud: { buyTime, players, plant } }: { session: Session; hud: Hud }) {
+function Tools({ session, hud: { buyTime, players, plant }, inColumn = false }: { session: Session; hud: Hud; inColumn?: boolean }) {
   const { muted, controls } = useStore(settings);
+  const { canTalk } = app;
   const host = session instanceof HostSession;
   const isPlaying = players.some((p) => p.mine);
   const isTimeToBuy = plant ? players.some((p) => p.mine && canShop(p)) : buyTime > 0 && Number.isFinite(buyTime);
@@ -739,31 +743,99 @@ function Tools({ session, hud: { buyTime, players, plant } }: { session: Session
       aria-label={label}
       title={isTouch || !key ? label : `${label} (${keyName(key)})`}
       look={isBright ? 'main' : 'stone'}
-      className="grid h-[3.2em] flex-1 place-items-center !border-[.3em] !p-0"
+      className="grid h-[3.2em] flex-1 place-items-center !border-[.3em] !p-0 !text-[1.2em]"
       onClick={onClick}
     >
       <Glyph name={glyph} className="h-[1.4em]" />
     </Button>
   );
-  return (
-    <div className="flex w-[10.8em] shrink-0 gap-[.4em] self-center text-[1em]">
+  const tools = (
+    <div className={`flex shrink-0 gap-[.4em] self-center text-[1em] ${canTalk && !inColumn ? 'w-[13.6em]' : 'w-[10.8em]'}`}>
+      {canTalk && !inColumn && <MicButton />}
       {isPlaying && tool('cart', 'Buy menu', controls.buy, () => app.openBuyMenu(), isTimeToBuy)}
       {tool(muted ? 'soundOff' : 'soundOn', muted ? 'Sound on' : 'Sound off', controls.mute, () => settings.update({ muted: !muted }))}
       {canFullscreen && tool('screen', 'Full screen', '', toggleFullscreen)}
       {tool(host ? 'pause' : 'menu', host ? 'Pause' : 'Menu', controls.pause, () => app.pause(true))}
     </div>
   );
+  if (!canTalk || !inColumn) return tools;
+  return (
+    <div className="grid justify-items-center gap-[.4em]">
+      <MicButton hasText />
+      {tools}
+    </div>
+  );
+}
+
+/** The microphone of this computer. It lights up while the others hear it. */
+function MicButton({ hasText = false }: { hasText?: boolean }) {
+  const { mic, isTalking } = useStore(voice.state);
+  const key = isTouch ? '' : keyName(useStore(settings).controls.talk);
+  const isOn = mic === 'on';
+  const text = { off: key ? `Hold ${key}` : 'Talk', asking: 'Asking', on: 'Mic on', refused: 'No mic', missing: 'No mic' }[mic];
+  return (
+    <Button
+      role="switch"
+      aria-checked={isOn}
+      aria-label="Microphone"
+      title={isOn ? 'Switch the microphone off' : `Switch the microphone on${key ? `, or hold ${key} while you talk` : ''}`}
+      data-talking={isTalking || undefined}
+      look={isTalking ? 'go' : 'stone'}
+      className={`flex h-[3.2em] items-center justify-center gap-[.7em] !border-[.3em] !p-0 !text-[1.2em] ${hasText ? 'w-[9em]' : 'flex-1'} ${isOn ? '' : 'text-gray-300'}`}
+      onClick={() => app.switchMic()}
+    >
+      <Glyph name={isOn ? 'mic' : 'micOff'} className="h-[1.4em] shrink-0" />
+      {hasText && <span className="text-[.83em] leading-none">{text}</span>}
+    </Button>
+  );
+}
+
+/** Who can be heard right now, in a corner. Outside Bomb plant that is on the bottom wall, where it covers nobody. */
+function Talkers({ hud, tile }: { hud: Hud; tile: number }) {
+  const { talking, isTalking } = useStore(voice.state);
+  const { room, me } = useStore(app.state);
+  if (!room) return null;
+  const people = [...(isTalking ? [me] : []), ...talking].flatMap((computer) => {
+    const seat = room.seats.find((other) => other.computer === computer);
+    if (!seat) return [];
+    const player = hud.players.find((p) => room.lineup[p.slot] === seat.id);
+    return [{ computer, name: computer === me ? 'You' : seat.name, color: player?.color ?? '#d1d5db' }];
+  });
+  if (people.length === 0) return null;
+  return (
+    <ul
+      aria-label="Talking"
+      className={`pointer-events-none absolute flex leading-none whitespace-nowrap ${
+        hud.plant ? 'bottom-[.6em] left-[.6em] flex-col items-start gap-[.35em]' : 'bottom-0 left-0 max-w-full gap-[.4em] overflow-hidden'
+      }`}
+      style={{ fontSize: Math.max(8, tile * 0.26), height: hud.plant ? undefined : tile }}
+    >
+      {people.map(({ computer, name, color }) => (
+        <li key={computer} className={`flex items-center gap-[.7em] bg-gray-950/85 px-[.8em] ${hud.plant ? 'py-[.5em]' : 'h-full'}`} style={{ color }}>
+          <Glyph name={computer === me ? 'mic' : 'soundOn'} className="size-[1.4em] shrink-0 text-green-400" />
+          {name}
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 /** Everybody who plays on another computer. In bomb plant mode the other side does not show what it has. */
 function Rivals({ players, look }: { players: HudPlayer[]; look: 'row' | 'column' | 'cards' | 'names' }) {
-  const { session } = useStore(app.state);
+  const { session, room, me } = useStore(app.state);
   const row = look === 'row';
+  /** Everybody at one computer has one voice, and the first of them has the button for it. */
+  const computerOf = ({ slot }: HudPlayer) => {
+    if (!room || !app.canTalk) return null;
+    const seat = room.seats.find(({ id }) => id === room.lineup[slot]);
+    if (!seat || seat.computer === me || seat.bot !== null) return null;
+    return room.seats.find((other) => other.computer === seat.computer) === seat ? seat.computer : null;
+  };
   const mine = session?.isPlant ? session.hud().players.filter((p) => p.mine) : [];
   const isSecret = (p: HudPlayer) => mine.length > 0 && mine.every((q) => q.team !== p.team);
   return (
     <ul className={row ? 'flex min-w-0 flex-1 gap-[.5em]' : 'grid gap-[.3em]'}>
-      {players.map((p) => (
+      {players.map((p) => ({ p, computer: computerOf(p) })).map(({ p, computer }) => (
         <li
           key={p.slot}
           className={`flex min-w-0 items-center gap-[.5em] ${p.alive ? '' : 'opacity-45 grayscale'} ${
@@ -778,6 +850,7 @@ function Rivals({ players, look }: { players: HudPlayer[]; look: 'row' | 'column
             {look === 'cards' && p.alive && !isSecret(p) && <span className="truncate text-[.7em] text-gray-400">{nameOf(p, p.weapon)}</span>}
           </span>
           {row && p.alive && !isSecret(p) && <Icon name={ICONS[p.weapon]} className="hidden size-[1.8em] shrink-0 lg:block" />}
+          {computer !== null && <VoiceButton computer={computer} name={p.name} className={`grid h-full shrink-0 place-items-center px-[.2em] ${row ? '@max-[40px]:hidden' : ''}`} />}
         </li>
       ))}
     </ul>

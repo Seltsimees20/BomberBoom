@@ -3,13 +3,16 @@
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { app } from '../app/app';
+import { VOICE_RULES, settings } from '../app/settings';
 import { useStore } from '../app/store';
+import { voice, type Mic } from '../audio/audio';
 import { LEVELS } from '../game/bots';
 import { MAX_LOCAL, MAX_PLAYERS } from '../game/constants';
 import { SIDES, lineUpSides } from '../game/plant';
 import { TEAMS, TEAM_COUNTS, lineUp, teamSize } from '../game/teams';
 import type { Hand } from '../input/hands';
-import type { Room, Seat } from '../play/messages';
+import { keyName } from '../input/keyboard';
+import type { Room, Seat, VoiceRule } from '../play/messages';
 import { Glyph } from './Glyph';
 import { isTouch } from './TouchPad';
 import { Button, Face, Panel } from './parts';
@@ -247,7 +250,104 @@ export function Players({ room, me }: { room: Room; me: number }) {
           </Button>
         )}
       </div>
+      {room.host && !room.party && <VoiceChat room={room} host={host} />}
     </Panel>
+  );
+}
+
+const RULE_NAMES: Record<VoiceRule, string> = { all: 'All', team: 'Team', off: 'Off' };
+const MIC_NAMES: Record<Mic, string> = { off: 'Mic: off', asking: 'Asking...', on: 'Mic: on', refused: 'Mic: off', missing: 'Mic: off' };
+
+/** Who hears whom, and the microphone of this computer. */
+function VoiceChat({ room, host }: { room: Room; host: boolean }) {
+  const { mic, isTalking } = useStore(voice.state);
+  const key = keyName(useStore(settings).controls.talk);
+  const isOn = mic === 'on';
+  const hold = isTouch || !key ? '' : `, or hold ${key} while you talk`;
+  return (
+    <section aria-label="Voice chat" className="mt-3 border-t-4 border-gray-800 pt-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <div role="radiogroup" aria-label="Voice chat" className="flex items-center gap-1.5">
+          <span className="mr-2 text-xs text-yellow-300">Voice chat</span>
+          {VOICE_RULES.map((rule) => (
+            <button
+              key={rule}
+              type="button"
+              role="radio"
+              aria-checked={rule === room.voice}
+              disabled={!host}
+              className={`tile-edge min-w-9 px-1.5 py-1.5 text-[10px] ${
+                rule === room.voice ? 'border-yellow-600 bg-yellow-500 text-gray-950' : 'border-gray-800 bg-gray-700 text-white enabled:hover:bg-gray-600 disabled:opacity-45'
+              }`}
+              onClick={() => {
+                app.click();
+                app.setVoiceRule(rule);
+              }}
+            >
+              {RULE_NAMES[rule]}
+            </button>
+          ))}
+        </div>
+        {room.voice !== 'off' && (
+          <button
+            type="button"
+            role="switch"
+            aria-checked={isOn}
+            aria-label="Microphone"
+            className={`tile-edge flex items-center gap-2 px-2.5 py-1 text-[10px] text-white ${
+              isTalking ? 'border-green-300 bg-green-500 !text-gray-950' : isOn ? 'border-green-900 bg-green-700 hover:bg-green-600' : 'border-gray-800 bg-gray-700 hover:bg-gray-600'
+            }`}
+            onClick={() => {
+              app.click();
+              app.switchMic();
+            }}
+          >
+            <Glyph name={isOn ? 'mic' : 'micOff'} className="size-[18px]" />
+            {MIC_NAMES[mic]}
+          </button>
+        )}
+      </div>
+      <p className={`mt-2 text-[10px] leading-4 ${mic === 'refused' || mic === 'missing' ? 'text-red-300' : 'text-gray-400'}`} role="status">
+        {room.voice === 'off'
+          ? host
+            ? 'Nobody hears anybody.'
+            : `${room.host} has switched it off.`
+          : mic === 'refused'
+            ? 'Your browser does not let this page listen. Click the sign to the left of the address, allow the microphone, and try again.'
+            : mic === 'missing'
+              ? 'There is no microphone that this browser can use.'
+              : mic === 'asking'
+                ? 'Your browser asks whether this page may use the microphone.'
+                : mic === 'on'
+                  ? 'The others hear you when you speak. Best with headphones.'
+                  : `Switch your microphone on${hold}.`}
+        {room.voice === 'team' && room.teams > 0 && ' During a game only your own team hears you.'}
+      </p>
+    </section>
+  );
+}
+
+/** Shows who is talking, and a click makes them silent for whoever clicks. */
+export function VoiceButton({ computer, name, className }: { computer: number; name: string; className: string }) {
+  const { talking, muted } = useStore(voice.state);
+  const isMuted = muted.includes(computer);
+  const label = isMuted ? `Hear ${name} again` : `Mute ${name}`;
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      aria-pressed={isMuted}
+      title={label}
+      data-talking={talking.includes(computer) || undefined}
+      // A thumb needs more space than there is to see.
+      className={`${className} ${isMuted ? 'text-red-400' : talking.includes(computer) ? 'text-green-400' : 'text-gray-500'} relative before:absolute before:-inset-x-[.6em] before:-inset-y-[.15em] hover:text-white`}
+      onClick={() => {
+        app.click();
+        voice.setMuted(computer, !isMuted);
+      }}
+    >
+      <Glyph name={isMuted ? 'soundOff' : 'soundOn'} className="size-[1.2em]" />
+    </button>
   );
 }
 
@@ -330,7 +430,8 @@ function SeatRow({ seat, color, room, me, low, hand, onChangeHand, onGrab, isGon
         ? `${ping} ms${room.relayed.includes(seat.computer) ? ', relay' : ''}`
         : '';
   const removable = seat.computer <= 0 ? host && !first : host || (own && !first);
-  const button = `grid shrink-0 place-items-center text-xs text-white ${low ? 'size-6' : 'size-7'}`;
+  const square = `grid shrink-0 place-items-center ${low ? 'size-6' : 'size-7'}`;
+  const button = `${square} text-xs text-white`;
   return (
     <li
       data-seat={seat.id}
@@ -356,6 +457,7 @@ function SeatRow({ seat, color, room, me, low, hand, onChangeHand, onGrab, isGon
       {hand !== undefined && <HandSign hand={hand} onChange={onChangeHand} className={button} />}
       {!room.teams && seat.wins > 0 && <span className="text-[10px] text-yellow-300">{winsText(seat.wins)}</span>}
       {note && <span className="text-[10px] text-gray-400">{note}</span>}
+      {first && !own && app.canTalk && <VoiceButton computer={seat.computer} name={seat.name} className={`${square} text-[15px]`} />}
       {removable && (
         <button
           type="button"

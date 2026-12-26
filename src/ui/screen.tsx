@@ -29,6 +29,9 @@ function useWindow<T>(read: () => T): T {
 export const useWindowScale = () =>
   useWindow(() => (isTouch ? 1 : limit(Math.min(innerWidth / 1400, innerHeight / 820), 0.8, 3)));
 
+/** A phone, or a window that has no more space than one. */
+export const useIsSmall = () => useWindow(() => innerWidth < 1000 || innerHeight <= 480);
+
 /** Menus are drawn for a window with this much room, and then scaled to fill yours. */
 const WIDTH = 1120;
 /** Some have another column for windows that are much wider than they are high. */

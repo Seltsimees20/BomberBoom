@@ -1,13 +1,15 @@
-// The two fast packets. Both are allowed to get lost, so each one is complete in itself:
+// The fast packets. All of them are allowed to get lost, so each one is complete in itself:
 // key presses are repeated until the host confirms them, and a snapshot is the full picture
-// of everything that moves in ways a guest cannot work out alone.
+// of everything that moves in ways a guest cannot work out alone. And voices, a moment at a time.
 
+import { WEAPON } from '../game/constants';
 import type { Dir, Plant, Player, Point, Soldier, World } from '../game/types';
 import type { SeenSoldier } from '../play/session';
 import { Reader, Writer } from './bytes';
 
 const KEYS = 1;
 const SNAP = 2;
+const VOICE = 3;
 const SCALE = 1024; // positions are sent in 1/1024 of a tile
 /** Stands for an empty slot. */
 const NOTHING = 255;
@@ -128,7 +130,7 @@ export interface Snapshot {
 }
 
 /** For the parts of a soldier that are only needed by their own computer. */
-const HIDDEN = { wait: 0, cool: 0, wish: 0, firing: false, using: false, isDone: false, bought: [] };
+const HIDDEN = { wait: 0, cool: 0, wish: 0, firing: false, using: false, isDone: false, bought: [], pistol: WEAPON.gun };
 const AIM_STEPS = 1024 / (2 * Math.PI);
 
 function writeSoldier(w: Writer, s: Soldier | null, isOwn: boolean) {
@@ -154,7 +156,7 @@ function readSoldier(r: Reader, isOwn: boolean): Soldier | null {
   const seen = { kit: (bits & 2) !== 0, health: r.u8(), money: r.u16(), work: r.u16(), aim: r.u16() / AIM_STEPS, reach: r.u8() / 8, shown: r.u8() };
   if (!isOwn) return { ...seen, ...HIDDEN };
   const [firing, using, isDone] = [4, 8, 16].map((bit) => (bits & bit) !== 0);
-  return { ...seen, firing, using, isDone, wait: r.u8(), cool: r.u8(), wish: r.u8(), bought: Array.from({ length: r.u8() }, () => r.u8()) };
+  return { ...seen, firing, using, isDone, wait: r.u8(), cool: r.u8(), wish: r.u8(), bought: Array.from({ length: r.u8() }, () => r.u8()), pistol: WEAPON.gun };
 }
 
 const flags = (p: Player) => mask([p.alive, p.moving, p.aiming, p.freeLook]);
@@ -282,4 +284,89 @@ export function decodeSnapshot(data: ArrayBuffer): Snapshot {
     return { carrier: state & 2 ? carrier : null, x, y, end: state & 4 ? end : null, isOver: (state & 8) !== 0 };
   };
   return { round, tick, ack, sent, players, own, bombs, plant: state ? readPlant() : null };
+}
+
+// --- Everybody to everybody, by way of the host: voices ----------------------------
+//
+// A voice goes out in pieces. Every sample takes 4 bits: how far it is from what one would expect, in steps that get
+// larger and smaller with the voice (IMA ADPCM). That needs no help from the browser, so everybody hears everybody.
+
+/** Samples in a second, and in a piece: that is 40 ms. */
+export const VOICE_RATE = 16_000;
+export const VOICE_PIECE = 640;
+
+const STEPS = Array.from({ length: 89 }, (_, i) => Math.floor(7 * 1.1 ** i + 0.5)).map((step) => Math.min(32_767, step));
+/** How much larger or smaller the next step is, by how large this one was. */
+const TURNS = [-1, -1, -1, -1, 2, 4, 6, 8];
+const HEAD = 8;
+const FULL = 32_000;
+
+export interface VoicePiece {
+  /** The number of the computer that it comes from, see Seat. */
+  from: number;
+  /** Counts up by one, from 0 to 65535 and then again. */
+  n: number;
+  /** Nothing comes after this one for a while. */
+  isLast: boolean;
+  samples: Float32Array<ArrayBuffer>;
+}
+
+/** What somebody who hears it would expect next, and how large the steps are. */
+interface Guess {
+  value: number;
+  size: number;
+}
+
+/** One step from here, by its 4 bits. */
+function follow(guess: Guess, code: number) {
+  const step = STEPS[guess.size];
+  const far = ((2 * (code & 7) + 1) * step) / 8;
+  guess.value = Math.max(-32_768, Math.min(32_767, Math.round(guess.value + (code & 8 ? -far : far))));
+  guess.size = Math.max(0, Math.min(STEPS.length - 1, guess.size + TURNS[code & 7]));
+}
+
+/** Packs one voice, piece after piece. */
+export class VoicePacker {
+  private guess: Guess = { value: 0, size: 0 };
+  private n = 0;
+
+  pack(samples: Float32Array, isLast: boolean): ArrayBuffer {
+    const data = new ArrayBuffer(HEAD + VOICE_PIECE / 2);
+    const view = new DataView(data);
+    const { guess } = this;
+    view.setUint8(0, VOICE);
+    view.setUint8(2, Number(isLast));
+    view.setUint16(3, this.n++ & 0xffff);
+    view.setInt16(5, guess.value);
+    view.setUint8(7, guess.size);
+    for (let i = 0; i < VOICE_PIECE; i++) {
+      const off = Math.max(-1, Math.min(1, samples[i] ?? 0)) * FULL - guess.value;
+      const code = (off < 0 ? 8 : 0) | Math.min(7, Math.floor((4 * Math.abs(off)) / STEPS[guess.size]));
+      follow(guess, code);
+      const at = HEAD + (i >> 1);
+      view.setUint8(at, i % 2 ? view.getUint8(at) | (code << 4) : code);
+    }
+    return data;
+  }
+}
+
+export function unpackVoice(data: ArrayBuffer): VoicePiece {
+  const view = new DataView(data);
+  const guess = { value: view.getInt16(5), size: Math.min(STEPS.length - 1, view.getUint8(7)) };
+  const samples = new Float32Array(VOICE_PIECE);
+  for (let i = 0; i < VOICE_PIECE; i++) {
+    const both = view.getUint8(HEAD + (i >> 1));
+    follow(guess, i % 2 ? both >> 4 : both & 15);
+    samples[i] = guess.value / FULL;
+  }
+  return { from: view.getUint8(1), n: view.getUint16(3), isLast: view.getUint8(2) === 1, samples };
+}
+
+/** Whether this is somebody's voice, and nothing else. */
+export const isVoice = (data: ArrayBuffer) => data.byteLength === HEAD + VOICE_PIECE / 2 && new Uint8Array(data, 0, 1)[0] === VOICE;
+export const speakerOf = (data: ArrayBuffer) => new Uint8Array(data, 0, 2)[1];
+/** The host writes down whose it is. Nobody can pretend to be somebody else. */
+export function signVoice(data: ArrayBuffer, from: number) {
+  new Uint8Array(data)[1] = from;
+  return data;
 }

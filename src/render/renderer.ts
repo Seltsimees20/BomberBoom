@@ -3,15 +3,25 @@
 
 import { AIRSTRIKE_RADIUS, BOMB_FUSE, BULLET_SPEED, FORT_RADIUS, FORT_WALL, GRID_H, GRID_W, INFINITE, ITEM_FLAME, TPS, VORTEX_RADIUS, WEAPON, WEAPONS } from '../game/constants';
 import {
+  AUTO_PISTOL,
+  AUTO_SHOTGUN,
+  AUTO_SNIPER,
+  BURST_PISTOL,
   COUNTER,
+  DUALS,
   FIREBOMB,
   FIRE_RADIUS,
   FRAG,
   FRAG_RADIUS,
   GUNS,
+  HIT_PLAYER,
+  LIGHT_RIFLE,
   MACHINE_GUN,
+  QUIET_RIFLE,
+  QUIET_SMG,
   REVOLVER,
   RIFLE,
+  SCOUT,
   SHOTGUN,
   SMG,
   SMOKE,
@@ -23,6 +33,7 @@ import {
   fireAt,
   isThrown,
   partsOf,
+  reaches,
   ticksFor,
 } from '../game/plant';
 import type { Area } from '../game/maps';
@@ -86,13 +97,16 @@ interface Mark extends Point {
 }
 const MARK_TIME = 9;
 
-/** The thin line that a sniper's bullet leaves in the air. */
+/** What a sniper's bullet leaves in the air: a bright line for a blink, and then some smoke. */
 interface Trace {
   from: Point;
   to: Point;
   age: number;
+  /** Compared with the big sniper rifle. */
+  wide: number;
 }
-const TRACE_TIME = 0.6;
+const TRACE_TIME = 0.8;
+const BEAM_TIME = 0.09;
 
 /** One of our own has hit somebody. */
 interface Hit extends Point {
@@ -266,19 +280,30 @@ interface Look {
   far: number;
   size: number;
   barrel: number;
-  /** How big the flash is, how far the gun jumps back, and how long and wide the streak of a bullet is. */
+  /** How big the flash is, or 0 if there is none, how far the gun jumps back, and how long and wide the streak of a bullet is. */
   flash: number;
   recoil: number;
   streak: [length: number, width: number];
   /** What falls out of it. */
   shell?: string;
+  /** There are two of them, so far to the left and to the right. They take turns. */
+  twin?: number;
 }
 const BRASS = '#fbbf24';
 const LOOKS: Record<number, Look> = {
   [WEAPON.gun]: { far: 0.5, size: 0.46, barrel: 12, flash: 0.8, recoil: 0.1, streak: [0.8, 0.1], shell: BRASS },
+  [DUALS]: { far: 0.48, size: 0.42, barrel: 11.8, flash: 0.75, recoil: 0.11, streak: [0.75, 0.09], shell: BRASS, twin: 0.23 },
+  [BURST_PISTOL]: { far: 0.5, size: 0.5, barrel: 12, flash: 0.8, recoil: 0.09, streak: [0.8, 0.1], shell: BRASS },
+  [AUTO_PISTOL]: { far: 0.46, size: 0.54, barrel: 11.8, flash: 0.75, recoil: 0.07, streak: [0.65, 0.08], shell: BRASS },
   [REVOLVER]: { far: 0.5, size: 0.54, barrel: 11.5, flash: 1.2, recoil: 0.2, streak: [1, 0.14] },
   [SMG]: { far: 0.42, size: 0.66, barrel: 12.5, flash: 0.7, recoil: 0.06, streak: [0.65, 0.08], shell: BRASS },
   [SHOTGUN]: { far: 0.42, size: 0.84, barrel: 12.4, flash: 1.5, recoil: 0.24, streak: [0.45, 0.09], shell: '#dc2626' },
+  [QUIET_SMG]: { far: 0.42, size: 0.7, barrel: 11.8, flash: 0, recoil: 0.05, streak: [0.4, 0.06], shell: BRASS },
+  [AUTO_SHOTGUN]: { far: 0.42, size: 0.8, barrel: 11.6, flash: 1.3, recoil: 0.16, streak: [0.4, 0.08], shell: '#dc2626' },
+  [SCOUT]: { far: 0.46, size: 0.9, barrel: 11.9, flash: 1.2, recoil: 0.18, streak: [2, 0.11], shell: BRASS },
+  [LIGHT_RIFLE]: { far: 0.42, size: 0.76, barrel: 13.3, flash: 0.9, recoil: 0.08, streak: [0.9, 0.09], shell: BRASS },
+  [QUIET_RIFLE]: { far: 0.44, size: 0.82, barrel: 12.9, flash: 0, recoil: 0.06, streak: [0.5, 0.07], shell: BRASS },
+  [AUTO_SNIPER]: { far: 0.46, size: 0.94, barrel: 13.6, flash: 1.3, recoil: 0.16, streak: [2, 0.12], shell: BRASS },
   [RIFLE]: { far: 0.44, size: 0.8, barrel: 13.6, flash: 0.95, recoil: 0.09, streak: [1, 0.1], shell: BRASS },
   [WEAPON.rocket]: { far: 0.4, size: 0.66, barrel: 16, flash: 1.4, recoil: 0.2, streak: [1, 0.1] },
   [MACHINE_GUN]: { far: 0.42, size: 0.92, barrel: 12.4, flash: 1.1, recoil: 0.08, streak: [1.1, 0.12], shell: BRASS },
@@ -313,8 +338,10 @@ export class Renderer {
   private flares: Flare[] = [];
   /** By slot. */
   private bangs = new Map<number, Bang>();
+  /** With which of two guns somebody has fired last, -1 for the one on their left. */
+  private sides = new Map<number, number>();
   private marks: Mark[] = [];
-  private traces = new Map<number, Trace>();
+  private traces: Trace[] = [];
   private hits: Hit[] = [];
   /** The shots of the last picture, by their ids. */
   private flying = new Map<number, Frame['shots'][number]>();
@@ -432,6 +459,9 @@ export class Renderer {
         if (weapon !== undefined && p) this.fire(p, weapon);
         break;
       }
+      case 'ray':
+        this.ray(frame, e[1], { x: e[2], y: e[3] }, { x: e[4], y: e[5] }, e[6]);
+        break;
       case 'hurt':
         this.scatter(e[3], e[4], ['#ef4444', '#fca5a5', '#fff'], 8, 5, 0.09, 0.45);
         if (e[1] !== e[2] && frame.players[e[2]]?.mine) this.hits.push({ x: e[3], y: e[4], age: 0, isKill: false });
@@ -474,7 +504,7 @@ export class Renderer {
         }
         this.scatter(x, y, ['#fde047', '#fff'], 7, 3.5, 0.06, 0.4);
         if (!frame.players[slot]?.mine && !frame.party) break;
-        const text = `${n >= INFINITE ? '' : `+${n} `}${kind === ITEM_FLAME ? 'Blast' : frame.plant ? armName(kind) : WEAPONS[kind].name}`;
+        const text = `${n >= INFINITE || n === 0 ? '' : `+${n} `}${kind === ITEM_FLAME ? 'Blast' : frame.plant ? armName(kind) : WEAPONS[kind].name}`;
         // Two at the same time go below each other, or above each other if there is no space at the top.
         const others = this.labels.filter((l) => l.age < 0.5 && Math.abs(l.x - x) < 3 && Math.abs(l.y - y) < 1.5).length;
         this.labels.push({ x, y: y + (y < 3 ? 0.5 : -0.5) * others, text, color: '#fde047', age: 0 });
@@ -513,21 +543,22 @@ export class Renderer {
   private muzzle(p: FramePlayer, weapon: number) {
     const angle = p.soldier?.aim ?? (angleOf(p.dir) * Math.PI) / 180;
     const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
-    const { far, size, barrel } = looksOf(weapon);
+    const { far, size, barrel, twin = 0 } = looksOf(weapon);
     const reach = p.soldier ? far + size * 0.47 : EMPTY_HANDED;
-    const above = p.soldier ? ((barrel - 16) / 32) * size * (cos < 0 ? -1 : 1) : 0;
-    return { angle, x: p.x + cos * reach - sin * above, y: p.y + sin * reach + cos * above };
+    const aside = p.soldier ? ((barrel - 16) / 32) * size * (cos < 0 ? -1 : 1) + twin * (this.sides.get(p.slot) ?? 1) : 0;
+    return { angle, x: p.x + cos * reach - sin * aside, y: p.y + sin * reach + cos * aside };
   }
 
   private fire(p: FramePlayer, weapon: number) {
-    const { flash, recoil, shell } = looksOf(weapon);
+    const { flash, recoil, shell, twin } = looksOf(weapon);
     if (!this.isNear(p.x, p.y)) return;
+    if (twin) this.sides.set(p.slot, -(this.sides.get(p.slot) ?? 1));
     this.bangs.set(p.slot, { weapon, age: 0, turn: Math.random() * Math.PI });
     const { angle, x, y } = this.muzzle(p, weapon);
     const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
     if (p.mine) this.push = { x: -cos * recoil * 0.5, y: -sin * recoil * 0.5 };
     // A little smoke in front of the barrel.
-    for (let n = 0; n < 2 + 3 * flash; n++) {
+    for (let n = 0; flash > 0 && n < 2 + 3 * flash; n++) {
       const v = 1 + Math.random() * 2.5 * flash;
       const way = angle + (Math.random() - 0.5) * 0.9;
       this.spark({ x, y, vx: Math.cos(way) * v, vy: Math.sin(way) * v - 1.6, life: 0.2 + Math.random() * 0.2, size: 0.1 * flash, color: n % 2 ? '#d1d5db' : '#9ca3af' });
@@ -537,7 +568,7 @@ export class Renderer {
     const side = cos < 0 ? 1 : -1;
     const v = 2 + Math.random() * 1.4;
     this.spark({
-      x: p.x + cos * 0.35, y: p.y + sin * 0.35, vx: (-sin * side * 0.6 - cos * 0.5) * v, vy: cos * side * 0.4 * v - 3.2 - Math.random(), life: 1.1, size: weapon === SHOTGUN ? 0.1 : 0.07, color: shell,
+      x: p.x + cos * 0.35, y: p.y + sin * 0.35, vx: (-sin * side * 0.6 - cos * 0.5) * v, vy: cos * side * 0.4 * v - 3.2 - Math.random(), life: 1.1, size: GUNS[weapon].pellets > 1 ? 0.1 : 0.07, color: shell,
       shell: { length: 1.9, turn: Math.random() * 3, ground: p.y + 0.36 + Math.random() * 0.3 },
     });
   }
@@ -556,16 +587,21 @@ export class Renderer {
       const { distance, tile } = castRay(frame, s.x, s.y, angle, BULLET_SPEED * dt + 0.35);
       if (tile !== null && this.isNear(s.x, s.y)) this.strike({ x: s.x + Math.cos(angle) * distance, y: s.y + Math.sin(angle) * distance }, angle, tile, frame.tiles[tile], s.weapon);
     }
-    for (const s of frame.shots) {
-      if (s.weapon !== SNIPER) continue;
-      const trace = this.traces.get(s.id);
-      if (trace) Object.assign(trace, { to: { x: s.x, y: s.y }, age: 0 });
-      else if (s.flown !== undefined && s.angle !== undefined) {
-        const back = Math.max(0, s.flown - 1);
-        this.traces.set(s.id, { from: { x: s.x - Math.cos(s.angle) * back, y: s.y - Math.sin(s.angle) * back }, to: { x: s.x, y: s.y }, age: 0 });
-      }
-    }
     this.flying = now;
+  }
+
+  /** A bullet that is there at once. It ends at the first one it hits, as they are on this screen. */
+  private ray(frame: Frame, slot: number, start: Point, end: Point, weapon: number) {
+    const angle = Math.atan2(end.y - start.y, end.x - start.x);
+    const shooter = frame.players[slot];
+    const isInTheWay = (p: FramePlayer) => p.alive && p.slot !== slot && (frame.friendlyFire || p.team !== shooter?.team);
+    const all = Math.hypot(end.x - start.x, end.y - start.y);
+    const far = Math.min(all, ...frame.players.filter(isInTheWay).map((p) => reaches(start, angle, p, HIT_PLAYER) ?? Infinity));
+    const to = { x: start.x + Math.cos(angle) * far, y: start.y + Math.sin(angle) * far };
+    this.traces.push({ from: shooter ? this.muzzle(shooter, weapon) : start, to, age: 0, wide: looksOf(weapon).streak[1] / 0.14 });
+    if (far < all) return;
+    const { distance, tile } = castRay(frame, to.x, to.y, angle, 0.3);
+    if (tile !== null && this.isNear(to.x, to.y)) this.strike({ x: to.x + Math.cos(angle) * distance, y: to.y + Math.sin(angle) * distance }, angle, tile, frame.tiles[tile], weapon);
   }
 
   /** Sparks from a wall, or chips from a brick, and a mark that stays for a while. */
@@ -599,19 +635,26 @@ export class Renderer {
 
   private paintTraces(dt: number) {
     const { ctx, t } = this;
-    for (const [id, trace] of this.traces) {
-      trace.age += dt;
-      if (trace.age > TRACE_TIME) {
-        this.traces.delete(id);
-        continue;
-      }
+    this.traces = this.traces.filter((trace) => trace.age < TRACE_TIME);
+    for (const trace of this.traces) {
+      const line = (color: string, width: number) => {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = t * width * trace.wide;
+        ctx.beginPath();
+        ctx.moveTo((trace.from.x + 0.5) * t, (trace.from.y + 0.5) * t);
+        ctx.lineTo((trace.to.x + 0.5) * t, (trace.to.y + 0.5) * t);
+        ctx.stroke();
+      };
       const left = 1 - trace.age / TRACE_TIME;
-      ctx.strokeStyle = `rgba(241,245,249,${0.5 * left})`;
-      ctx.lineWidth = t * (0.05 + 0.07 * (1 - left));
-      ctx.beginPath();
-      ctx.moveTo((trace.from.x + 0.5) * t, (trace.from.y + 0.5) * t);
-      ctx.lineTo((trace.to.x + 0.5) * t, (trace.to.y + 0.5) * t);
-      ctx.stroke();
+      line(`rgba(15,23,42,${0.22 * left})`, 0.12 + 0.14 * (1 - left));
+      line(`rgba(241,245,249,${0.55 * left})`, 0.05 + 0.1 * (1 - left));
+      const bright = 1 - trace.age / BEAM_TIME;
+      if (bright > 0) {
+        line(`rgba(251,191,36,${0.45 * bright})`, 0.3);
+        line(`rgba(254,240,138,${0.8 * bright})`, 0.15);
+        line(`rgba(255,255,255,${bright})`, 0.07);
+      }
+      trace.age += dt;
     }
   }
 
@@ -625,8 +668,8 @@ export class Renderer {
         this.bangs.delete(slot);
         continue;
       }
-      if (bang.age - dt > FLASH_LENGTH) continue;
       const { flash } = looksOf(bang.weapon);
+      if (flash === 0 || bang.age - dt > FLASH_LENGTH) continue;
       const { x, y, angle } = this.muzzle(p, bang.weapon);
       const left = Math.max(0.35, 1 - bang.age / FLASH_LENGTH);
       const glow = this.stamp('glow', Math.round(t * 2.4), (c, size) => {
@@ -948,7 +991,6 @@ export class Renderer {
     const mine = players.filter((p) => p.mine);
     const isPlanted = plant.end !== null && !plant.isOver;
     if (!plant.isOver) for (const site of middles) this.sign(site);
-    if (isPlanted && !isHidden(frame, plant)) this.countdown(frame, plant, Math.max(0, Math.ceil((plant.end! - frame.tick) / TPS)));
 
     for (const p of players) {
       const { soldier } = p;
@@ -957,15 +999,6 @@ export class Renderer {
       const total = ticksFor('defuse', soldier.kit);
       this.bar(p.x, p.y + 0.95, 1.7, 0.2, Math.min(1, soldier.work / total), '#60a5fa');
     }
-  }
-
-  /** The seconds that are left, above the C4. If somebody is right there, above their head. */
-  private countdown({ players }: Frame, { x, y }: Point, seconds: number) {
-    const { t } = this;
-    const { left, top, right, bottom } = this.edges;
-    if (x < left - 0.7 || x > right - 0.3 || y < top - 0.7 || y > bottom) return; // out of sight
-    const isCovered = players.some((p) => p.alive && Math.abs(p.x - x) < 1.1 && Math.abs(p.y - y + 0.3) < 1);
-    this.caption(`${seconds}`, (x + 0.5) * t, (y - (isCovered ? 1.05 : 0.22)) * t, Math.round(t * 0.42), seconds <= 10 ? '#f87171' : '#fff');
   }
 
   /** At the edge of the picture, pointing at a bombsite that is further out. */
@@ -1271,12 +1304,17 @@ export class Renderer {
     const { aim } = soldier;
     this.put(this.sprite(`p-${p.color}--${step}`, playerSvg(p.color, null, step)), p.x, p.y, { alpha });
     this.put(this.sprite('face', FACE), p.x, p.y - 2.5 / 32, { alpha, angle: aim });
-    const name = ICONS[p.weapon];
     const gun = LOOKS[p.weapon];
-    const { far, size } = gun ?? { far: 0.46, size: 0.4 };
-    const reach = far - this.recoilOf(p.slot);
-    const isLeft = Math.cos(aim) < 0; // not upside down
-    this.put(this.sprite(name, SPRITES[name], size), p.x + Math.cos(aim) * reach, p.y + Math.sin(aim) * reach, gun ? { alpha, angle: aim, isFlipped: isLeft } : { alpha });
+    const { far, size, twin = 0 } = gun ?? { far: 0.46, size: 0.4 };
+    const name = twin ? 'single' : ICONS[p.weapon];
+    const [cos, sin] = [Math.cos(aim), Math.sin(aim)];
+    const isLeft = cos < 0; // not upside down
+    for (const side of twin ? [-1, 1] : [0]) {
+      // Only the one that has just been fired jumps back.
+      const reach = far - (side === 0 || side === (this.sides.get(p.slot) ?? 1) ? this.recoilOf(p.slot) : 0);
+      const aside = side * twin;
+      this.put(this.sprite(name, SPRITES[name], size), p.x + cos * reach - sin * aside, p.y + sin * reach + cos * aside, gun ? { alpha, angle: aim, isFlipped: isLeft } : { alpha });
+    }
   }
 
   private paintPlayers(frame: Frame) {

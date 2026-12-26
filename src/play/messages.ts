@@ -5,7 +5,7 @@ import type { Match } from '../game/plant';
 import type { Bomb, Charge, GameEvent, Hill, Item, Plant, Player, Shot, Strike, Vortex } from '../game/types';
 
 /** Bumped whenever old and new versions of the game could not play together. */
-export const PROTOCOL = 18;
+export const PROTOCOL = 20;
 
 /** last: the last player or team that is still alive wins. wipeout: the same with teams, but whoever dies comes back
  *  after a while, as long as somebody from their team is still there. hill: King of the hill, the team wins that has
@@ -62,10 +62,15 @@ export interface Room {
   open: boolean;
   /** Many computers, but everybody looks at the same big screen: it shows everybody's crosshair. */
   party: boolean;
+  /** Who hears whom when somebody talks. */
+  voice: VoiceRule;
   /** Round trip time to each guest, in milliseconds, and who is connected through the relay. */
   pings: Record<number, number>;
   relayed: number[];
 }
+
+/** team: during a game only those on your own side. In the lobby and without teams that is everybody. */
+export type VoiceRule = 'all' | 'team' | 'off';
 
 export interface PlantRoom {
   /** Which of the big maps. */

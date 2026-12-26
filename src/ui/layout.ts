@@ -33,6 +33,8 @@ export interface Situation {
   cells: number;
   /** One of them plays with their thumbs on this screen. */
   touch: boolean;
+  /** There is voice chat, and so a button for the microphone. */
+  voice?: boolean;
   /** Screen pixels per CSS pixel. */
   density: number;
 }
@@ -43,7 +45,8 @@ export const GAP = 8;
 const FRAME = 8; // the board's own border
 export const COLUMN = 116;
 export const THUMB = 152;
-const TOOLS = 32;
+const TOOLS = 39;
+const MIC = 42;
 const RIVAL = 27;
 const TOP = 34;
 const NAME = 34;
@@ -58,17 +61,18 @@ function fits(kind: Arrangement, tile: number, scale: number, s: Situation) {
   let height = tile * GRID_H + FRAME;
   let column = 0; // height needed beside the board
   const gap = GAP * scale;
+  const tools = TOOLS + (s.voice ? MIC : 0);
   if (kind === 'side') {
     if (s.touch || s.locals > 1) return false;
     width += (COLUMN + GAP) * scale;
-    column = (s.locals > 0 ? weaponColumn(s.cells) : 30) + GAP + s.rivals * RIVAL + GAP + TOOLS;
+    column = (s.locals > 0 ? weaponColumn(s.cells) : 30) + GAP + s.rivals * RIVAL + GAP + tools;
   } else if (kind === 'sides') {
     if (s.touch) return false;
     width += 2 * (COLUMN + GAP) * scale;
     column =
       s.locals > 1
-        ? Math.ceil(s.locals / 2) * (weaponGrid(s.cells) + GAP) + Math.ceil(s.rivals / 2) * RIVAL + GAP + TOOLS
-        : Math.max(weaponColumn(s.cells), s.rivals * RIVAL + GAP + TOOLS);
+        ? Math.ceil(s.locals / 2) * (weaponGrid(s.cells) + GAP) + Math.ceil(s.rivals / 2) * RIVAL + GAP + tools
+        : Math.max(weaponColumn(s.cells), s.rivals * RIVAL + GAP + tools);
   } else if (kind === 'thumbs') {
     if (!s.touch || s.locals !== 1) return false;
     width += 2 * (THUMB + GAP);
@@ -98,8 +102,8 @@ export function arrange(s: Situation): Layout {
 }
 
 /** Follows the size of the window. */
-export function useLayout(who: Pick<Situation, 'locals' | 'rivals' | 'cells' | 'touch'>): Layout {
-  const { locals, rivals, cells, touch } = who;
+export function useLayout(who: Pick<Situation, 'locals' | 'rivals' | 'cells' | 'touch' | 'voice'>): Layout {
+  const { locals, rivals, cells, touch, voice } = who;
   const measure = () => arrange({ width: innerWidth, height: innerHeight, density: devicePixelRatio || 1, ...who });
   const [layout, setLayout] = useState(measure);
   useEffect(() => {
@@ -110,6 +114,6 @@ export function useLayout(who: Pick<Situation, 'locals' | 'rivals' | 'cells' | '
     update();
     addEventListener('resize', update);
     return () => removeEventListener('resize', update);
-  }, [locals, rivals, cells, touch]);
+  }, [locals, rivals, cells, touch, voice]);
   return layout;
 }

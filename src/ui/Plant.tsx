@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { app } from '../app/app';
 import { DEFAULT_PLANT } from '../app/settings';
 import { useStore } from '../app/store';
-import { COUNTER, REST_TICKS, SIDES, TARGETS, TERRORISTS, WARES, armName, halfOf, type Match } from '../game/plant';
+import { COLUMNS, COUNTER, MAIN_SLOT, REST_TICKS, SIDES, TARGETS, TERRORISTS, armName, halfOf, slotOf, type Match } from '../game/plant';
 import { BIG_MAPS } from '../game/sites';
 import { TEAMS } from '../game/teams';
 import { SPEEDS, TPS } from '../game/constants';
@@ -14,7 +14,7 @@ import { HostSession } from '../play/host';
 import type { GameKind, PlantRoom, Room } from '../play/messages';
 import type { Hud, HudPlayer, Session } from '../play/session';
 import { paintMap } from '../render/renderer';
-import { ICONS, SPRITES, dataUrl, iconOf, spriteUrl } from '../render/sprites';
+import { ICONS, SPRITES, dataUrl, iconOf, spriteUrl, wideUrl } from '../render/sprites';
 import { takeName, useDevices } from './devices';
 import { isTouch } from './TouchPad';
 import { useWindowScale } from './screen';
@@ -154,25 +154,58 @@ export function MatchPanel({ room, plant, host }: { room: Room; plant: PlantRoom
   );
 }
 
-/** What there is to buy, so that nobody has to find out in the first ten seconds. */
+/** What there is to buy, in the same columns as in the buy menu. */
+export const PriceList = () => (
+  <div className="grid grid-cols-2 gap-x-3 gap-y-5 @2xl:grid-cols-5">
+    {COLUMNS.map(({ name, wares }) => (
+      <section key={name} aria-label={name} className="min-w-0">
+        <h4 className="mb-2.5 text-[10px] text-yellow-200">{name}</h4>
+        <ul className="grid gap-2.5 text-[10px] leading-3 text-white">
+          {wares.map(({ item, price }) => (
+            <li key={item} className="flex items-center gap-2">
+              <span className="grid w-8 shrink-0 place-items-center">
+                <img src={pictureOf(item)} alt="" draggable={false} className={slotOf(item) === MAIN_SLOT ? 'w-8' : 'size-6'} />
+              </span>
+              <span className="grid min-w-0 gap-1">
+                {armName(item)}
+                <span className="text-green-400">{dollars(price)}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      </section>
+    ))}
+  </div>
+);
+
+/** All of it as pictures, a row for each column of the buy menu. So nobody has to find out in the first ten seconds. */
 export const PricePanel = () => (
   <Panel title="Prices">
-    <ul className="grid gap-x-6 gap-y-1.5 text-[10px] text-white sm:grid-cols-2">
-      {WARES.map(({ item, price }) => (
-        <li key={item} className="flex items-center gap-2.5">
-          <Icon name={ICONS[item]} className="size-6 shrink-0" />
-          <span className="min-w-0 flex-1 leading-3">{armName(item)}</span>
-          <span className="text-green-400">{dollars(price)}</span>
+    <ul className="grid gap-2">
+      {COLUMNS.map(({ name, wares }) => (
+        <li key={name} className="flex flex-wrap items-center gap-y-1.5">
+          <span className="w-[92px] text-[10px] text-yellow-200">{name}</span>
+          <ul className="flex flex-wrap gap-y-1.5" aria-label={name}>
+            {wares.map(({ item, price }) => (
+              <li key={item} title={armName(item)} aria-label={`${armName(item)}, ${dollars(price)}`} className="grid w-[56px] justify-items-center gap-1 text-[8px] leading-none text-green-400">
+                <img src={pictureOf(item)} alt="" draggable={false} className="h-[26px]" />
+                {dollars(price)}
+              </li>
+            ))}
+          </ul>
         </li>
       ))}
     </ul>
   </Panel>
 );
 
+/** A long gun is drawn larger, if there is space for it. */
+export const pictureOf = (item: number) => (slotOf(item) === MAIN_SLOT ? wideUrl : spriteUrl)(ICONS[item]);
+
 // --- During the game --------------------------------------------------------------------
 
 /** The score of the two sides with the clock in between, and who is still there. Once the C4 is planted there is only a
- *  picture of it: how long it takes from then on is written above the C4 itself. */
+ *  picture of it: how long it takes from then on is not written anywhere. It beeps and blinks faster and faster. */
 export function PlantBar({ hud, tile }: { hud: Hud; tile: number }) {
   const { room } = useStore(app.state);
   const { plant, players } = hud;

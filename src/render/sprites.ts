@@ -2,11 +2,11 @@
 // fits all of them. The same drawings are used on the board (painted to a canvas) and in menus.
 
 import { ITEM_FLAME, WEAPON } from '../game/constants';
-import { FIREBOMB, FRAG, KIT, MACHINE_GUN, REVOLVER, RIFLE, SHOTGUN, SMG, SMOKE, SNIPER } from '../game/plant';
+import { FIREBOMB, FRAG, GUNS, KIT, SMOKE } from '../game/plant';
 import type { DeathCause, Dir } from '../game/types';
 
-const svg = (body: string, defs = '') =>
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">${defs ? `<defs>${defs}</defs>` : ''}${body}</svg>`;
+const FRAME = 'viewBox="0 0 32 32" width="32" height="32"';
+const svg = (body: string, defs = '') => `<svg xmlns="http://www.w3.org/2000/svg" ${FRAME}>${defs ? `<defs>${defs}</defs>` : ''}${body}</svg>`;
 
 const vertical = (id: string, ...stops: [number, string][]) =>
   `<linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1">${stops.map(([o, c]) => `<stop offset="${o}" stop-color="${c}"/>`).join('')}</linearGradient>`;
@@ -16,6 +16,14 @@ const flame = (x: number, y: number, size: number) =>
   `<path d="M${x} ${y - size * 0.3} Q${x - size * 0.6} ${y - size * 0.18} ${x - size} ${y} Q${x - size * 0.6} ${y + size * 0.18} ${x} ${y + size * 0.3} Z" fill="#fde047"/>`;
 
 const INK = '#0b0f17';
+
+/** One of the dual pistols. */
+const SINGLE =
+  `<path d="M5.4 14.4 H13.2 L10.8 27.2 H3.8 Z" fill="#8a5a2b" stroke="${INK}" stroke-width="1.6" stroke-linejoin="round"/>
+   <path d="M12.6 15 Q12.8 20 17.6 18.8 V15" fill="none" stroke="${INK}" stroke-width="1.7"/>
+   <path d="M3 8.6 H28.6 V15 H3 Z" fill="url(#si)" stroke="${INK}" stroke-width="1.6" stroke-linejoin="round"/>
+   <path d="M6 11.2 H25.6" stroke="#fff" stroke-width="1.3"/><path d="M26.4 8.4 V6.8 M5 8.4 V6.8" stroke="${INK}" stroke-width="1.8"/>`;
+const SINGLE_SLIDE = vertical('si', [0, '#dbe3ee'], [1, '#8492a6']);
 
 export const SPRITES = {
   crown: svg(
@@ -184,6 +192,93 @@ export const SPRITES = {
      <path d="M21.6 5.6 V9.2" stroke="#7dd3fc" stroke-width="1.5"/>`,
     vertical('x', [0, '#94a3b8'], [1, '#475569']),
   ),
+  /** One of the two, as somebody holds it. */
+  single: svg(SINGLE, SINGLE_SLIDE),
+  duals: svg(`<g transform="translate(-1.6 -3.4) scale(.8)">${SINGLE}</g><g transform="translate(7.4 7.6) scale(.8)">${SINGLE}</g>`, SINGLE_SLIDE),
+  burst: svg(
+    `<path d="M5 26 H10.6 L9.8 30.8 H4 Z" fill="#475569" stroke="${INK}" stroke-width="1.4" stroke-linejoin="round"/>
+     <path d="M25 9.6 H31 V14.6 H25 Z" fill="#334155" stroke="${INK}" stroke-width="1.3"/>
+     <path d="M27 10 V14.2 M29 10 V14.2" stroke="${INK}" stroke-width="1.1"/>
+     <path d="M3 8.8 H25.4 V15 H18 L16.5 18.5 H12.5 L10.7 26.4 H4.6 L6.5 15 H3 Z" fill="url(#ba)" stroke="${INK}" stroke-width="1.5" stroke-linejoin="round"/>
+     <path d="M12.8 15.2 H16.4 L15.4 17.4 H12.3 Z" fill="${INK}"/>
+     <g fill="#facc15"><circle cx="13.6" cy="11.9" r="1.25"/><circle cx="17.4" cy="11.9" r="1.25"/><circle cx="21.2" cy="11.9" r="1.25"/></g>`,
+    vertical('ba', [0, '#7f8ea6'], [1, '#3a475b']),
+  ),
+  autopistol: svg(
+    `<path d="M9 15.6 H14.6 L13.8 30.6 H8.4 Z" fill="#334155" stroke="${INK}" stroke-width="1.4" stroke-linejoin="round"/>
+     <path d="M9.4 23.6 H13.6 M9.2 26.6 H13.4" stroke="#64748b" stroke-width="1.2"/>
+     <path d="M14.4 16 Q14.8 21 19.4 19.8 V16" fill="none" stroke="${INK}" stroke-width="1.6"/>
+     <path d="M21.4 9.8 H29.8 V13.8 H21.4 Z" fill="#475569" stroke="${INK}" stroke-width="1.3"/>
+     <path d="M11.4 8.4 V6 H15 V8.4" fill="#64748b" stroke="${INK}" stroke-width="1.4" stroke-linejoin="round"/>
+     <path d="M3.4 8 H22 V16.2 H3.4 Z" fill="url(#bb)" stroke="${INK}" stroke-width="1.5" stroke-linejoin="round"/>
+     <path d="M5.8 10.6 H19.6" stroke="#dbe3ee" stroke-width="1.3"/><path d="M15.8 13.4 H19.6" stroke="${INK}" stroke-width="1.5"/>`,
+    vertical('bb', [0, '#93a1b5'], [1, '#4c5a6f']),
+  ),
+  quietsmg: svg(
+    `<path d="M1.4 10 H7.4 V15.4 H5 L3.6 19.2 H1.4 Z" fill="#334155" stroke="${INK}" stroke-width="1.4" stroke-linejoin="round"/>
+     <path d="M13.8 15.6 H18.2 Q18 22 19.4 26.8 L15 28 Q13.6 22 13.8 15.6 Z" fill="#334155" stroke="${INK}" stroke-width="1.3" stroke-linejoin="round"/>
+     <path d="M8.6 15.6 H12.2 L11 22.6 H7.4 Z" fill="#334155" stroke="${INK}" stroke-width="1.3" stroke-linejoin="round"/>
+     <rect x="19.4" y="8.6" width="11.8" height="6.4" rx="1.8" fill="#1f2937" stroke="${INK}" stroke-width="1.3"/>
+     <path d="M21.6 10.5 H29.2" stroke="#64748b" stroke-width="1.3"/>
+     <path d="M6.8 8.6 H20.6 V16 H6.8 Z" fill="url(#bc)" stroke="${INK}" stroke-width="1.5" stroke-linejoin="round"/>
+     <path d="M10 8.6 V6.4 H17.4 V8.6" stroke="${INK}" stroke-width="1.6" fill="none"/><path d="M9.4 11 H17.6" stroke="#9fb0c6" stroke-width="1.2"/>`,
+    vertical('bc', [0, '#63738b'], [1, '#2c384a']),
+  ),
+  autoshotgun: svg(
+    `<path d="M1.2 10.8 H8.4 V16.8 L4.2 20 H1.2 Z" fill="#334155" stroke="${INK}" stroke-width="1.4" stroke-linejoin="round"/>
+     <path d="M9 17 H12.6 L11.4 24 H7.8 Z" fill="#334155" stroke="${INK}" stroke-width="1.3" stroke-linejoin="round"/>
+     <circle cx="18" cy="20.8" r="5.4" fill="#475569" stroke="${INK}" stroke-width="1.5"/><circle cx="18" cy="20.8" r="2" fill="#94a3b8" stroke="${INK}" stroke-width="1"/>
+     <path d="M20 9.8 H31 V13.4 H20 Z" fill="#94a3b8" stroke="${INK}" stroke-width="1.2"/>
+     <path d="M20 13.4 H28 V16.8 H20 Z" fill="#334155" stroke="${INK}" stroke-width="1.2"/>
+     <path d="M22.4 13.8 V16.4 M24.6 13.8 V16.4" stroke="#64748b" stroke-width="1.1"/>
+     <path d="M7.4 9.2 H21 V17 H7.4 Z" fill="url(#bd)" stroke="${INK}" stroke-width="1.5" stroke-linejoin="round"/>
+     <path d="M11 12.6 H17.6" stroke="${INK}" stroke-width="3.2"/><path d="M11.4 12.6 H15.4" stroke="#ef4444" stroke-width="1.9"/><path d="M15.4 12.6 H17.2" stroke="#facc15" stroke-width="1.9"/>`,
+    vertical('bd', [0, '#8795aa'], [1, '#414e62']),
+  ),
+  lightrifle: svg(
+    `<path d="M10.8 10.8 V7 H20.4 V10.8" stroke="${INK}" stroke-width="3.4" fill="none" stroke-linejoin="round"/>
+     <path d="M10.8 10.8 V7 H20.4 V10.8" stroke="#64748b" stroke-width="1.2" fill="none" stroke-linejoin="round"/>
+     <path d="M5 17 H10 L11.2 26.4 H6.8 Z" fill="#334155" stroke="${INK}" stroke-width="1.3" stroke-linejoin="round"/>
+     <path d="M14 16.6 H17.4 L16.4 22.8 H13 Z" fill="#334155" stroke="${INK}" stroke-width="1.3" stroke-linejoin="round"/>
+     <path d="M23.8 12.2 H31 V14.4 H23.8 Z" fill="#475569" stroke="${INK}" stroke-width="1"/>
+     <path d="M1.2 10.2 H22 L24.4 12 V15.4 L22 16.8 H12.4 L11.4 18 H1.2 Z" fill="url(#be)" stroke="${INK}" stroke-width="1.5" stroke-linejoin="round"/>
+     <path d="M4 12.8 H12 M17.6 13 V15.2 M19.8 13 V15.2" stroke="#2f3b1c" stroke-width="1.3"/>`,
+    vertical('be', [0, '#a3b18a'], [1, '#5f7043']),
+  ),
+  quietrifle: svg(
+    `<path d="M1.2 10.6 H8 V16.4 H5.4 L3.6 20 H1.2 Z" fill="#334155" stroke="${INK}" stroke-width="1.4" stroke-linejoin="round"/>
+     <path d="M14.6 16.8 H18.8 Q18.8 21.6 20.8 25.6 L16.8 27.2 Q14.6 22.4 14.6 16.8 Z" fill="#475569" stroke="${INK}" stroke-width="1.3" stroke-linejoin="round"/>
+     <path d="M9.6 16.8 H12.8 L11.8 22.8 H8.4 Z" fill="#334155" stroke="${INK}" stroke-width="1.2" stroke-linejoin="round"/>
+     <path d="M18 10.8 H23 V15.8 H18 Z" fill="#475569" stroke="${INK}" stroke-width="1.2"/>
+     <rect x="22.6" y="10" width="8.8" height="5.8" rx="1.7" fill="#1f2937" stroke="${INK}" stroke-width="1.3"/>
+     <path d="M24.4 11.8 H29.6" stroke="#64748b" stroke-width="1.2"/>
+     <path d="M7.4 10 H18.4 V17 H7.4 Z" fill="url(#bf)" stroke="${INK}" stroke-width="1.4"/>
+     <path d="M9.4 10 V7.4 H15.4 V10" stroke="${INK}" stroke-width="1.6" fill="none"/><path d="M9.6 12.4 H16" stroke="#a9b8cc" stroke-width="1.2"/>`,
+    vertical('bf', [0, '#5d7492'], [1, '#2a3a50']),
+  ),
+  scout: svg(
+    `<path d="M0.9 13.8 L8.4 11.8 H18.4 V15.4 H11.2 L5.2 20.2 H0.9 Z" fill="#a8743a" stroke="${INK}" stroke-width="1.4" stroke-linejoin="round"/>
+     <path d="M12.4 15.4 H15.6 V18.8 H12.4 Z" fill="#334155" stroke="${INK}" stroke-width="1.2"/>
+     <path d="M9.4 10.4 H19.2 V13.2 H9.4 Z" fill="url(#bg)" stroke="${INK}" stroke-width="1.2"/>
+     <path d="M19.2 11 H31 V12.7 H19.2 Z" fill="#64748b" stroke="${INK}" stroke-width="1"/>
+     <path d="M11.6 9 V10.6 M16.8 9 V10.6" stroke="${INK}" stroke-width="1.8"/>
+     <rect x="8.4" y="5.6" width="12" height="3.8" rx="1.2" fill="#334155" stroke="${INK}" stroke-width="1.2"/>
+     <path d="M19.2 6.4 V8.6" stroke="#7dd3fc" stroke-width="1.4"/><path d="M13.4 13.4 L11.8 16" stroke="#cbd5e1" stroke-width="1.4"/>`,
+    vertical('bg', [0, '#a8b3c4'], [1, '#56657a']),
+  ),
+  autosniper: svg(
+    `<path d="M24.4 15.6 L22 23.2 M24.4 15.6 L27 23.2" stroke="${INK}" stroke-width="2" stroke-linecap="round"/>
+     <path d="M0.9 11 H7.8 V17 H5.8 L4 21.2 H0.9 Z" fill="#475569" stroke="${INK}" stroke-width="1.4" stroke-linejoin="round"/>
+     <path d="M14.4 17 H19.6 L20.4 24.8 H15.2 Z" fill="#334155" stroke="${INK}" stroke-width="1.3" stroke-linejoin="round"/>
+     <path d="M9 17 H12.4 L11.4 23.4 H7.8 Z" fill="#334155" stroke="${INK}" stroke-width="1.3" stroke-linejoin="round"/>
+     <path d="M20.6 11.6 H26.8 V15.8 H20.6 Z" fill="#8f7d50" stroke="${INK}" stroke-width="1.2"/>
+     <path d="M26.8 12.4 H31.2 V14.8 H26.8 Z" fill="#475569" stroke="${INK}" stroke-width="1"/>
+     <path d="M7 10.8 H21 V17.2 H7 Z" fill="url(#bh)" stroke="${INK}" stroke-width="1.4"/>
+     <path d="M11.4 9.2 V11 M18.4 9.2 V11" stroke="${INK}" stroke-width="2"/>
+     <path d="M7.8 5 H10.8 L12 5.8 H18 L19.4 4.4 H22.8 V9.8 H19.4 L18 8.4 H12 L10.8 9.2 H7.8 Z" fill="#334155" stroke="${INK}" stroke-width="1.2" stroke-linejoin="round"/>
+     <path d="M21.7 5.4 V8.8" stroke="#7dd3fc" stroke-width="1.5"/>`,
+    vertical('bh', [0, '#c2ad78'], [1, '#7d6a3c']),
+  ),
   firebomb: svg(
     `<g transform="rotate(-10 16 16)">
        <circle cx="9.4" cy="6" r="2.9" fill="none" stroke="#facc15" stroke-width="1.8"/>
@@ -252,15 +347,14 @@ export const HOT_BOMB = SPRITES.bomb
 export const ICONS: SpriteName[] = [];
 for (const [id, index] of Object.entries(WEAPON)) ICONS[index] = id as SpriteName;
 ICONS[ITEM_FLAME] = 'flame';
-Object.assign(ICONS, {
-  [RIFLE]: 'rifle', [FRAG]: 'frag', [SMOKE]: 'smoke', [KIT]: 'kit', [REVOLVER]: 'revolver', [SMG]: 'smg', [SHOTGUN]: 'shotgun', [SNIPER]: 'sniper',
-  [MACHINE_GUN]: 'machinegun', [FIREBOMB]: 'firebomb',
-});
+Object.assign(ICONS, Object.fromEntries(Object.entries(GUNS).map(([kind, { cause }]) => [kind, cause])), { [FRAG]: 'frag', [SMOKE]: 'smoke', [KIT]: 'kit', [FIREBOMB]: 'firebomb' });
 
 /** What somebody was killed with. */
 export const iconOf = (cause: Exclude<DeathCause, 'left'>): SpriteName => (cause === 'air' ? 'airstrike' : cause === 'fire' ? 'firebomb' : cause);
 
 export const spriteUrl = (name: SpriteName) => dataUrl(SPRITES[name]);
+/** The same without the empty space above and below a long gun, so that there is more of it in a wide place. */
+export const wideUrl = (name: SpriteName) => dataUrl(SPRITES[name].replace(FRAME, 'viewBox="0 4.4 32 23.6" width="64" height="47.2"'));
 
 const ANGLES: Record<Dir, number> = { 0: 90, 1: -90, 2: 90, 3: 180, 4: 0 };
 export const angleOf = (dir: Dir) => ANGLES[dir];

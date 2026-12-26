@@ -314,6 +314,10 @@ export class Link<In, Out> {
     this.road.sendFast(data);
   }
 
+  sendVoice(data: ArrayBuffer) {
+    if (this.road?.ready) this.road.sendVoice(data);
+  }
+
   private end(why: CloseReason) {
     if (this.closed) return;
     const { opened } = this;

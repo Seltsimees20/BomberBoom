@@ -10,7 +10,7 @@
 import { BOMB_FUSE, DT, SAFE_TICKS, TPS } from '../game/constants';
 import { buyTime, shotSpeed, strikeSpeed } from '../game/engine';
 import type { LiveRules } from '../game/modes';
-import { HALF, SPEED, WARES, canReturn, castRay, gridOf, gunOffer, isCaught, jobOf, rangeOf, refusal, stepSoldier } from '../game/plant';
+import { GUNS, HALF, SPEED, WARES, canReturn, castRay, gridOf, gunOffer, isCaught, isInstant, jobOf, rangeOf, refusal, stepSoldier } from '../game/plant';
 import { bombOn, collect, offerFor, offered, stepPlayer, strikePosition, takeItem, type Actions, type Arena } from '../game/player';
 import { backAfter, canHurt, isAwaited, teamsLeft } from '../game/teams';
 import {
@@ -98,6 +98,8 @@ interface OwnState {
 }
 
 const CLOCK_WINDOW = 3 * TPS;
+/** The bang of every gun whose bullet does not take any time to get there. */
+const INSTANT_SOUNDS = Object.values(GUNS).flatMap((gun) => (gun.isInstant ? [gun.sound] : []));
 
 export interface GuestOptions {
   round: number;
@@ -240,6 +242,11 @@ export class GuestSession implements Session {
       this.shots.set(id, { id: fresh?.id ?? id, kind, x, y, dir, owner, t0: tick, ...this.aimed(x, y, angle, weapon) });
     } else if (e[0] === 'shot-') {
       this.shots.delete(e[1]);
+    } else if (e[0] === 'ray') {
+      // Your own ones were there when you fired. For the others, the bang has to come together with that.
+      if (!this.isMine(e[1])) this.options.onEvent(e);
+    } else if (e[0] === 'sfx' && INSTANT_SOUNDS.includes(e[1])) {
+      if (!this.isMine(e[2])) this.options.onEvent(e);
     } else if (e[0] === 'die' && this.isMine(e[1])) {
       this.die(e);
     } else if (e[0] === 'spawn' && this.isMine(e[1])) {
@@ -352,7 +359,13 @@ export class GuestSession implements Session {
         arena.bombs.push(ghost);
       },
       shot: (kind, x, y, dir, angle) => {
-        if (first) this.freshShots.push({ id: --this.lastFresh, kind, x, y, dir, owner: p.slot, t0: this.now(keys.seq), ...this.aimed(x, y, angle, p.weapon) });
+        if (!first) return;
+        const aimed = this.aimed(x, y, angle, p.weapon);
+        if (aimed.range !== undefined && isInstant(p.weapon)) {
+          // Up to the next wall. Whoever stands in between is up to the renderer.
+          return this.options.onEvent(['ray', p.slot, x, y, x + Math.cos(angle!) * aimed.range, y + Math.sin(angle!) * aimed.range, p.weapon]);
+        }
+        this.freshShots.push({ id: --this.lastFresh, kind, x, y, dir, owner: p.slot, t0: this.now(keys.seq), ...aimed });
       },
       warp: (x0, y0, x1, y1) => first && this.options.onEvent(['warp', p.slot, x0, y0, x1, y1]),
       take: () => {

@@ -2,15 +2,16 @@
 // connection with delay, jitter and packet loss, and checks that everybody sees the same game.
 
 import { describe, expect, it } from 'vitest';
+import { Gate, WORKLET } from '../src/audio/audio';
 import { Bot, recruit } from '../src/game/bots';
 import { DEFAULT_ORDER, ITEM_FLAME, TPS, WEAPON, WEAPONS } from '../src/game/constants';
 import { MAPS } from '../src/game/maps';
 import type { LiveRules } from '../src/game/modes';
-import { COUNTER, GRENADES, KIT, MACHINE_GUN, MOST, REVOLVER, RIFLE, SHOTGUN, SMG, SNIPER, TERRORISTS, WARES, richOutfit } from '../src/game/plant';
+import { BURST_PISTOL, COUNTER, GRENADES, GUNS, KIT, MAIN_SLOT, MOST, PISTOLS, PISTOL_SLOT, REVOLVER, RIFLE, SHOTGUN, SNIPER, TERRORISTS, WARES, richOutfit, slotOf as armSlotOf } from '../src/game/plant';
 import { trade } from '../src/game/shop';
 import { BIG_MAPS, Zone, zoneAt } from '../src/game/sites';
 import { BTN_FIRE, BTN_FREE, BTN_LOOK_AHEAD, BTN_NEXT, BTN_PACE, BTN_SECOND, BTN_STEP, BTN_TAKE, FLOOR, ShotKind, StrikeKind, USUAL, WALL, brick, btnElse, btnLook, btnTile, btnWeapon, columnOf, isBorder, packOrders, readOrders, rowOf, tileAt, type Dir, type GameEvent, type Item, type Orders, type Player, type World } from '../src/game/types';
-import { decodeKeys, decodeSnapshot, encodeKeys, encodeSnapshot } from '../src/net/packets';
+import { VOICE_PIECE, VOICE_RATE, VoicePacker, decodeKeys, decodeSnapshot, encodeKeys, encodeSnapshot, isVoice, signVoice, speakerOf, unpackVoice } from '../src/net/packets';
 import { GuestSession } from '../src/play/guest';
 import { HostSession } from '../src/play/host';
 import type { FromHost } from '../src/play/messages';
@@ -1090,14 +1091,15 @@ describe('bomb plant mode', () => {
       table.play(1);
       // All of them close together, with everything there is.
       const middle = places(w).filter(({ x, y }) => Math.abs(x - 42) < 10 && Math.abs(y - 28) < 8);
+      const mains = Object.keys(GUNS).map(Number).filter((kind) => armSlotOf(kind) === MAIN_SLOT);
       w.players.forEach((p, slot) => {
         const { x, y } = middle[(slot * 37) % middle.length];
         put(w, slot, x, y);
         for (const { item } of WARES) if (item !== KIT) p.ammo[item] = 3;
-        const gun = [RIFLE, WEAPON.rocket, SMG, SHOTGUN, MACHINE_GUN, SNIPER][slot % 6];
-        p.loadout = [WEAPON.bomb, gun, slot % 2 ? REVOLVER : WEAPON.gun, GRENADES[slot % 4], WEAPON.satchel];
+        const [gun, pistol] = [mains[(slot + 8 * big) % mains.length], PISTOLS[(slot + 3 * big) % PISTOLS.length]];
+        p.loadout = [WEAPON.bomb, gun, pistol, GRENADES[slot % 4], WEAPON.satchel];
         p.weapon = p.loadout[slot % 4 === 3 ? 3 : 1]!;
-        for (const kind of [gun, REVOLVER, WEAPON.gun]) p.ammo[kind] = MOST[kind];
+        for (const kind of [gun, pistol, WEAPON.gun]) p.ammo[kind] = MOST[kind];
       });
       for (const [ex, ey] of [[42, 28], [37, 26]]) w.strikes.push({ id: w.nextId++, kind: StrikeKind.Fire, sx: ex, sy: ey, ex, ey, owner: 7, t0: w.tick, t1: w.tick + 9 });
       let next = w.tick + 200;
@@ -1115,8 +1117,7 @@ describe('bomb plant mode', () => {
       table.play(8);
       const seen = new Set(table.hostEvents.map((e) => e[0]));
       for (const type of ['shot', 'hurt', 'blast', 'item-', 'smoke', 'fire', 'flash', 'tile', 'die'] as const) expect([...seen], type).toContain(type);
-      const guns = new Set(table.hostEvents.flatMap((e) => (e[0] === 'shot' ? [e[8]] : [])));
-      expect([WEAPON.gun, REVOLVER, SMG, SHOTGUN, MACHINE_GUN, SNIPER].filter((gun) => guns.has(gun)).length).toBeGreaterThan(3); // and a rifle, and rockets
+      expect(new Set(table.hostEvents.flatMap((e) => (e[0] === 'shot' ? [e[8]] : e[0] === 'ray' ? [e[6]] : []))).size).toBeGreaterThan(7); // of all kinds of guns
       for (const g of table.guests) {
         const s = g as any;
         expect([...s.tiles]).toEqual([...w.tiles]);
@@ -1191,6 +1192,50 @@ describe('bomb plant mode', () => {
     expect(hits / shots).toBeGreaterThan(name.startsWith('awful') ? 0.3 : 0.8);
   });
 
+  it.each(Object.entries(NETWORKS))('the sniper rifle hits what a guest aims at, and everybody sees that once: %s', (name, net) => {
+    let fired = 0;
+    let isOver = false;
+    const table = new Table(3, net, (slot) => () => {
+      const t = table.now;
+      if (slot === 0) return packOrders({ ...STILL, move: Math.floor(t / 1400) % 2 ? Math.PI / 2 : -Math.PI / 2 }); // up and down
+      if (slot === 2) return packOrders(STILL);
+      const frame = table.guests[0].frame(t);
+      const [target, me] = frame.players;
+      const isTime = frame.tick > 30 && t - fired > 1500 && !isOver;
+      if (isTime) fired = t;
+      return packOrders({ ...STILL, aim: Math.atan2(target.y - me.y, target.x - me.x), fire: isTime }); // straight at them
+    }, { big: 0, teams: 2 });
+    const { world: w } = table.host;
+    table.play(FREEZE);
+    for (let i = 0; i < w.tiles.length; i++) if (!isBorder(w, columnOf(w, i), rowOf(w, i))) w.tiles[i] = FLOOR;
+    for (const guest of table.guests as any[]) guest.tiles.set(w.tiles);
+    const [, me] = w.players;
+    Object.assign(me, { loadout: me.loadout.with(1, SNIPER), weapon: SNIPER });
+    put(w, 0, 60, 28);
+    put(w, 1, 20, 28);
+    put(w, 2, 20, 50);
+    table.play(24, () => {
+      Object.assign(w.players[0].soldier!, { health: 1000 });
+      me.ammo[SNIPER] = 9;
+    });
+    isOver = true;
+    table.play(1);
+    const rays = (events: GameEvent[]) => events.flatMap((e) => (e[0] === 'ray' ? [e] : []));
+    const shots = rays(table.hostEvents).length;
+    const hits = table.hostEvents.filter((e) => e[0] === 'hurt' && e[1] === 0).length;
+    console.log(`${hits} of ${shots} shots at a running player 40 tiles away hit`);
+    expect(shots).toBeGreaterThan(12);
+    // Nobody is put back by more than a quarter of a second. With a very bad connection that is not enough here.
+    if (!name.startsWith('awful')) expect(hits / shots).toBeGreaterThan(0.9);
+    // Their own ones come from the prediction, the others get them from the host. The bang is there just as often.
+    for (const events of table.guestEvents) {
+      expect(rays(events)).toHaveLength(shots);
+      expect(events.filter((e) => e[0] === 'sfx' && e[1] === 'shootSniper')).toHaveLength(shots);
+    }
+    expect(rays(table.guestEvents[1])).toEqual(rays(table.hostEvents));
+    expect(new Set(table.guestEvents.flatMap(rays).map((e) => e[6]))).toEqual(new Set([SNIPER]));
+  });
+
   it.each(Object.entries(NETWORKS))('a guest sees their own seven bullets from a shotgun at once, and each of them only once: %s', (_, net) => {
     let isFiring = false;
     const table = new Table(2, net, (slot) => () => packOrders({ ...STILL, fire: slot === 1 && isFiring }), { big: 0, teams: 2 });
@@ -1225,6 +1270,34 @@ describe('bomb plant mode', () => {
     expect(ids.size).toBe(7);
     expect(first).toBeLessThan(80); // without waiting for the host
     expect([counts.at(-1), p.ammo[SHOTGUN], guest.hud().players[1].ammo[SHOTGUN]]).toEqual([0, 4, 4]);
+  });
+
+  it.each(Object.entries(NETWORKS))('one press of the burst pistol: a guest sees their own three bullets once each, and the host counts them too: %s', (_, net) => {
+    let isFiring = false;
+    const table = new Table(2, net, (slot) => () => packOrders({ ...STILL, fire: slot === 1 && isFiring }), { big: 0, teams: 2 });
+    const { world: w } = table.host;
+    table.play(FREEZE + 1);
+    for (let i = 0; i < w.tiles.length; i++) if (!isBorder(w, columnOf(w, i), rowOf(w, i))) w.tiles[i] = FLOOR;
+    const [guest] = table.guests;
+    (guest as any).tiles.set(w.tiles);
+    put(w, 0, 20, 50);
+    put(w, 1, 30, 30);
+    const p = w.players[1];
+    p.loadout = p.loadout.with(PISTOL_SLOT, BURST_PISTOL);
+    Object.assign(p, { weapon: BURST_PISTOL });
+    p.ammo[BURST_PISTOL] = 36;
+    table.play(1);
+    const before = table.guestEvents[0].length;
+    const pressed = table.now;
+    isFiring = true;
+    const ids = new Set<number>();
+    table.play(1.6, () => {
+      if (table.now > pressed + 40) isFiring = false;
+      for (const s of guest.frame(table.now).shots) ids.add(s.id);
+    });
+    expect(ids.size).toBe(3);
+    expect(table.guestEvents[0].slice(before).filter((e) => e[0] === 'sfx' && e[1] === GUNS[BURST_PISTOL].sound)).toHaveLength(3);
+    expect([p.ammo[BURST_PISTOL], guest.hud().players[1].ammo[BURST_PISTOL]]).toEqual([33, 33]);
   });
 
   it('a guest gives back what they have just bought', () => {
@@ -1355,5 +1428,165 @@ describe('bomb plant mode', () => {
     expect(frame.players.map(({ x, y }) => [x, y])).toEqual(w.players.map((p) => [expect.closeTo(p.x, 0), expect.closeTo(p.y, 0)]));
     expect(late.hud().plant!.site).toBe('B');
     expect([late.hud().players.some((p) => p.mine), frame.width, frame.height]).toEqual([false, 84, 56]);
+  });
+});
+
+// --- Voice chat ----------------------------------------------------------------------
+
+/** Runs what runs next to the page in a browser, at a computer whose sound has so many samples in a second. */
+function besideThePage(sampleRate: number) {
+  class Beside {
+    sent: unknown[] = [];
+    port = { onmessage: (_: { data: unknown }) => {}, postMessage: (data: Float32Array) => void this.sent.push(data.slice()) };
+  }
+  interface Worker extends Beside {
+    process(inputs: Float32Array[][], outputs: Float32Array[][]): boolean;
+    /** Of the one that plays. */
+    wanted: number;
+  }
+  const kinds: Record<string, new () => Worker> = {};
+  new Function('AudioWorkletProcessor', 'registerProcessor', 'sampleRate', WORKLET)(Beside, (name: string, kind: new () => Worker) => (kinds[name] = kind), sampleRate);
+  return { ear: new kinds.ear(), mouth: new kinds.mouth(), blocks: (seconds: number) => Math.round((seconds * sampleRate) / 128) };
+}
+
+const strength = (samples: ArrayLike<number>) => Math.sqrt(Array.from(samples).reduce((sum, v) => sum + v * v, 0) / samples.length);
+/** Something like a vowel, which goes up and down. */
+const vowel = (t: number) => [1, 2, 3, 5, 9, 14].reduce((sum, n) => sum + Math.sin(2 * Math.PI * n * (140 * t + 1.5 * Math.sin(4 * t))) / (n + 3), 0) * 0.35;
+
+/** Somebody talks for so long at one computer, and what comes out of the speakers at another one. `trip` tells how many seconds
+ *  each piece takes, and null means that it gets lost. */
+function call(seconds: number, trip: (n: number) => number | null, rates = [48_000, 48_000], voice = vowel) {
+  const [here, there] = rates.map(besideThePage);
+  const packer = new VoicePacker();
+  const post: { at: number; data: ArrayBuffer }[] = [];
+  let n = 0;
+  for (let block = 0; block < here.blocks(seconds); block++) {
+    const start = (block * 128) / rates[0];
+    here.ear.process([[Float32Array.from({ length: 128 }, (_, i) => voice(start + i / rates[0]))]], []);
+    for (const samples of here.ear.sent.splice(0) as Float32Array[]) {
+      const takes = trip(n++);
+      const isLast = n === Math.floor(seconds / 0.04);
+      const data = packer.pack(samples, isLast);
+      if (takes !== null) post.push({ at: start + 128 / rates[0] + takes, data });
+    }
+  }
+  post.sort((a, b) => a.at - b.at);
+  const heard: number[] = [];
+  for (let block = 0; block < there.blocks(seconds + 1); block++) {
+    while (post[0]?.at <= (block * 128) / rates[1]) there.mouth.port.onmessage({ data: unpackVoice(post.shift()!.data) });
+    const out = new Float32Array(128);
+    there.mouth.process([], [[out]]);
+    heard.push(...out);
+  }
+  const loud = Array.from({ length: Math.floor(heard.length / rates[1] / 0.01) }, (_, i) => strength(heard.slice(Math.round(i * 0.01 * rates[1]), Math.round((i + 1) * 0.01 * rates[1]))));
+  const first = loud.findIndex((v) => v > 0.02);
+  const last = loud.findLastIndex((v) => v > 0.02);
+  return { heard, loud, begins: first / 100, ends: (last + 1) / 100, gaps: loud.slice(first + 2, last - 1).filter((v) => v < 0.02).length, wanted: there.mouth.wanted };
+}
+
+/** How much of a voice arrives the way it was said, in decibels, if it is played `delay` seconds later. */
+function likeness(heard: number[], rate: number, from: number, to: number, voice = vowel) {
+  let best = -Infinity;
+  for (let delay = 0.02; delay < 0.3; delay += 1 / rate) {
+    if (Math.abs(voice(from) - heard[Math.round((from + delay) * rate)]) > 0.08) continue; // saves most of the work
+    let [sound, off] = [0, 0];
+    for (let i = Math.round(from * rate); i < to * rate; i += 7) {
+      const said = voice(i / rate);
+      sound += said ** 2;
+      off += (said - heard[i + Math.round(delay * rate)]) ** 2;
+      if (i > (from + 0.05) * rate && off > sound) break;
+    }
+    best = Math.max(best, 10 * Math.log10(sound / off));
+  }
+  return best;
+}
+
+describe('voice chat', () => {
+  const tone = (t: number) => 0.4 * Math.sin(2 * Math.PI * 440 * t);
+
+  it('a piece of voice says whose it is, and does not need the one before it', () => {
+    const packer = new VoicePacker();
+    const said = (n: number) => Float32Array.from({ length: VOICE_PIECE }, (_, i) => vowel((n * VOICE_PIECE + i) / VOICE_RATE));
+    const pieces = Array.from({ length: 20 }, (_, n) => packer.pack(said(n), n === 19));
+    signVoice(pieces[12], 5);
+    expect(pieces.every(isVoice)).toBe(true);
+    expect(pieces[0].byteLength).toBeLessThan(330);
+    expect(speakerOf(pieces[12])).toBe(5);
+    const { from, n, isLast, samples } = unpackVoice(pieces[12]);
+    expect({ from, n, isLast }).toEqual({ from: 5, n: 12, isLast: false });
+    expect(unpackVoice(pieces[19]).isLast).toBe(true);
+    const off = samples.map((v, i) => v - said(12)[i]);
+    expect(20 * Math.log10(strength(said(12)) / strength(off))).toBeGreaterThan(20);
+    // Whatever somebody sends instead does no harm.
+    expect(isVoice(new ArrayBuffer(3))).toBe(false);
+    expect(isVoice(new ArrayBuffer(328))).toBe(false);
+    const nonsense = Uint8Array.from({ length: 328 }, (_, i) => (i === 0 ? 3 : (i * 97) & 255)).buffer;
+    expect(unpackVoice(nonsense).samples.every((v) => Math.abs(v) <= 1.03)).toBe(true);
+  });
+
+  it.each([[48_000, 48_000], [44_100, 48_000], [16_000, 44_100], [96_000, 48_000], [8000, 48_000]])('arrives as it was said, from %i to %i samples a second', (from, to) => {
+    const { heard, begins, ends, gaps } = call(2, () => 0.03, [from, to]);
+    expect(begins).toBeLessThan(0.2);
+    expect(ends - begins).toBeCloseTo(2, 1);
+    expect(gaps).toBe(0);
+    expect(likeness(heard, to, 0.8, 1.2)).toBeGreaterThan(14);
+  });
+
+  it('what is too high for it becomes silent, and does not turn into something else', () => {
+    const { ear, blocks } = besideThePage(48_000);
+    for (const [pitch, most] of [[10_000, 0.06], [13_000, 0.02], [3000, 1]]) {
+      ear.sent = [];
+      for (let block = 0; block < blocks(0.5); block++) {
+        ear.process([[Float32Array.from({ length: 128 }, (_, i) => Math.sin((2 * Math.PI * pitch * (block * 128 + i)) / 48_000))]], []);
+      }
+      expect(strength(ear.sent.at(-1) as Float32Array) / Math.SQRT1_2, `${pitch} Hz`).toBeLessThan(most * 1.02);
+      if (most === 1) expect(strength(ear.sent.at(-1) as Float32Array)).toBeGreaterThan(0.65);
+    }
+  });
+
+  it('nobody hears a gap when pieces get lost, or come late and in the wrong order', () => {
+    const lossy = call(6, (n) => (n % 11 === 7 ? null : 0.04));
+    expect(lossy.gaps).toBe(0);
+    expect(lossy.ends - lossy.begins).toBeCloseTo(6, 1);
+    // Now and then there is a hiccup. Next time it waits a little longer before it begins.
+    const shaky = call(12, (n) => 0.04 + 0.05 * ((n * 7919) % 13) / 13 + (n % 40 === 39 ? 0.09 : 0));
+    expect(shaky.gaps).toBe(0);
+    expect(shaky.wanted).toBe(4);
+    expect(call(12, () => 0.04).wanted).toBe(2);
+  });
+
+  it('it never falls behind for long, and stops when somebody has stopped', () => {
+    // For a second nothing gets through, and then everything at once.
+    const { loud, ends } = call(6, (n) => (n >= 50 && n < 75 ? 0.04 + (75 - n) * 0.04 : 0.04));
+    expect(ends).toBeLessThan(6.7);
+    expect(loud.slice(-20).every((v) => v < 0.001)).toBe(true);
+    // The one that says that it was the last one gets lost.
+    const cut = call(2, (n) => (n > 47 ? null : 0.04));
+    expect(cut.loud.slice(-30).every((v) => v < 0.001)).toBe(true);
+    expect(cut.ends).toBeLessThan(2.3);
+  });
+
+  it('there is no click when a voice begins, is cut, or ends', () => {
+    const jumps = (heard: number[]) => heard.reduce((most, v, i) => Math.max(most, i > 1 ? Math.abs(v - 2 * heard[i - 1] + heard[i - 2]) : 0), 0);
+    const usual = jumps(call(1, () => 0.04, undefined, tone).heard.slice(20_000, 40_000));
+    for (const { heard } of [call(1, () => 0.04, undefined, tone), call(1, (n) => (n % 6 === 3 ? null : 0.04), undefined, tone)]) expect(jumps(heard)).toBeLessThan(usual + 0.02);
+  });
+
+  it('opens when somebody speaks, and not for a fan', () => {
+    const gate = new Gate();
+    let seed = 9;
+    const noise = () => (seed = (seed * 16_807) % 2_147_483_647) / 2_147_483_647;
+    const piece = (loud: number) => Float32Array.from({ length: VOICE_PIECE }, () => loud * (2 * noise() - 1) * 1.73);
+    const open = (seconds: number, loud: number) => Array.from({ length: Math.round(seconds / 0.04) }, () => gate.isOpen(piece(loud)));
+    expect(open(3, 0.001)).not.toContain(true);
+    expect(open(0.2, 0.05)).not.toContain(false); // from the first moment on
+    const after = open(2, 0.001);
+    expect([after.indexOf(false), after.lastIndexOf(true)]).toEqual([9, 8]); // 0.36 seconds later it is closed
+    // A fan is switched on. After a while it does not count any more, but a voice does.
+    expect(open(12, 0.012).slice(-100)).not.toContain(true);
+    expect(open(0.2, 0.05)).not.toContain(false);
+    // Somebody who talks for a minute, with short pauses between the words, is never cut off.
+    open(1, 0.001);
+    expect(Array.from({ length: 100 }, () => [open(0.48, 0.06), open(0.12, 0.003)]).flat(2)).not.toContain(false);
   });
 });

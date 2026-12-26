@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { addressesOf } from '../src/audio/audio';
+import { OWN_SHOTS, addressesOf, soundOf } from '../src/audio/audio';
+import { GUNSHOTS, gunshot } from '../src/audio/effects';
+import type { SfxName } from '../src/audio/names';
 import { DEFAULT_CONTROLS, allSlots, isOrder, keyAt, readControls, readSettings, rebind, settings } from '../src/app/settings';
 import { DEFAULT_ORDER, INFINITE, WEAPON, WEAPONS } from '../src/game/constants';
+import { GUNS } from '../src/game/plant';
 import { BIG_MAPS } from '../src/game/sites';
 import { BTN_FIRE, BTN_FREE, BTN_LOOK_AHEAD, BTN_NEXT, BTN_PACE, BTN_PREV, BTN_SECOND, BTN_STEP, BTN_TAKE, btnElse, btnLook, btnTile, btnWeapon, DX, DY } from '../src/game/types';
 import { DEFAULT_PAD, PAD_ACTIONS } from '../src/input/gamepad';
@@ -540,6 +543,19 @@ describe('settings', () => {
     expect(readControls({ ...DEFAULT_CONTROLS, players: later }).players[0]).toEqual(later[0]);
   });
 
+  it('gives V to talking, unless it does something else already', () => {
+    const { talk, ...before } = DEFAULT_CONTROLS;
+    expect(talk).toBe('KeyV');
+    expect(readControls(before)).toEqual(DEFAULT_CONTROLS);
+    expect(readControls({ ...before, weapons: ['KeyV', ...before.weapons.slice(1)] })).toMatchObject({ talk: '', weapons: ['KeyV', ...before.weapons.slice(1)] });
+    expect(readControls({ ...DEFAULT_CONTROLS, talk: 'KeyT' }).talk).toBe('KeyT');
+    expect(readControls({ ...DEFAULT_CONTROLS, talk: '' }).talk).toBe(''); // somebody wants no key for it
+    // Voices are loud enough at first, and everybody in a room hears everybody.
+    expect(readSettings({})).toMatchObject({ voices: 0.8, voice: 'all' });
+    expect(readSettings({ voices: 0.3, voice: 'team' })).toMatchObject({ voices: 0.3, voice: 'team' });
+    expect(readSettings({ voices: 7, voice: 'nobody' } as never)).toMatchObject({ voices: 0.8, voice: 'all' });
+  });
+
   it('understands what earlier versions have saved', () => {
     const fresh = readSettings({});
     expect(fresh.orders).toEqual(Array(4).fill(DEFAULT_ORDER));
@@ -596,6 +612,7 @@ describe('settings', () => {
     const online = 'https://bomberboom.pages.dev/assets/defused-B3xQ.mp3';
     const found = addressesOf({ './Planted.WAV': '/src/audio/Planted.WAV', './defused.mp3': online, './planting.ogg': 'data:audio/ogg;base64,T2dnUw==' });
     expect(found).toEqual({ planted: expect.stringMatching(/^file:.*Planted\.WAV$/), defused: online, planting: 'data:audio/ogg;base64,T2dnUw==' });
+    expect(addressesOf({ './Sniper.mp3': online })).toEqual({ sniper: online });
   });
 
   it('remember bomb plant mode, and put right whatever makes no sense', () => {
@@ -670,5 +687,67 @@ describe('usernames', () => {
     expect(addressOf('MARTIN')).toBe(addressOf('martin'));
     expect(addressOf('Jüri')).toMatch(/^[A-Za-z0-9]+(?:[ _-][A-Za-z0-9]+)*$/);
     expect(addressOf('Jüri')).not.toBe(addressOf('Juri'));
+  });
+});
+
+describe('the sounds of the guns', () => {
+  const RATE = 24_000;
+  const takesOf = (name: SfxName) => Array.from({ length: GUNSHOTS[name]!.takes }, (_, take) => gunshot(GUNSHOTS[name]!, take, RATE));
+  const loudestOf = (samples: Float32Array) => samples.reduce((most, v) => Math.max(most, Math.abs(v)), 0);
+  /** After so many seconds it is never again louder than a part of its loudest moment. */
+  const lasts = (samples: Float32Array, part: number) => {
+    const least = part * loudestOf(samples);
+    return samples.findLastIndex((v) => Math.abs(v) > least) / RATE;
+  };
+  const names = Object.keys(GUNSHOTS) as SfxName[];
+
+  it('there is one for every gun, and somebody can have a file of their own for each', () => {
+    const fired = [...Object.values(GUNS).map((gun) => gun!.sound), 'shootRocket'];
+    expect([...new Set(fired)].sort()).toEqual([...names].sort());
+    expect(OWN_SHOTS.map(soundOf).sort()).toEqual([...names].sort());
+  });
+
+  it.each(names)('%s begins at once, ends in silence and is as loud as it should be', (name) => {
+    const gun = GUNSHOTS[name]!;
+    for (const [left, right] of takesOf(name)) {
+      expect([left.length, right.length]).toEqual(Array(2).fill(Math.round(gun.length * RATE)));
+      expect([...left, ...right].every(Number.isFinite)).toBe(true);
+      expect(Math.max(loudestOf(left), loudestOf(right))).toBeCloseTo(gun.volume, 3);
+      for (const side of [left, right]) {
+        const loud = loudestOf(side);
+        expect(side.findIndex((v) => Math.abs(v) > 0.3 * loud) / RATE).toBeLessThan(0.004);
+        expect(loudestOf(side.slice(-RATE / 200))).toBeLessThan(0.01 * loud);
+      }
+    }
+  });
+
+  it('begins with the sharpest moment and falls from there, only the rocket takes longer', () => {
+    const level = (samples: Float32Array, from: number, to: number) => {
+      const part = samples.slice(from * RATE, to * RATE);
+      return 10 * Math.log10(part.reduce((sum, v) => sum + v * v, 0) / part.length);
+    };
+    for (const name of names) {
+      if (name === 'shootRocket') continue;
+      const [[left]] = takesOf(name);
+      const start = level(left, 0, 0.01);
+      expect(level(left, 0.02, 0.04), name).toBeLessThan(start - 1.5);
+      expect(level(left, 0.06, 0.1), name).toBeLessThan(start - 5);
+    }
+  });
+
+  it('no two shots are the same, but they are the same on every computer', () => {
+    for (const name of names) {
+      const gun = GUNSHOTS[name]!;
+      const [one, other] = takesOf(name);
+      expect(gun.takes).toBeGreaterThan(1);
+      expect(one[0].some((v, i) => Math.abs(v - other[0][i]) > 0.1 * gun.volume)).toBe(true);
+      expect(gunshot(gun, 0, RATE)).toEqual(one);
+    }
+  });
+
+  it('the sniper rifle rolls on for much longer than the pistol, and the submachine gun is the shortest', () => {
+    const [sniper, pistol, smg] = (['shootSniper', 'shootGun', 'shootSmg'] as const).map((name) => lasts(takesOf(name)[0][0], 0.03));
+    expect(sniper).toBeGreaterThan(1.5 * pistol);
+    expect(smg).toBeLessThan(pistol);
   });
 });

@@ -3,7 +3,7 @@
 import { DT, TPS } from '../game/constants';
 import { buyItem, buyTime, changeLoadout, changeRules, createWorld, removePlayer, sellItem, shotSpeed, stepWorld, strikeSpeed, type GameOptions, type Seat } from '../game/engine';
 import type { LiveRules, Rules } from '../game/modes';
-import { FREEZE_TICKS, REST_TICKS, SPEED, WARES, canReturn, gunOffer, jobOf, refusal } from '../game/plant';
+import { FREEZE_TICKS, REST_TICKS, SPEED, WARES, canReturn, gunOffer, isInstant, jobOf, refusal } from '../game/plant';
 import { offerFor, strikePosition } from '../game/player';
 import { isAwaited } from '../game/teams';
 import { DX, DY, type Ending, type GameEvent, type Point, type TickInput, type World } from '../game/types';
@@ -311,7 +311,7 @@ export class HostSession implements Session {
       items: w.items,
       bombs: w.bombs.map((b) => ({ x: b.x, y: b.y, fuse: b.fuse + 1 - alpha, hot: b.hot, owner: b.owner })),
       charges: w.charges,
-      shots: w.shots.map((s) => {
+      shots: w.shots.filter((s) => !isInstant(s.weapon)).map((s) => {
         if (s.angle !== undefined) {
           const back = Math.min(s.flown ?? 0, (1 - alpha) * SPEED[s.kind]! * DT);
           const { id, kind, dir, angle, weapon } = s;

@@ -7,7 +7,6 @@ import { settings } from '../app/settings';
 import { useStore } from '../app/store';
 import { BACK_TICKS, SAFE_TICKS, TPS, WEAPON, WEAPONS, blocksBefore, pickupOf, type WeaponId } from '../game/constants';
 import { MODES } from '../game/modes';
-import { WARES, armName } from '../game/plant';
 import { SHOTS } from '../game/player';
 import { ABOUT, SHOP } from '../game/shop';
 import { TEAMS } from '../game/teams';
@@ -17,10 +16,10 @@ import { Film, SCENES, type Caption, type Cue, type SceneName } from '../play/sc
 import type { Frame, HudHill } from '../play/session';
 import { sight, sightAlong } from '../play/sight';
 import { Renderer } from '../render/renderer';
-import { ICONS, SPRITES, dataUrl, type SpriteName } from '../render/sprites';
+import { SPRITES, dataUrl, type SpriteName } from '../render/sprites';
 import { HillTimer } from './Game';
 import { Glyph } from './Glyph';
-import { dollars } from './Plant';
+import { PriceList, dollars } from './Plant';
 import { isTouch } from './TouchPad';
 import { Button, Face, Icon, Keys } from './parts';
 
@@ -461,31 +460,30 @@ function BombPlant() {
         <Lesson show="defusing" title="Counter-terrorists">
           <p>If nothing is planted within 1:55, you win. Once it is planted you have to defuse it, even if all terrorists are out.</p>
           <p>Everybody hears when somebody is planting it, when it is planted and when it is defused.</p>
-          <p>The seconds that are left are above the C4.</p>
+          <p>There is no timer for that. The C4 beeps and blinks, and the less time there is, the faster it gets.</p>
         </Lesson>
       </Columns>
-      <Columns className="@3xl:!grid-cols-[1.15fr_1fr]">
-        <Part title="Weapons and prices">
+      <Part title="Weapons and prices">
           <p>You always have a bomb and a pistol, and you can carry a big gun as well. Before every round the buy menu opens, and you can buy until 20 seconds after the start, but only where your side starts. Until then you can also give back what you have just bought, if you have not used it.</p>
-          <ul className="grid gap-x-5 gap-y-1 @md:grid-cols-2">
-            {WARES.map(({ item, price }) => (
-              <li key={item} className="flex items-center gap-2 text-white">
-                <Icon name={ICONS[item]} className="size-5 shrink-0" />
-                <span className="flex-1">{armName(item)}</span>
-                <span className="text-green-400">{dollars(price)}</span>
-              </li>
-            ))}
-          </ul>
-          <p>The pistol takes 4 hits, the rifle 3, and the sniper rifle only one. Every explosion is deadly. Grenades go off half a second after they land. Only counter-terrorists can buy the defuse kit.</p>
-        </Part>
+          <div className="my-2">
+            <PriceList />
+          </div>
+          <p>The pistol takes 4 hits, the rifle 3, and the sniper rifle only one. The bullets of the three sniper rifles are there at once, however far that is. A silenced gun can only be heard from close by. Every explosion is deadly. Grenades go off half a second after they land. Only counter-terrorists can buy the defuse kit.</p>
+      </Part>
+      <Columns>
         <div className="grid gap-4">
           <Part title="Money">
           <p>{`You start with ${dollars(800)}. You get ${dollars(300)} for every kill, and for planting or defusing. Winning a round is ${dollars(3250)} or more, losing one at least ${dollars(1900)}.`}</p>
-          <p>If you survive, you keep your weapons for the next round.</p>
+          <p>If you survive, you keep your weapons for the next round, and they are full again. A gun that you take from somebody else is yours too, until you die.</p>
           </Part>
           <Part title="With bots">
           <p>They buy, plant and defuse on their own. If you have the C4, those on your side go with you.</p>
           </Part>
+          <Part title="The match">
+          <p>The first side with 13 rounds wins the match. After 12 rounds you change sides. The host can make it shorter.</p>
+          </Part>
+        </div>
+        <div className="grid gap-4">
           <Part title="What is different here">
           <p>You can only play it online, and everybody needs a computer of their own. There are six big maps, and the host picks one.</p>
           <p>You move and shoot in every direction, not only in four. Bombs, satchels and the C4 stay exactly where you put them, also between two tiles.</p>
@@ -493,7 +491,6 @@ function BombPlant() {
           <p>
             {isTouch ? 'The arrows change' : <><Keys names={[keyName(controls.weapons[3])]} /> again changes</>} the grenade. <Keys names={[cues.use]} /> takes a gun from the floor, and puts yours down.
           </p>
-          <p>The first side with 13 rounds wins the match. After 12 rounds you change sides. The host can make it shorter.</p>
           </Part>
         </div>
       </Columns>
@@ -583,6 +580,7 @@ function Loadout() {
 }
 
 function Friends() {
+  const key = keyName(useStore(settings).controls.talk);
   return (
     <Columns>
       <Part title="Invite a friend">
@@ -596,6 +594,14 @@ function Friends() {
       <Part title="Rooms">
         <p>Click Rooms on the start page to see all open rooms. Join one, or make your own and wait for others.</p>
         <p>In the lobby, Open room says whether anybody can come in, or only people who you invite.</p>
+      </Part>
+      <Part title="Voice chat">
+        <p>
+          Click the microphone in the lobby or in the game, and the others hear you whenever you speak. A second click switches it off.
+          {!isTouch && key && <> Or leave it off, and hold <Keys names={[key]} /> while you talk.</>} It is always off until you switch it on.
+        </p>
+        <p>A speaker next to a name lights up when they talk. Click it to mute them, only for you. How loud the others are is in the settings, under Sound.</p>
+        <p>Use headphones. Two devices in the same room can start to whistle.</p>
       </Part>
       <Part title="At one computer">
         <p>Up to 4 people can play at the same computer. Click Add player in the lobby. Everybody gets their own keys.</p>
@@ -634,6 +640,9 @@ function Host() {
       </Part>
       <Part title="Limited loadout">
         <p>How many weapons everybody can carry. Switched off, everybody has all of them.</p>
+      </Part>
+      <Part title="Voice chat">
+        <p>All: everybody hears everybody. Team: during a game you only hear your own team. Off: nobody can talk.</p>
       </Part>
       <Part title="In the middle of a game">
         <p>Pause, and click Mode and speeds. Speeds and drops change at once. What everybody starts with changes in the next round.</p>

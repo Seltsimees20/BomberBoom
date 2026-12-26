@@ -71,59 +71,70 @@ const BURSTS: Partial<Record<SfxName, Burst>> = {
   flashbang: { length: 0.45, volume: 0.4, filter: 'highpass', from: 700 },
 };
 
-/** A gunshot or an explosion, in layers that all begin at once. */
-interface Shot {
+/** An explosion, in layers that all begin at once. */
+interface Boom {
   volume: number;
   /** Only what is above so many Hz, for so many seconds. */
   crack: [hz: number, seconds: number, volume: number];
   /** The bang itself. It gets darker while it lasts. */
   bang: [from: number, to: number, seconds: number];
-  /** What is around so many Hz. Without it a gun sounds like a drum with a hiss. */
+  /** What is around so many Hz. Without it, it sounds like a drum with a hiss. */
   bark: [hz: number, seconds: number, volume: number];
   /** What you feel in your stomach. */
   thump: [from: number, to: number, seconds: number, volume: number];
   /** How much the walls close by throw back at once, and what comes from far away after that. */
   slap: number;
   echo: [hz: number, seconds: number, volume: number];
-  /** What the gun does after that, to load the next one. */
-  clicks?: [at: number, hz: number, volume: number][];
 }
 
-const SHOTS: Partial<Record<SfxName, Shot>> = {
-  shootGun: { volume: 0.46, crack: [2600, 0.03, 0.8], bang: [5200, 900, 0.1], bark: [950, 0.07, 3.2], thump: [185, 75, 0.075, 0.55], slap: 0.3, echo: [1100, 0.3, 0.12], clicks: [[0.075, 3200, 0.1], [0.105, 2400, 0.07]] },
-  shootRevolver: { volume: 0.6, crack: [1900, 0.045, 0.9], bang: [4200, 420, 0.2], bark: [700, 0.13, 3.6], thump: [150, 48, 0.15, 0.8], slap: 0.4, echo: [850, 0.7, 0.2], clicks: [[0.29, 2600, 0.08]] },
-  shootSmg: { volume: 0.38, crack: [3000, 0.022, 0.7], bang: [6000, 1300, 0.07], bark: [1250, 0.045, 3], thump: [205, 95, 0.055, 0.45], slap: 0.22, echo: [1300, 0.18, 0.08] },
-  shootRifle: { volume: 0.48, crack: [2100, 0.036, 0.9], bang: [4800, 620, 0.13], bark: [820, 0.09, 3.6], thump: [165, 58, 0.1, 0.7], slap: 0.34, echo: [900, 0.45, 0.16], clicks: [[0.06, 3600, 0.06]] },
-  shootMachineGun: { volume: 0.5, crack: [1700, 0.032, 0.7], bang: [3600, 480, 0.13], bark: [620, 0.1, 3.8], thump: [138, 50, 0.11, 0.8], slap: 0.28, echo: [700, 0.32, 0.14] },
-  // With the pump, and with the bolt.
-  shootShotgun: { volume: 0.66, crack: [1400, 0.055, 0.8], bang: [3000, 300, 0.26], bark: [520, 0.19, 4], thump: [125, 40, 0.2, 0.9], slap: 0.45, echo: [600, 0.8, 0.24], clicks: [[0.32, 1700, 0.2], [0.45, 2300, 0.18]] },
-  shootSniper: { volume: 0.72, crack: [2700, 0.055, 1.1], bang: [5600, 340, 0.3], bark: [660, 0.18, 3.8], thump: [145, 38, 0.23, 0.9], slap: 0.55, echo: [750, 1.4, 0.3], clicks: [[0.62, 2100, 0.12], [0.78, 1600, 0.15], [0.93, 2600, 0.1]] },
-  shootRocket: { volume: 0.5, crack: [900, 0.08, 0.5], bang: [1800, 300, 0.5], bark: [420, 0.4, 3], thump: [110, 42, 0.3, 0.8], slap: 0.3, echo: [500, 0.8, 0.5] },
-  explosion: { volume: 0.31, crack: [800, 0.05, 0.4], bang: [2300, 110, 0.95], bark: [260, 0.75, 3.4], thump: [92, 27, 0.85, 1.1], slap: 0.35, echo: [420, 1.6, 0.5] },
+const EXPLOSION: Boom = {
+  volume: 0.31, crack: [800, 0.05, 0.4], bang: [2300, 110, 0.95], bark: [260, 0.75, 3.4], thump: [92, 27, 0.85, 1.1], slap: 0.35, echo: [420, 1.6, 0.5],
 };
 
 const WHOOSH = { at: 0.1, length: 0.4 };
 const FIRE = 4;
 
-export async function renderEffects(noise: AudioBuffer): Promise<Map<SfxName, AudioBuffer>> {
-  const done = new Map<SfxName, AudioBuffer>();
-  for (const name of SFX) done.set(name, await render(name, noise));
-  return done;
+/** These two are in every game. */
+const USUAL_GUNS: SfxName[] = ['shootGun', 'shootRocket'];
+
+/** For each sound one recording, or several of which any will do. */
+export async function renderEffects(noise: AudioBuffer, done: Map<SfxName, AudioBuffer[]>) {
+  for (const name of SFX) if (!GUNSHOTS[name]) done.set(name, [await render(name, noise)]);
+  await renderShots(USUAL_GUNS, noise, done);
+}
+
+/** All the others are only in bomb plant mode. They take a moment, so nobody else has to wait for them. */
+export const renderGuns = (noise: AudioBuffer, done: Map<SfxName, AudioBuffer[]>) =>
+  renderShots(SFX.filter((name) => !USUAL_GUNS.includes(name)), noise, done);
+
+async function renderShots(names: SfxName[], noise: AudioBuffer, done: Map<SfxName, AudioBuffer[]>) {
+  for (const name of names) {
+    const gun = GUNSHOTS[name];
+    if (!gun) continue;
+    const takes: AudioBuffer[] = [];
+    for (let take = 0; take < gun.takes; take++) {
+      const sides = gunshot(gun, take, noise.sampleRate);
+      const buffer = new AudioBuffer({ numberOfChannels: 2, length: sides[0].length, sampleRate: noise.sampleRate });
+      sides.forEach((side, channel) => buffer.copyToChannel(side, channel));
+      takes.push(buffer);
+      await new Promise((resolve) => setTimeout(resolve)); // so that nothing else has to wait for all of them
+    }
+    done.set(name, takes);
+  }
 }
 
 async function render(name: SfxName, noise: AudioBuffer) {
   const t = TONES[name];
   const b = BURSTS[name];
-  const s = SHOTS[name];
   const { at, mp3 } = VOICES[name] ?? { at: 0, mp3: null };
   const voice = mp3 && (await decode(mp3, noise.sampleRate));
   const length = Math.max(
-    t?.length ?? 0, b?.length ?? 0, s ? lengthOf(s) : 0, voice ? at + voice.duration : 0, name === 'airstrikeConfirm' ? WHOOSH.at + WHOOSH.length : 0, name === 'fire' ? FIRE : 0,
+    t?.length ?? 0, b?.length ?? 0, name === 'explosion' ? lengthOf(EXPLOSION) : 0, voice ? at + voice.duration : 0, name === 'airstrikeConfirm' ? WHOOSH.at + WHOOSH.length : 0, name === 'fire' ? FIRE : 0,
   );
   const ctx = new OfflineAudioContext(1, Math.ceil(length * noise.sampleRate), noise.sampleRate);
   if (t) tone(ctx, t);
   if (b) burst(ctx, b, noise);
-  if (s) shot(ctx, s, noise);
+  if (name === 'explosion') boom(ctx, EXPLOSION, noise);
   if (name === 'airstrikeConfirm') whoosh(ctx, noise);
   if (name === 'fire') blaze(ctx, noise);
   if (voice) {
@@ -186,9 +197,9 @@ function burst(ctx: OfflineAudioContext, b: Burst, noise: AudioBuffer) {
 const ECHO_DELAY = 0.035;
 /** When and how loud the walls close by answer. */
 const SLAPS = [[0.021, 0.62], [0.039, 0.45], [0.064, 0.32], [0.098, 0.2]];
-const lengthOf = ({ bang, thump, echo, clicks = [] }: Shot) => Math.max(bang[2], thump[2], ECHO_DELAY + echo[1], ...clicks.map(([at]) => at + 0.05));
+const lengthOf = ({ bang, thump, echo }: Boom) => Math.max(bang[2], thump[2], ECHO_DELAY + echo[1]);
 
-function shot(ctx: OfflineAudioContext, { volume, crack, bang, bark, thump, slap, echo, clicks = [] }: Shot, noise: AudioBuffer) {
+function boom(ctx: OfflineAudioContext, { volume, crack, bang, bark, thump, slap, echo }: Boom, noise: AudioBuffer) {
   // Everything goes through something that gives way when it gets too loud. That is what makes it hard.
   const press = ctx.createWaveShaper();
   press.curve = Float32Array.from({ length: 1025 }, (_, i) => Math.tanh(2.6 * (i / 512 - 1)) / Math.tanh(2.6));
@@ -207,7 +218,7 @@ function shot(ctx: OfflineAudioContext, { volume, crack, bang, bark, thump, slap
   }
 
   /** A piece of noise that starts at once and fades. Each layer takes another piece, or they would add up to one. */
-  const layer = (piece: number, at: number, seconds: number, loud: number, type: BiquadFilterType, from: number, to = from, q = 0.7, target: AudioNode = press) => {
+  const layer = (piece: number, at: number, seconds: number, loud: number, type: BiquadFilterType, from: number, to = from, q = 0.7) => {
     const source = ctx.createBufferSource();
     source.buffer = noise;
     source.loop = true;
@@ -221,17 +232,13 @@ function shot(ctx: OfflineAudioContext, { volume, crack, bang, bark, thump, slap
     env.gain.setValueAtTime(0.0001, at);
     env.gain.exponentialRampToValueAtTime(loud, at + 0.001);
     env.gain.exponentialRampToValueAtTime(0.001, at + seconds);
-    source.connect(filter).connect(env).connect(target);
+    source.connect(filter).connect(env).connect(press);
     source.start(at, piece, seconds);
   };
   layer(0.05, 0, crack[1], crack[2], 'highpass', crack[0]);
   layer(0.2, 0, bang[2], 1, 'lowpass', bang[0], bang[1], 1);
   layer(0.3, 0, bark[1], bark[2], 'bandpass', bark[0], bark[0] * 0.7, 0.8);
   layer(0.4, ECHO_DELAY, echo[1], echo[2], 'lowpass', echo[0], echo[0] * 0.4);
-  for (const [n, [at, hz, loud]] of clicks.entries()) {
-    layer(0.6 + n * 0.1, at, 0.03, loud * 4, 'bandpass', hz, hz, 9, out);
-    layer(0.65 + n * 0.1, at + 0.012, 0.02, loud * 2, 'highpass', 4000, 4000, 0.7, out);
-  }
 
   const osc = ctx.createOscillator();
   const env = ctx.createGain();
@@ -242,6 +249,318 @@ function shot(ctx: OfflineAudioContext, { volume, crack, bang, bark, thump, slap
   osc.connect(env).connect(press);
   osc.start(0);
   osc.stop(thump[2]);
+}
+
+// --- Guns ------------------------------------------------------------------------------------
+//
+// These are worked out sample by sample, the way a real shot comes about: first a wave of pressure, and gas that shoots out of
+// the barrel. That is noise, and so loud that it is cut off. Then everything around answers, first what is close by and
+// then what is far away, and it goes on rolling for a while. In between, the parts of the gun move. Both ears hear the
+// same bang, but not the same echoes. Several takes of a gun are as different as two of its shots.
+
+interface Gunshot {
+  volume: number;
+  takes: number;
+  /** All times are in seconds. */
+  length: number;
+  /** The gas is as loud as it gets for `hold`. Then it fades: most of it within `fast`, and the `rest` within `slow`. */
+  hold: number;
+  fast: number;
+  slow: number;
+  rest: number;
+  /** From which Hz to which it gets darker, and within which time. */
+  tone: [bright: number, dark: number, within: number];
+  /** Every barrel has a sound of its own: around so many Hz, how narrow, and how loud. */
+  barrel: [hz: number, narrow: number, volume: number][];
+  /** The wave of pressure, how loud it is, and how much later it comes back from the floor. */
+  wave: [seconds: number, volume: number, floor: number];
+  /** What you feel in your stomach. It gets a little lower while it fades. */
+  thump: [hz: number, seconds: number, volume: number];
+  /** The very first moment, sharp and louder than all the rest. Only what is above so many Hz. */
+  snap: [volume: number, seconds: number, hz: number];
+  /** How hard all of this is cut off. */
+  drive: number;
+  /** So many echoes between these two times, how loud the first one is, how quickly they get weaker, and how dull they are. */
+  echoes: [count: number, from: number, to: number, volume: number, fade: number, hz: number];
+  /** What rolls on: how loud, how long it takes to get there, and then as with the gas. */
+  roll: [volume: number, rise: number, fast: number, slow: number, rest: number];
+  rollTone: [bright: number, dark: number, within: number];
+  /** How uneven that is, and how many times in a second. */
+  rough: [much: number, hz: number];
+  /** Metal on metal, at these times. */
+  hits: [at: number, volume: number, hz: number, seconds: number, count: number][];
+  /** Metal along metal. */
+  slides: [at: number, volume: number, from: number, to: number, seconds: number][];
+}
+
+export const GUNSHOTS: Partial<Record<SfxName, Gunshot>> = {
+  shootGun: {
+    volume: 0.588, takes: 3, length: 0.8, hold: 0.00208, fast: 0.0246, slow: 0.0492, rest: 0.283, tone: [7800, 2000, 0.0293],
+    barrel: [[690, 1.3, 2.4], [990, 1.5, 1.08], [5000, 1.6, 0.186]], wave: [0.00375, 2.56, 0.00486], thump: [170, 0.0178, 0.458], snap: [1.55, 0.00245, 1880], drive: 2.26,
+    echoes: [7, 0.0129, 0.153, 0.705, 1.43, 5800], roll: [0.534, 0.012, 0.04, 0.521, 0.35], rollTone: [11500, 1160, 0.122], rough: [0.304, 16],
+    hits: [[0.04, 0.16, 3600, 0.0035, 3], [0.066, 0.13, 2800, 0.0045, 3]], slides: [],
+  },
+  shootRevolver: {
+    volume: 0.942, takes: 2, length: 1.4, hold: 0.00387, fast: 0.028, slow: 0.0703, rest: 0.231, tone: [8100, 1230, 0.0163],
+    barrel: [[380, 1.2, 2.08], [720, 1.3, 1.26], [2200, 1.5, 0.187]], wave: [0.00346, 1.76, 0.00635], thump: [120, 0.0341, 0.44], snap: [1.94, 0.00188, 2200], drive: 2.75,
+    echoes: [10, 0.0158, 0.507, 0.436, 0.744, 3400], roll: [0.485, 0.0151, 0.119, 0.597, 0.464], rollTone: [3500, 630, 0.202], rough: [0.259, 8.56],
+    hits: [[0.3, 0.07, 4200, 0.003, 2], [0.335, 0.06, 4700, 0.003, 2], [0.372, 0.09, 3300, 0.004, 3]], slides: [],
+  },
+  shootSmg: {
+    volume: 0.522, takes: 4, length: 0.55, hold: 0.00201, fast: 0.0115, slow: 0.0312, rest: 0.154, tone: [8700, 1340, 0.00785],
+    barrel: [[760, 1.4, 1.25], [1610, 1.6, 1.38], [3500, 1.8, 0.65]], wave: [0.00242, 0.783, 0.00326], thump: [160, 0.0168, 0.25], snap: [1.61, 0.00238, 1350], drive: 3.3,
+    echoes: [5, 0.0105, 0.134, 0.178, 0.891, 5900], roll: [0.935, 0.00767, 0.0752, 0.274, 0.328], rollTone: [5900, 1620, 0.0914], rough: [0.338, 19.9],
+    hits: [[0.026, 0.22, 3300, 0.0035, 3], [0.045, 0.16, 2600, 0.004, 3]], slides: [],
+  },
+  shootShotgun: {
+    volume: 1.28, takes: 2, length: 1.7, hold: 0.00558, fast: 0.042, slow: 0.103, rest: 0.263, tone: [9800, 860, 0.0176],
+    barrel: [[240, 1.1, 2.31], [470, 1.2, 0.959], [1360, 1.4, 0.202]], wave: [0.00713, 2.04, 0.00657], thump: [100, 0.053, 0.45], snap: [1.34, 0.00207, 1650], drive: 1.75,
+    echoes: [11, 0.0186, 0.57, 0.275, 0.674, 3200], roll: [0.372, 0.0183, 0.127, 0.514, 0.328], rollTone: [3000, 420, 0.251], rough: [0.338, 9.26],
+    hits: [[0.3, 0.108, 3000, 0.0045, 3], [0.392, 0.252, 2300, 0.006, 4], [0.55, 0.342, 2600, 0.0065, 5]], slides: [[0.312, 0.108, 2600, 3800, 0.085], [0.475, 0.108, 3600, 2500, 0.08]],
+  },
+  shootRifle: {
+    volume: 0.683, takes: 4, length: 1, hold: 0.0038, fast: 0.0268, slow: 0.0509, rest: 0.167, tone: [11200, 1230, 0.0143],
+    barrel: [[440, 1.2, 3.2], [720, 1.4, 1.06], [3500, 1.6, 0.133]], wave: [0.00299, 0.913, 0.00482], thump: [110, 0.0244, 0.577], snap: [1.74, 0.00202, 1560], drive: 3.05,
+    echoes: [9, 0.00951, 0.596, 0.306, 0.615, 4700], roll: [0.387, 0.0119, 0.0962, 0.364, 0.606], rollTone: [5500, 1670, 0.231], rough: [0.276, 17.4],
+    hits: [[0.046, 0.17, 3100, 0.004, 3], [0.07, 0.14, 2400, 0.005, 3]], slides: [],
+  },
+  shootMachineGun: {
+    volume: 0.922, takes: 4, length: 0.95, hold: 0.00181, fast: 0.032, slow: 0.0713, rest: 0.199, tone: [9900, 720, 0.0111],
+    barrel: [[260, 1.2, 0.781], [470, 1.3, 1.7], [2300, 1.5, 0.298]], wave: [0.0062, 2.04, 0.00404], thump: [92.2, 0.0291, 0.361], snap: [1.67, 0.00156, 1120], drive: 2.91,
+    echoes: [8, 0.0136, 0.444, 0.282, 0.498, 5300], roll: [0.269, 0.0204, 0.0945, 0.568, 0.497], rollTone: [3900, 1700, 0.129], rough: [0.314, 19.3],
+    hits: [[0.022, 0.08, 5200, 0.003, 3], [0.04, 0.18, 2300, 0.005, 3], [0.064, 0.15, 1900, 0.006, 3]], slides: [],
+  },
+  shootSniper: {
+    volume: 1.27, takes: 2, length: 2.9, hold: 0.00741, fast: 0.0389, slow: 0.117, rest: 0.301, tone: [7900, 680, 0.0226],
+    barrel: [[230, 1.1, 1.32], [390, 1.2, 1.36], [1520, 1.4, 0.29]], wave: [0.00964, 1.51, 0.00685], thump: [87.5, 0.0416, 0.53], snap: [1.28, 0.00204, 1580], drive: 2.67,
+    echoes: [14, 0.017, 1.23, 0.385, 0.752, 2700], roll: [0.547, 0.052, 0.183, 0.607, 0.29], rollTone: [3800, 310, 0.456], rough: [0.408, 15.3],
+    hits: [[0.6, 0.13, 3600, 0.004, 3], [0.735, 0.169, 2500, 0.006, 4], [0.925, 0.182, 2700, 0.006, 4], [1.02, 0.13, 3800, 0.004, 3]], slides: [[0.66, 0.0624, 3000, 4300, 0.075], [0.85, 0.0624, 4200, 2800, 0.075]],
+  },
+  shootRocket: {
+    volume: 0.722, takes: 2, length: 1.7, hold: 0.0148, fast: 0.0429, slow: 0.293, rest: 0.395, tone: [3900, 540, 0.0923],
+    barrel: [[290, 1.1, 1.12], [590, 1.2, 0.923], [1730, 1.2, 0.317]], wave: [0.00863, 1.84, 0.00571], thump: [76.2, 0.0818, 0.724], snap: [0.8, 0.004, 900], drive: 2.96,
+    echoes: [8, 0.0193, 0.459, 0.604, 0.785, 4000], roll: [1.22, 0.0487, 0.352, 0.605, 0.389], rollTone: [4500, 440, 0.365], rough: [0.451, 47.5],
+    hits: [[0.001, 0.2, 1500, 0.006, 2]], slides: [],
+  },
+  shootDuals: {
+    volume: 0.608, takes: 3, length: 0.7, hold: 0.00181, fast: 0.0275, slow: 0.0401, rest: 0.427, tone: [10800, 2100, 0.0231],
+    barrel: [[680, 1.3, 2.07], [1100, 1.5, 1.09], [5900, 1.6, 0.275]], wave: [0.00424, 3.16, 0.0052], thump: [170, 0.0175, 0.381], snap: [1.61, 0.00246, 2500], drive: 2.01,
+    echoes: [7, 0.0116, 0.196, 0.557, 1.75, 8700], roll: [0.587, 0.00859, 0.0313, 0.365, 0.382], rollTone: [13500, 1260, 0.113], rough: [0.259, 25.3],
+    hits: [[0.034, 0.17, 3900, 0.0033, 3], [0.058, 0.13, 3000, 0.0042, 3]], slides: [],
+  },
+  shootBurst: {
+    volume: 0.576, takes: 3, length: 0.6, hold: 0.00351, fast: 0.0171, slow: 0.0444, rest: 0.332, tone: [10100, 1200, 0.0188],
+    barrel: [[670, 1.3, 2.11], [1000, 1.5, 1.64], [3700, 1.6, 0.148]], wave: [0.00376, 3.26, 0.00513], thump: [170, 0.0211, 0.325], snap: [1.5, 0.00229, 1930], drive: 2.31,
+    echoes: [7, 0.0118, 0.145, 0.471, 1.07, 8900], roll: [0.378, 0.021, 0.102, 0.364, 0.286], rollTone: [10500, 1160, 0.0976], rough: [0.254, 24],
+    hits: [[0.028, 0.17, 3400, 0.0035, 3]], slides: [],
+  },
+  shootAutoPistol: {
+    volume: 0.536, takes: 4, length: 0.5, hold: 0.00205, fast: 0.0181, slow: 0.0247, rest: 0.111, tone: [12100, 1430, 0.00489],
+    barrel: [[860, 1.4, 0.796], [1560, 1.6, 0.816], [4300, 1.8, 0.429]], wave: [0.00283, 1.21, 0.00311], thump: [170, 0.011, 0.291], snap: [1.48, 0.00225, 1280], drive: 4.03,
+    echoes: [5, 0.0103, 0.158, 0.243, 1, 7200], roll: [0.944, 0.00483, 0.0812, 0.194, 0.359], rollTone: [5800, 1850, 0.0621], rough: [0.243, 17.9],
+    hits: [[0.026, 0.2, 3700, 0.0033, 3], [0.046, 0.15, 2900, 0.004, 3]], slides: [],
+  },
+  shootQuietSmg: {
+    volume: 0.221, takes: 4, length: 0.36, hold: 0.00148, fast: 0.0145, slow: 0.0341, rest: 0.175, tone: [4300, 870, 0.00894],
+    barrel: [[570, 1.1, 3.25], [1310, 1.2, 0.676], [2900, 1.5, 0.378]], wave: [0.00249, 0.471, 0.00364], thump: [170, 0.0129, 0.473], snap: [1.23, 0.0018, 1050], drive: 2.09,
+    echoes: [4, 0.0115, 0.0893, 0.194, 1.12, 2900], roll: [0.658, 0.0081, 0.0663, 0.237, 0.268], rollTone: [4900, 1090, 0.0948], rough: [0.393, 30.7],
+    hits: [[0.018, 0.3, 3400, 0.0033, 3], [0.04, 0.24, 2700, 0.0042, 3]], slides: [],
+  },
+  shootAutoShotgun: {
+    volume: 0.962, takes: 3, length: 1.1, hold: 0.00505, fast: 0.0443, slow: 0.068, rest: 0.355, tone: [7200, 580, 0.0276],
+    barrel: [[310, 1.1, 1.92], [550, 1.2, 1.2], [1900, 1.4, 0.187]], wave: [0.00495, 2.13, 0.00763], thump: [110, 0.0374, 0.451], snap: [1.32, 0.0021, 1850], drive: 1.87,
+    echoes: [11, 0.0197, 0.516, 0.319, 0.694, 4100], roll: [0.401, 0.032, 0.151, 0.446, 0.338], rollTone: [4000, 640, 0.239], rough: [0.463, 8.34],
+    hits: [[0.05, 0.2, 2700, 0.005, 3], [0.088, 0.24, 2100, 0.006, 4]], slides: [],
+  },
+  shootLightRifle: {
+    volume: 0.691, takes: 4, length: 0.9, hold: 0.00215, fast: 0.0235, slow: 0.0534, rest: 0.308, tone: [9800, 780, 0.0146],
+    barrel: [[440, 1.2, 3.14], [950, 1.4, 0.784], [4400, 1.6, 0.152]], wave: [0.00276, 1.29, 0.00456], thump: [120, 0.021, 0.469], snap: [1.95, 0.0016, 1430], drive: 3.13,
+    echoes: [9, 0.0102, 0.5, 0.297, 0.645, 5300], roll: [0.254, 0.0117, 0.101, 0.652, 0.397], rollTone: [10200, 1480, 0.17], rough: [0.298, 9.82],
+    hits: [[0.042, 0.17, 3400, 0.0038, 3], [0.065, 0.13, 2700, 0.0045, 3]], slides: [],
+  },
+  shootQuietRifle: {
+    volume: 0.221, takes: 4, length: 0.55, hold: 0.00138, fast: 0.0244, slow: 0.0466, rest: 0.148, tone: [3500, 790, 0.018],
+    barrel: [[420, 1.1, 3.95], [890, 1.2, 1.3], [1980, 1.5, 0.483]], wave: [0.00248, 0.443, 0.00501], thump: [130, 0.0138, 0.92], snap: [1.16, 0.00156, 1690], drive: 1.39,
+    echoes: [5, 0.0136, 0.184, 0.298, 1.38, 2300], roll: [0.667, 0.011, 0.0677, 0.642, 0.233], rollTone: [3700, 450, 0.104], rough: [0.29, 25.5],
+    hits: [[0.028, 0.24, 3000, 0.004, 3], [0.056, 0.2, 2400, 0.005, 3]], slides: [],
+  },
+  shootScout: {
+    volume: 1.26, takes: 2, length: 2, hold: 0.00562, fast: 0.0344, slow: 0.1, rest: 0.341, tone: [11500, 620, 0.0195],
+    barrel: [[280, 1.1, 0.858], [440, 1.2, 1.88], [2600, 1.4, 0.233]], wave: [0.00955, 2.03, 0.00587], thump: [88.4, 0.0426, 0.334], snap: [1.53, 0.00246, 1770], drive: 2.02,
+    echoes: [14, 0.0138, 1.1, 0.276, 0.963, 3400], roll: [0.651, 0.0254, 0.125, 0.405, 0.384], rollTone: [3400, 250, 0.591], rough: [0.428, 17.4],
+    hits: [[0.3, 0.12, 3900, 0.0036, 3], [0.4, 0.15, 2800, 0.005, 4], [0.54, 0.16, 3000, 0.005, 4], [0.615, 0.12, 4100, 0.0036, 3]], slides: [[0.345, 0.055, 3200, 4500, 0.055], [0.485, 0.055, 4400, 3000, 0.055]],
+  },
+  shootAutoSniper: {
+    volume: 1.23, takes: 3, length: 1.6, hold: 0.00767, fast: 0.0324, slow: 0.0901, rest: 0.346, tone: [11300, 510, 0.0212],
+    barrel: [[210, 1.1, 1.79], [410, 1.2, 1.45], [1580, 1.4, 0.297]], wave: [0.00734, 2.38, 0.00601], thump: [91, 0.0415, 0.559], snap: [1.49, 0.00209, 1930], drive: 2.05,
+    echoes: [14, 0.0152, 1.53, 0.363, 0.789, 2900], roll: [0.463, 0.0366, 0.201, 0.352, 0.347], rollTone: [2600, 370, 0.671], rough: [0.424, 14.9],
+    hits: [[0.048, 0.2, 2900, 0.0045, 3], [0.085, 0.2, 2200, 0.006, 4]], slides: [],
+  },
+};
+
+/** Numbers from 0 to 1 that look like chance, and are the same every time. */
+function dice(seed: number) {
+  let state = Math.imul(seed, 2654435761) >>> 0;
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+}
+
+function hiss(length: number, seed: number) {
+  const next = dice(seed);
+  const out = new Float32Array(length);
+  for (let i = 0; i < length; i++) out[i] = 2 * next() - 1;
+  return out;
+}
+
+/** Only what is below so many Hz, or around them. That can change from sample to sample. */
+function pass(kind: 'below' | 'around', input: Float32Array, rate: number, hz: (t: number) => number, narrow = 0.7) {
+  const out = new Float32Array(input.length);
+  let [a, b, g, k] = [0, 0, 0, 0];
+  for (let i = 0; i < input.length; i++) {
+    if (i % 16 === 0) {
+      g = Math.tan((Math.PI * Math.min(hz(i / rate), 0.45 * rate)) / rate);
+      k = 1 / (1 + g * (g + 1 / narrow));
+    }
+    const v = (a + g * (input[i] - b)) * k;
+    const low = b + g * v;
+    a = 2 * v - a;
+    b = 2 * low - b;
+    out[i] = kind === 'below' ? low : v / narrow;
+  }
+  return out;
+}
+
+/** Without what is below so many Hz. */
+function thin(input: Float32Array, rate: number, hz: number) {
+  const out = new Float32Array(input.length);
+  const keep = Math.exp((-2 * Math.PI * hz) / rate);
+  for (let i = 0, last = 0, y = 0; i < input.length; i++) {
+    y = keep * (y + input[i] - last);
+    last = input[i];
+    out[i] = y;
+  }
+  return out;
+}
+
+const fall = ([from, to, within]: [from: number, to: number, within: number]) => (t: number) => to + (from - to) * Math.exp(-t / within);
+
+/** The left and the right side of one shot. */
+export function gunshot(gun: Gunshot, take: number, rate: number): Float32Array<ArrayBuffer>[] {
+  const size = Math.round(gun.length * rate);
+  const seed = 1 + 100 * take;
+  const next = dice(seed + 77);
+  const between = (from: number, to: number) => from + (to - from) * next();
+
+  // The bang.
+  const gas = hiss(size, seed);
+  const dry = pass('below', gas, rate, fall(gun.tone), 0.75);
+  for (const [hz, narrow, volume] of gun.barrel) {
+    const own = pass('around', gas, rate, () => hz, narrow);
+    for (let i = 0; i < size; i++) dry[i] += volume * own[i];
+  }
+  const [wave, punch, floor] = gun.wave;
+  const pressure = (t: number) => (t < 0 ? 0 : punch * (1 - t / wave) * Math.exp(-t / wave));
+  const [low, dies, belly] = gun.thump;
+  const hard = Math.tanh(gun.drive);
+  for (let i = 0, turn = 0; i < size; i++) {
+    const t = i / rate;
+    const fade = (1 - gun.rest) * Math.exp(-Math.max(0, t - gun.hold) / gun.fast) + gun.rest * Math.exp(-t / gun.slow);
+    turn += (2 * Math.PI * low * (0.62 + 0.38 * Math.exp(-t / (0.6 * dies)))) / rate;
+    const push = pressure(t) + 0.55 * pressure(t - floor) + belly * Math.sin(turn) * Math.exp(-t / dies);
+    dry[i] = Math.tanh(gun.drive * (dry[i] * fade + push)) / hard;
+  }
+  const [sharp, brief, above] = gun.snap;
+  const crack = thin(hiss(size, seed + 21), rate, above);
+  for (let i = 0; i < size; i++) dry[i] += sharp * crack[i] * Math.exp(-i / rate / brief);
+
+  // What comes back.
+  const sides = [dry.slice(), dry.slice()];
+  const [count, first, last, loud, weaker, dull] = gun.echoes;
+  const [near, far] = [dull, dull * 0.35].map((hz) => pass('below', dry, rate, () => hz));
+  for (let n = 0; n < count; n++) {
+    const at = first * (last / first) ** ((n + next()) / count);
+    const volume = loud * (first / at) ** weaker * between(0.5, 1);
+    const pan = between(-0.8, 0.8);
+    const from = Math.round(at * rate);
+    const echo = at < 0.09 ? near : far;
+    sides.forEach((side, i) => {
+      const part = volume * (1 - Math.max(0, i === 0 ? pan : -pan));
+      for (let k = from; k < size; k++) side[k] += part * echo[k - from];
+    });
+  }
+  const [much, often] = gun.rough;
+  const uneven = pass('below', hiss(size, seed + 5), rate, () => often);
+  const middle = Math.sqrt(uneven.reduce((sum, v) => sum + v * v, 0) / size);
+  const both = hiss(size, seed + 13);
+  const [volume, rise, fast, slow, rest] = gun.roll;
+  sides.forEach((side, n) => {
+    const own = hiss(size, seed + 11 + n);
+    for (let i = 0; i < size; i++) own[i] = 0.6 * (own[i] + both[i]);
+    const roll = pass('below', own, rate, fall(gun.rollTone));
+    for (let i = 0; i < size; i++) {
+      const t = i / rate;
+      const env = volume * (1 - Math.exp(-t / rise)) * ((1 - rest) * Math.exp(-t / fast) + rest * Math.exp(-t / slow));
+      side[i] += roll[i] * env * Math.max(0.1, Math.min(3, 1 + (much * uneven[i]) / middle));
+    }
+  });
+
+  // The gun itself.
+  const metal = new Float32Array(size);
+  const add = (at: number, seconds: number, make: (length: number) => (i: number) => number) => {
+    const from = Math.round(at * rate);
+    const length = Math.max(0, Math.min(size - from, Math.round(seconds * rate)));
+    const value = make(length);
+    for (let i = 0; i < length; i++) metal[from + i] += value(i);
+  };
+  for (const [at, volume, hz, seconds, hits] of gun.hits) {
+    // Never only one: they rattle against each other for a moment, and one of these is the loudest.
+    for (let n = 0, when = at; n < hits; n++, when += between(0.0025, 0.0105)) {
+      const isMain = n === 1 || hits === 1;
+      const part = volume * (isMain ? 1 : between(0.25, 0.6));
+      const pitch = hz * between(0.75, 1.35);
+      const time = seconds * between(0.7, 1.3);
+      const rings = Array.from({ length: 6 }, () => [pitch * between(0.6, 2.8), 0.1 * between(0.4, 1), between(0, 7), time * between(0.6, 2.2)]);
+      const knock = between(140, 260);
+      add(when, 0.06, (length) => {
+        const grit = hiss(length, seed + 31 * n + Math.round(at * 1000));
+        const dark = pass('around', grit, rate, () => pitch, 0.8);
+        const bright = thin(grit, rate, 6000);
+        return (i) => {
+          const t = i / rate;
+          let v = 1.5 * dark[i] * Math.exp(-t / time) + 0.7 * bright[i] * Math.exp(-t / (0.4 * time));
+          for (const [f, a, phase, fade] of rings) v += a * Math.sin(2 * Math.PI * f * t + phase) * Math.exp(-t / fade);
+          if (isMain) v += 0.6 * Math.sin(2 * Math.PI * knock * t) * Math.exp(-t / 0.007);
+          return part * v * Math.min(1, t / 0.0003);
+        };
+      });
+    }
+  }
+  for (const [at, volume, from, to, seconds] of gun.slides) {
+    const grains = Array.from({ length: Math.round(140 * seconds) + 2 }, () => between(0.25, 1));
+    add(at, seconds, (length) => {
+      const grit = hiss(length, seed + Math.round(at * 1000));
+      const tone = pass('around', grit, rate, (t) => from + ((to - from) * t) / seconds, 0.9);
+      const bright = thin(grit, rate, 6500);
+      return (i) => {
+        const x = (i / length) * (grains.length - 1);
+        const grain = grains[Math.floor(x)] + (grains[Math.ceil(x)] - grains[Math.floor(x)]) * (x % 1);
+        return volume * (tone[i] + 0.3 * bright[i]) * Math.sin((Math.PI * i) / length) ** 0.6 * grain;
+      };
+    });
+  }
+
+  // All of it together. The loudest moment is pressed down a little, and it ends without a click.
+  const done = sides.map((side) => {
+    for (let i = 0; i < size; i++) side[i] += metal[i];
+    return thin(side, rate, 35);
+  });
+  const peak = done.reduce((most, side) => side.reduce((m, v) => Math.max(m, Math.abs(v)), most), 0);
+  const press = (v: number) => Math.tanh((0.9 * v) / peak) / Math.tanh(0.9);
+  const end = Math.round(0.03 * rate);
+  for (const side of done) for (let i = 0; i < size; i++) side[i] = gun.volume * press(side[i]) * Math.min(1, (size - i) / end);
+  return done;
 }
 
 /** A fire that breaks out, and crackles. */

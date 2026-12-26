@@ -101,17 +101,35 @@ export const SHOTGUN = RIFLE + 6;
 export const SNIPER = RIFLE + 7;
 export const MACHINE_GUN = RIFLE + 8;
 export const FIREBOMB = RIFLE + 9;
-const KINDS = FIREBOMB + 1;
+export const DUALS = RIFLE + 10;
+export const BURST_PISTOL = RIFLE + 11;
+export const AUTO_PISTOL = RIFLE + 12;
+export const QUIET_SMG = RIFLE + 13;
+export const AUTO_SHOTGUN = RIFLE + 14;
+export const LIGHT_RIFLE = RIFLE + 15;
+export const QUIET_RIFLE = RIFLE + 16;
+export const SCOUT = RIFLE + 17;
+export const AUTO_SNIPER = RIFLE + 18;
+const KINDS = AUTO_SNIPER + 1;
 
 const NAMES: Record<number, string> = {
   [WEAPON.gun]: 'Pistol',
+  [DUALS]: 'Dual pistols',
+  [BURST_PISTOL]: 'Burst pistol',
+  [AUTO_PISTOL]: 'Auto pistol',
   [REVOLVER]: 'Revolver',
   [SMG]: 'Submachine gun',
   [SHOTGUN]: 'Shotgun',
-  [RIFLE]: 'Rifle',
+  [QUIET_SMG]: 'Silenced SMG',
+  [AUTO_SHOTGUN]: 'Auto shotgun',
   [WEAPON.rocket]: 'Rocket launcher',
   [MACHINE_GUN]: 'Machine gun',
+  [SCOUT]: 'Scout rifle',
+  [LIGHT_RIFLE]: 'Light rifle',
+  [RIFLE]: 'Rifle',
+  [QUIET_RIFLE]: 'Silenced rifle',
   [SNIPER]: 'Sniper rifle',
+  [AUTO_SNIPER]: 'Auto sniper',
   [FRAG]: 'Frag grenade',
   [SMOKE]: 'Smoke grenade',
   [FIREBOMB]: 'Fire grenade',
@@ -128,12 +146,20 @@ export interface Gun {
   pause: number;
   /** It goes on firing for as long as the button is held. */
   isAutomatic: boolean;
+  /** So many of them for each press of the button, one right after the other. The bullets it comes with are a multiple of that. */
+  burst: number;
   /** How far a bullet goes astray at most, in radians. Nobody holds a gun perfectly still. */
   spread: number;
   /** So many of them come out at once, side by side. */
   pellets: number;
   /** How far they get, in tiles. */
   range: number;
+  /** They do not take any time to get there. */
+  isInstant: boolean;
+  /** Whoever has it in their hands sees further to where they aim. */
+  hasScope: boolean;
+  /** There is no flash, only those close by hear it, and it does not give anybody away for long. */
+  isQuiet: boolean;
   /** How fast somebody walks with it in their hands. 1 is as always. */
   pace: number;
   sound: SfxName;
@@ -142,18 +168,27 @@ export interface Gun {
 }
 
 const gun = (cause: Gun['cause'], sound: SfxName, bullets: number, damage: number, pause: number, more: Partial<Gun> = {}): Gun => ({
-  cause, sound, bullets, damage, pause, isAutomatic: false, spread: 0, pellets: 1, range: Infinity, pace: 1, ...more,
+  cause, sound, bullets, damage, pause, isAutomatic: false, burst: 1, spread: 0, pellets: 1, range: Infinity, isInstant: false, hasScope: false, isQuiet: false, pace: 1, ...more,
 });
 
 export const GUNS: Record<number, Gun> = {
   [WEAPON.gun]: gun('gun', 'shootGun', 30, 25, 10),
+  [DUALS]: gun('duals', 'shootDuals', 40, 20, 6, { spread: 0.05 }),
+  [BURST_PISTOL]: gun('burst', 'shootBurst', 36, 25, 18, { burst: 3, spread: 0.035 }),
+  [AUTO_PISTOL]: gun('autopistol', 'shootAutoPistol', 40, 20, 5, { isAutomatic: true, spread: 0.09, range: 14 }),
   [REVOLVER]: gun('revolver', 'shootRevolver', 12, 50, 24),
   [SMG]: gun('smg', 'shootSmg', 120, 20, 4, { isAutomatic: true, spread: 0.07 }),
   [SHOTGUN]: gun('shotgun', 'shootShotgun', 24, 15, 45, { pellets: 7, spread: 0.17, range: 10 }),
-  [RIFLE]: gun('rifle', 'shootRifle', 90, 34, 6, { isAutomatic: true, spread: 0.03 }),
+  [QUIET_SMG]: gun('quietsmg', 'shootQuietSmg', 90, 25, 5, { isAutomatic: true, spread: 0.045, isQuiet: true }),
+  [AUTO_SHOTGUN]: gun('autoshotgun', 'shootAutoShotgun', 30, 11, 17, { isAutomatic: true, pellets: 6, spread: 0.2, range: 8 }),
   [WEAPON.rocket]: gun('rocket', 'shootRocket', 2, 100, 45),
   [MACHINE_GUN]: gun('machinegun', 'shootMachineGun', 200, 30, 5, { isAutomatic: true, spread: 0.06, pace: 0.75 }),
-  [SNIPER]: gun('sniper', 'shootSniper', 10, 100, 80, { pace: 0.8 }),
+  [SCOUT]: gun('scout', 'shootScout', 15, 70, 48, { isInstant: true, hasScope: true }),
+  [LIGHT_RIFLE]: gun('lightrifle', 'shootLightRifle', 100, 26, 6, { isAutomatic: true, spread: 0.045 }),
+  [RIFLE]: gun('rifle', 'shootRifle', 90, 34, 6, { isAutomatic: true, spread: 0.03 }),
+  [QUIET_RIFLE]: gun('quietrifle', 'shootQuietRifle', 60, 34, 7, { isAutomatic: true, spread: 0.015, isQuiet: true }),
+  [SNIPER]: gun('sniper', 'shootSniper', 10, 100, 80, { isInstant: true, hasScope: true, pace: 0.8 }),
+  [AUTO_SNIPER]: gun('autosniper', 'shootAutoSniper', 20, 60, 20, { isAutomatic: true, isInstant: true, hasScope: true, spread: 0.01, pace: 0.7 }),
 };
 export const isGun = (kind: number) => GUNS[kind] !== undefined;
 /** The first pistol does not count. Everybody has one, and nobody has to pick one up. */
@@ -168,9 +203,10 @@ export const GRENADE_SLOT = 3;
 export const SATCHEL_SLOT = 4;
 export const SLOTS = 5;
 export const GRENADES = [FRAG, SMOKE, WEAPON.flashbang, FIREBOMB];
+export const PISTOLS = [WEAPON.gun, DUALS, BURST_PISTOL, AUTO_PISTOL, REVOLVER];
 const isGrenade = (kind: number) => GRENADES.includes(kind);
 export function slotOf(kind: number) {
-  if (kind === WEAPON.gun || kind === REVOLVER) return PISTOL_SLOT;
+  if (PISTOLS.includes(kind)) return PISTOL_SLOT;
   if (isGun(kind)) return MAIN_SLOT;
   return isGrenade(kind) ? GRENADE_SLOT : kind === WEAPON.satchel ? SATCHEL_SLOT : 0;
 }
@@ -188,6 +224,10 @@ export const MOST: Record<number, number> = {
 };
 const BLAST_SIZE = 4;
 
+/** Ticks from one bullet to the next while a gun lets out several for one press of the button. */
+const BURST_PAUSE = 3;
+/** So many bullets are only a part of a burst, and the rest of it is still to come. */
+const partOf = (kind: number, bullets: number) => bullets % (GUNS[kind]?.burst ?? 1);
 /** Ticks from one to the next, for everything that is not a gun. */
 const PAUSE: Record<number, number> = { [WEAPON.bomb]: 8, [WEAPON.satchel]: 12 };
 const PAUSE_ELSE = 24;
@@ -198,7 +238,7 @@ const PATIENCE = 12;
 
 /** Whoever stands still and holds the walk button fades away in this time. */
 export const FADE_TICKS = 24;
-/** After a shot, a hit, and while they plant or defuse, it takes longer than that. */
+/** After a shot, a hit, and while they plant or defuse, it takes longer than that. Only a silenced gun does not matter that much. */
 const SEEN_TICKS = 75;
 
 const STRIKES: Record<number, StrikeKind> = {
@@ -224,11 +264,11 @@ export interface Outfit {
 
 export const bareOutfit = (money: number): Outfit => ({ money, gun: null, pistol: WEAPON.gun, extra: {}, kit: false });
 
-/** What a survivor takes into the next round. The guns are full again then. */
+/** What a survivor takes into the next round, also what was somebody else's before. The guns are full again then. */
 export const outfitOf = (p: Player): Outfit => ({
   money: p.soldier!.money,
   gun: p.loadout[MAIN_SLOT] ?? null,
-  pistol: p.loadout[PISTOL_SLOT] ?? WEAPON.gun,
+  pistol: p.soldier!.pistol,
   extra: Object.fromEntries([WEAPON.satchel, ...GRENADES].map((kind) => [kind, p.ammo[kind]])),
   kit: p.soldier!.kit,
 });
@@ -242,18 +282,22 @@ export function dress(p: Player, { money, gun, pistol, extra, kit }: Outfit) {
   p.weapon = bestGun(p);
   tidy(p);
   p.soldier = {
-    health: 100, money, kit, wait: 0, cool: 0, wish: 0, firing: false, using: false, work: 0, isDone: false, aim: 0, reach: 0, shown: FADE_TICKS, bought: [],
+    health: 100, money, kit, wait: 0, cool: 0, wish: 0, firing: false, using: false, work: 0, isDone: false, aim: 0, reach: 0, shown: FADE_TICKS, bought: [], pistol,
   };
 }
 
-const bestGun = ({ loadout }: Player) => loadout[MAIN_SLOT] ?? loadout[PISTOL_SLOT] ?? WEAPON.gun;
+/** A big gun without bullets stays in its slot, because it is theirs and full again in the next round. But until then nobody can
+ *  take it into their hands. */
+const isUsedUp = ({ loadout, ammo }: Player, slot: number) => slot === MAIN_SLOT && loadout[slot] !== null && !(ammo[loadout[slot]] > 0);
 
-/** Whatever is used up goes, and something else takes its place if there is anything. */
+const bestGun = (p: Player) => (isUsedUp(p, MAIN_SLOT) ? null : p.loadout[MAIN_SLOT]) ?? p.loadout[PISTOL_SLOT] ?? WEAPON.gun;
+
+/** Everything else that is used up goes, and something else takes its place if there is anything. */
 function tidy(p: Player) {
   const { ammo } = p;
-  const [, gun, pistol, grenade] = p.loadout.map((kind) => (kind !== null && ammo[kind] > 0 ? kind : null));
+  const [, gun, pistol, grenade] = p.loadout.map((kind, slot) => (kind !== null && (ammo[kind] > 0 || slot === MAIN_SLOT) ? kind : null));
   p.loadout = [WEAPON.bomb, gun, pistol ?? WEAPON.gun, grenade ?? GRENADES.find((kind) => ammo[kind] > 0) ?? null, ammo[WEAPON.satchel] > 0 ? WEAPON.satchel : null];
-  if (p.loadout.includes(p.weapon)) return;
+  if (p.loadout.includes(p.weapon) && !(p.weapon === gun && isUsedUp(p, MAIN_SLOT))) return;
   p.weapon = bestGun(p);
   p.aiming = false;
 }
@@ -344,6 +388,7 @@ export function stepSoldier(arena: Arena, p: Player, btn: number, view: number, 
   if (isNew && !job) act.take();
 
   const isBusy = s.work > 0;
+  if (isBusy) cutShort(p);
   if (change && !isBusy) switchArm(p, change, act);
   if (second && !isBusy) act.detonate(); // whatever weapon is in hand
   if (move !== null && !isBusy) {
@@ -358,7 +403,13 @@ export function stepSoldier(arena: Arena, p: Player, btn: number, view: number, 
   s.shown = isBusy ? SEEN_TICKS : Math.max(s.shown - 1, move === null && pace ? 0 : FADE_TICKS);
   // Last, so that they can turn and fire at once.
   const isReady = s.wait === 0 && (s.cool === 0 || slotOf(p.weapon) !== MAIN_SLOT);
-  if (!isBusy && isReady && (s.wish > 0 || (fire && GUNS[p.weapon]?.isAutomatic))) shoot(arena, p, s, act);
+  const goesOn = partOf(p.weapon, p.ammo[p.weapon]) > 0 || (fire && GUNS[p.weapon]?.isAutomatic);
+  if (!isBusy && isReady && (s.wish > 0 || goesOn)) shoot(arena, p, s, act);
+}
+
+/** Whoever does something else in the middle of a burst does not get to fire the rest of it. */
+function cutShort(p: Player) {
+  p.ammo[p.weapon] -= partOf(p.weapon, p.ammo[p.weapon]);
 }
 
 /** The tile where a grenade comes down. What hits a block rolls back to where it came from. */
@@ -374,17 +425,19 @@ export function landing(board: Board, p: Point, x: number, y: number): Point {
 
 /** `change` is 1 for the next slot, 2 for the previous, and from 3 up a slot. */
 function switchArm(p: Player, change: number, act: Actions) {
-  const slots = p.loadout.flatMap((kind, slot) => (kind === null ? [] : [slot]));
+  const slots = p.loadout.flatMap((kind, slot) => (kind === null || isUsedUp(p, slot) ? [] : [slot]));
   const at = slots.indexOf(p.loadout.indexOf(p.weapon));
   const slot = change < 3 ? slots[(at + (change === 1 ? 1 : slots.length - 1)) % slots.length] : change - 3;
   const kind = p.loadout[slot] ?? null;
   if (kind === null) return;
+  if (isUsedUp(p, slot)) return act.sfx('weaponEmpty');
   if (kind === p.weapon) {
     // The same key again: the next kind of grenade.
     const had = GRENADES.filter((other) => p.ammo[other] > 0);
     if (change < 3 || !isGrenade(kind) || had.length < 2) return;
     p.loadout = p.loadout.with(slot, had[(had.indexOf(kind) + 1) % had.length]);
   }
+  cutShort(p);
   p.weapon = p.loadout[slot]!;
   p.soldier!.wait = Math.min(p.soldier!.wait, DRAW_TICKS);
   act.sfx('weaponSwitch');
@@ -425,9 +478,10 @@ function shoot(arena: Arena, p: Player, s: Soldier, act: Actions) {
     const kind = weapon === WEAPON.rocket ? ShotKind.Rocket : ShotKind.Bullet;
     for (let n = 0; n < pellets; n++) act.shot(kind, p.x, p.y, p.dir, s.aim + astray(p.ammo[weapon], n, pellets) * spread);
   }
-  s.wait = GUNS[weapon]?.pause ?? PAUSE[weapon] ?? PAUSE_ELSE;
+  const gun = GUNS[weapon];
+  s.wait = gun ? (partOf(weapon, p.ammo[weapon] - 1) > 0 ? BURST_PAUSE : gun.pause) : (PAUSE[weapon] ?? PAUSE_ELSE);
   if (slotOf(weapon) === MAIN_SLOT) s.cool = s.wait;
-  s.shown = SEEN_TICKS;
+  s.shown = gun?.isQuiet ? Math.max(s.shown, FADE_TICKS) : SEEN_TICKS;
   if (weapon === WEAPON.bomb) return;
   p.ammo[weapon]--;
   forgetReceipts(p, weapon);
@@ -440,10 +494,19 @@ function shoot(arena: Arena, p: Player, s: Soldier, act: Actions) {
 /** In tiles per second. */
 export const SPEED: Partial<Record<ShotKind, number>> = { [ShotKind.Bullet]: BULLET_SPEED, [ShotKind.Rocket]: ROCKET_SPEED };
 /** How close they have to get to a player, and to everything else that can be hit. */
-const HIT = { [ShotKind.Bullet]: 0.45, [ShotKind.Rocket]: 0.6 } as Partial<Record<ShotKind, number>>;
+export const HIT_PLAYER = 0.45;
+const HIT = { [ShotKind.Bullet]: HIT_PLAYER, [ShotKind.Rocket]: 0.6 } as Partial<Record<ShotKind, number>>;
 const HIT_THING = 0.42;
 /** How far something gets that was fired with this, in tiles. */
 export const rangeOf = (weapon = -1) => GUNS[weapon]?.range ?? Infinity;
+export const isInstant = (weapon = -1) => GUNS[weapon]?.isInstant === true;
+export const isQuiet = (weapon = -1) => GUNS[weapon]?.isQuiet === true;
+/** Further away nobody hears a silenced gun, in tiles. */
+export const QUIET_RANGE = 12;
+/** A bullet can set off a rocket on its way, but only from here on, in tiles. Or else whoever is shot at while they fire it would
+ *  only hurt themselves. */
+const ARMED = 3.5;
+const isArmed = ({ kind, flown = 0 }: Shot) => kind !== ShotKind.Rocket || flown >= ARMED;
 /** How far back the others are put for somebody whose screen is late, in ticks. */
 export const MOST_LAG = 15;
 
@@ -488,6 +551,8 @@ export interface Hits {
   charge(c: Charge): void;
   grenade(m: Strike, at: Point): void;
   rocket(x: number, y: number, owner: number): void;
+  /** One that is there at once has come from here and got to where it is now. */
+  ray(s: Shot, from: Point): void;
 }
 
 /** One tick for everything that has been fired. Whoever plays far away from the host sees the others a moment
@@ -496,8 +561,10 @@ export function flyShots(w: World, on: Hits) {
   for (const s of w.shots) {
     if (s.hp <= 0) continue;
     const angle = s.angle ?? 0;
+    const from = { x: s.x, y: s.y };
+    const isRay = isInstant(s.weapon);
     const left = rangeOf(s.weapon) - (s.flown ?? 0);
-    const wall = castRay(w, s.x, s.y, angle, Math.min(left, SPEED[s.kind]! / TPS));
+    const wall = castRay(w, s.x, s.y, angle, isRay ? left : Math.min(left, SPEED[s.kind]! / TPS));
     let best = wall.distance;
     let hit = wall.tile === null ? null : () => w.tiles[wall.tile!] !== WALL && s.kind === ShotKind.Bullet && on.brick(wall.tile!, s);
     const consider = (at: Point, close: number, then: () => void) => {
@@ -514,13 +581,14 @@ export function flyShots(w: World, on: Hits) {
       consider(at, HIT_THING, () => on.grenade(m, at));
     }
     for (const other of w.shots) {
-      if (other.kind !== ShotKind.Rocket || other === s || other.hp <= 0) continue;
+      if (other.kind !== ShotKind.Rocket || other === s || other.hp <= 0 || !isArmed(other) || !isArmed(s)) continue;
       consider(other, HIT_THING, () => {
         other.hp = 0;
         on.rocket(other.x, other.y, other.owner);
       });
     }
-    const then = w.trail.get(w.tick - (s.lag ?? 0));
+    // A bullet that does not have to get there hits where they were when it was fired, one tick ago.
+    const then = w.trail.get(w.tick - (s.lag ?? 0) - Number(isRay));
     for (const p of w.players) {
       if (p.alive && p.slot !== s.owner && canHurt(w, s.owner, p.slot)) consider(then?.[p.slot] ?? p, HIT[s.kind]!, () => on.player(p, s));
     }
@@ -529,6 +597,7 @@ export function flyShots(w: World, on: Hits) {
     s.x += Math.cos(angle) * way;
     s.y += Math.sin(angle) * way;
     s.flown = (s.flown ?? 0) + way;
+    if (isRay) on.ray(s, from);
     if (!isHit) {
       if (way >= left) s.hp = 0; // it does not get any further
       continue;
@@ -647,25 +716,29 @@ export function gunOffer(floor: Floor, p: Player): Offer | null {
   return { i: item.i, kind: item.kind, instead: isLoot(old) ? old : null };
 }
 
-/** Takes a gun into the hands. Returns the one that was in its slot, to put down, unless it was only the first pistol. */
+/** Takes a gun into the hands. From now on it is theirs, until they die. Returns the one that they had before, to put down, unless
+ *  it was only the first pistol. */
 export function takeGun(p: Player, { kind, n }: Pick<Item, 'kind' | 'n'>): Pick<Item, 'kind' | 'n'> | null {
   const slot = slotOf(kind);
-  const old = p.loadout[slot];
-  const left = isLoot(old) ? p.ammo[old] : 0;
+  const old = slot === PISTOL_SLOT ? p.soldier!.pistol : p.loadout[slot];
+  const left = isLoot(old) ? p.ammo[old] - partOf(old, p.ammo[old]) : 0;
   if (isLoot(old)) {
     p.ammo[old] = 0;
     forgetReceipts(p, old);
   }
+  if (slot === PISTOL_SLOT) p.soldier!.pistol = kind;
   p.ammo[kind] = n;
   p.loadout = p.loadout.with(slot, kind);
   p.weapon = kind;
   p.aiming = false;
-  return isLoot(old) && left > 0 ? { kind: old, n: left } : null;
+  tidy(p); // it may be empty
+  return isLoot(old) ? { kind: old, n: left } : null;
 }
 
-/** What falls to the floor when somebody dies, each thing on a tile of its own. */
+/** What falls to the floor when somebody dies, each thing on a tile of its own. A gun does that also without bullets: whoever takes it
+ *  has it for the next rounds. */
 export function belongings(p: Player): [kind: number, n: number][] {
-  const guns = p.loadout.filter(isLoot).map((kind): [number, number] => [kind, p.ammo[kind]]);
+  const guns = [p.loadout[MAIN_SLOT], p.soldier!.pistol].filter(isLoot).map((kind): [number, number] => [kind, p.ammo[kind] - partOf(kind, p.ammo[kind])]);
   const single = [WEAPON.satchel, ...GRENADES].flatMap((kind) => Array.from({ length: p.ammo[kind] }, (): [number, number] => [kind, 1]));
   return [...guns, ...single, ...(p.soldier!.kit ? [[KIT, 1] as [number, number]] : [])];
 }
@@ -689,21 +762,57 @@ export interface Ware {
   side?: number;
 }
 
-export const WARES: Ware[] = [
-  { item: SMG, price: 1200, about: 'Fires very fast, but not very straight. 5 hits, and 120 bullets.' },
-  { item: SHOTGUN, price: 1300, about: '7 bullets at once, side by side, up to 10 tiles far. Right in front of somebody one shot is enough. 24 shots.' },
-  { item: RIFLE, price: 2700, about: 'Keeps firing for as long as you hold the button. 3 hits, and 90 bullets.' },
-  { item: WEAPON.rocket, price: 3500, about: '2 rockets. Each of them blows a 5 x 5 hole where it hits something.' },
-  { item: MACHINE_GUN, price: 4200, about: '200 bullets, and it never stops for as long as you hold the button. 4 hits. It is heavy: you walk slower with it.' },
-  { item: SNIPER, price: 4750, about: 'One hit is enough, and you see further to where you aim. 10 bullets, one at a time. You walk a bit slower with it.' },
-  { item: REVOLVER, price: 700, about: 'Takes the place of the pistol. 2 hits, and 12 bullets.' },
-  { item: FRAG, price: 300, about: 'Goes off half a second after it lands. 5 x 5 tiles.' },
-  { item: SMOKE, price: 300, about: 'Half a second after it lands, nobody sees what is in 7 x 7 tiles any more, for 15 seconds.' },
-  { item: WEAPON.flashbang, price: 200, about: 'Goes off half a second after it lands, and blinds everybody who can see it.' },
-  { item: FIREBOMB, price: 500, about: 'Half a second after it lands 5 x 5 tiles burn, for 7 seconds. Whoever stands in there loses 40 every second. Smoke puts it out.' },
-  { item: WEAPON.satchel, price: 600, about: 'Barely visible on the floor. Secondary fire sets it off, and so does any shot. 5 x 5 tiles.' },
-  { item: KIT, price: 400, about: 'You defuse in 5 seconds instead of 10.', side: COUNTER },
+/** The columns of the buy menu, and what is in them from top to bottom. */
+export const COLUMNS: { name: string; wares: Ware[] }[] = [
+  {
+    name: 'Equipment',
+    wares: [
+      { item: KIT, price: 400, about: 'You defuse in 5 seconds instead of 10.', side: COUNTER },
+      { item: WEAPON.satchel, price: 600, about: 'Barely visible on the floor. Secondary fire sets it off, and so does any shot. 5 x 5 tiles.' },
+    ],
+  },
+  {
+    name: 'Pistols',
+    wares: [
+      { item: DUALS, price: 300, about: 'One in each hand: they fire as fast as you can click. 5 hits, and 40 bullets.' },
+      { item: BURST_PISTOL, price: 500, about: '3 bullets with every click. 4 hits, and 36 bullets.' },
+      { item: AUTO_PISTOL, price: 600, about: 'Keeps firing for as long as you hold the button, up to 14 tiles far. 5 hits, and 40 bullets.' },
+      { item: REVOLVER, price: 700, about: 'Only 2 hits, but it is slow. 12 bullets.' },
+    ],
+  },
+  {
+    name: 'Mid-tier',
+    wares: [
+      { item: SMG, price: 1200, about: 'Fires very fast, but not very straight. 5 hits, and 120 bullets.' },
+      { item: SHOTGUN, price: 1300, about: '7 bullets at once, side by side, up to 10 tiles far. Right in front of somebody one shot is enough. 24 shots.' },
+      { item: QUIET_SMG, price: 1600, about: 'Only those close by hear it. There is no flash, and it does not give you away for long when you hide. 4 hits, and 90 bullets.' },
+      { item: AUTO_SHOTGUN, price: 2000, about: '6 bullets at once, up to 8 tiles far, and it keeps firing for as long as you hold the button. 2 shots from close by. 30 shots.' },
+      { item: WEAPON.rocket, price: 3500, about: '2 rockets. Each of them blows a 5 x 5 hole where it hits something.' },
+      { item: MACHINE_GUN, price: 4200, about: '200 bullets, and it never stops for as long as you hold the button. 4 hits. It is heavy: you walk slower with it.' },
+    ],
+  },
+  {
+    name: 'Rifles',
+    wares: [
+      { item: SCOUT, price: 1800, about: 'A light sniper rifle: 2 hits, and the bullet is there at once. You see further to where you aim, and do not walk slower. 15 bullets.' },
+      { item: LIGHT_RIFLE, price: 1900, about: 'Keeps firing for as long as you hold the button. 4 hits, and 100 bullets.' },
+      { item: RIFLE, price: 2700, about: 'Keeps firing for as long as you hold the button. 3 hits, and 90 bullets.' },
+      { item: QUIET_RIFLE, price: 2900, about: 'Only those close by hear it. There is no flash, and it fires very straight. 3 hits, and 60 bullets.' },
+      { item: SNIPER, price: 4750, about: 'One hit is enough, and the bullet is there at once, however far that is. You see further to where you aim. 10 bullets. You walk a bit slower with it.' },
+      { item: AUTO_SNIPER, price: 5000, about: 'Keeps firing for as long as you hold the button, and every bullet is there at once. 2 hits, and 20 bullets. You see further, but you walk slower with it.' },
+    ],
+  },
+  {
+    name: 'Grenades',
+    wares: [
+      { item: WEAPON.flashbang, price: 200, about: 'Goes off half a second after it lands, and blinds everybody who can see it.' },
+      { item: SMOKE, price: 300, about: 'Half a second after it lands, nobody sees what is in 7 x 7 tiles any more, for 15 seconds.' },
+      { item: FRAG, price: 300, about: 'Goes off half a second after it lands. 5 x 5 tiles.' },
+      { item: FIREBOMB, price: 500, about: 'Half a second after it lands 5 x 5 tiles burn, for 7 seconds. Whoever stands in there loses 40 every second. Smoke puts it out.' },
+    ],
+  },
 ];
+export const WARES = COLUMNS.flatMap(({ wares }) => wares);
 
 export type Refusal = 'side' | 'screen' | 'full' | 'time' | 'place' | 'money';
 
@@ -768,6 +877,8 @@ export function giveBack(w: World, slot: number, item: number): GameEvent[] {
   if (item === KIT) soldier.kit = false;
   else {
     p.ammo[item] -= isGun(item) ? p.ammo[item] : 1;
+    if (slotOf(item) === MAIN_SLOT) p.loadout = p.loadout.with(MAIN_SLOT, null);
+    if (slotOf(item) === PISTOL_SLOT) soldier.pistol = WEAPON.gun;
     tidy(p);
   }
   pay(p, ware.price);

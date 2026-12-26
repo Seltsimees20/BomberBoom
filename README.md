@@ -136,7 +136,7 @@ Some networks (many mobile, school and company networks, and some blockers) do n
 3. Open the **Actions** tab, click the newest **Deploy** and then **Re-run all jobs**. (Or upload a new version, that does the same.)
 4. When it is green, the summary says **The relay is on**. In the game, **Settings**, **Check** now says "Works" next to **Over the relay**.
 
-On Cloudflare's free plan the relay costs nothing. When the free share of a day is used up, it stops until midnight UTC. One day is enough for about 10 hours of play with one friend over the relay, or 3 hours with three. Friends who connect directly do not use it at all.
+On Cloudflare's free plan the relay costs nothing. When the free share of a day is used up, it stops until midnight UTC. One day is enough for about 10 hours of play with one friend over the relay, or 3 hours with three. If you talk a lot in the voice chat, it is about a third less. Friends who connect directly do not use it at all.
 
 ### If it turns red
 
@@ -204,12 +204,12 @@ All keys can be changed in **Settings**, and so can the order of your weapons, h
 
 You can also change them in the middle of a game: press `P` or `Esc` and click **Settings**. **Done** leads back into the game. The host finds **Mode and speeds** there as well.
 
-**Your own sounds.** Under **Sound** you can choose a file of your own for five sounds of Bomb plant: when somebody is planting, when it is planted, when it is defused, when the terrorists win a round, and when the counter-terrorists win one. WAV, MP3 and whatever else your browser plays will do, up to one minute and 20 MB. The game brings every file to about the same loudness. It stays on this computer, and only you hear it.
+**Your own sounds.** Under **Sound** you can choose a file of your own for five sounds of Bomb plant: when somebody is planting, when it is planted, when it is defused, when the terrorists win a round, and when the counter-terrorists win one. A click on **Sounds of the guns** shows the guns too: listen to each of them there, or choose a file for its shot. WAV, MP3 and whatever else your browser plays will do, up to one minute and 20 MB. The game brings every file to about the same loudness. It stays on this computer, and only you hear it.
 
 If everybody should hear them, put the files into your repository:
 
 1. On GitHub, open the folder `src/audio`.
-2. Click **Add file**, then **Upload files**, and drop your files there. You do not need all five. They have to be called like this, with the ending they have, for example `t.wav` or `defused.mp3`:
+2. Click **Add file**, then **Upload files**, and drop your files there. You do not need all of them. They have to be called like this, with the ending they have, for example `t.wav` or `defused.mp3`:
 
    | Name | When you hear it |
    | --- | --- |
@@ -218,10 +218,20 @@ If everybody should hear them, put the files into your repository:
    | `defused` | The C4 is defused |
    | `t` | The terrorists win a round |
    | `ct` | The counter-terrorists win a round |
+   | `pistol` | A shot of the pistol. In the other games this is the gun. |
+   | `duals`, `burstpistol`, `autopistol`, `revolver` | A shot of one of the other pistols |
+   | `smg`, `silencedsmg` | A shot of one of the submachine guns |
+   | `shotgun`, `autoshotgun` | A shot of one of the shotguns |
+   | `rocket` | The rocket launcher fires |
+   | `machinegun` | A shot of the machine gun |
+   | `lightrifle`, `rifle`, `silencedrifle` | A shot of one of the rifles |
+   | `scout`, `sniper`, `autosniper` | A shot of one of the sniper rifles |
 
 3. Click **Commit changes** and wait until **Deploy** is green.
 
 An update of the game leaves these files alone. Everybody who opens your site gets them, so only use sounds that you are allowed to share. To go back to the sounds of the game, delete them on GitHub.
+
+For a gun, take a file with only one shot in it. The game skips silence at the beginning, and ends a shot after 4 seconds at the latest.
 
 ### Install it, and play without internet
 
@@ -264,6 +274,25 @@ For when you all sit in front of one big screen, and everybody has a computer of
 3. If nobody plays at the big screen itself, switch on **Just the big screen**. That computer then only shows the game.
 
 The button with the four corners makes the game fill the whole screen. There are no flashbangs in party mode, because nobody could see anything.
+
+### Voice chat
+
+You can talk with everybody in the room, in the lobby and in the game. It is part of the game: nobody has to install or set up anything.
+
+1. Click **Mic** in the lobby, under the players, or the button with the microphone in the game. The first time your browser asks whether this page may listen: allow it.
+2. The others now hear you whenever you speak. A click on the same button switches the microphone off again.
+
+If you do not want it to be on all the time, leave it off and hold `V` while you talk. You can take another key in **Settings**.
+
+- Whoever talks is shown on the board, and the speaker next to their name lights up. Click that speaker to mute somebody. That is only for you, they do not notice.
+- The host decides under **Voice chat** in the lobby who hears whom: **All**, **Team** (during a game only your own team, also those who are out) or **Off**.
+- How loud the others are is in **Settings** under **Sound**. You hear them also when the sound of the game is off.
+- **Use headphones.** The browser takes away most of the echo, but two devices in the same room can start to whistle. With Bluetooth headphones everything sounds duller while the microphone is on, because Bluetooth cannot do both at once. If your computer has a microphone of its own, let the browser use that one.
+- In [Party mode](#party-mode) there is no voice chat, because you all sit in the same room.
+
+The microphone is always off until you switch it on, and it goes off by itself when you leave the room. After you let go of `V` it stays ready for a while, so your browser may still show it as in use, but nothing is sent. What you say goes to the host's browser and from there to the others, the same way as the game itself. Nothing is recorded or stored, and none of the public services gets to hear it. In an open room, strangers can hear you too.
+
+Browsers only allow the microphone on addresses that start with `https://`, like your `pages.dev` address.
 
 ### Loadout and buy menu
 
@@ -431,7 +460,7 @@ The host picks one of six maps. You can get everywhere without breaking a single
 
 **A round**
 
-- One of the terrorists has the C4, and only their own side knows who. It has to be planted at bombsite **A** or **B**: stand there and hold `E` for 3 seconds. 40 seconds later it goes off, and the terrorists have won. The seconds are above the C4, so only those who see it know how long there is.
+- One of the terrorists has the C4, and only their own side knows who. It has to be planted at bombsite **A** or **B**: stand there and hold `E` for 3 seconds. 40 seconds later it goes off, and the terrorists have won. There is no timer for that: the C4 beeps and blinks, faster and faster the less time there is.
 - The counter-terrorists have to stop that. Once it is planted they have to defuse it: stand next to it and hold `E` for 10 seconds, or for 5 with a defuse kit. The bar below them shows how far they are.
 - When everybody on one side is out, the other side wins. But once the C4 is planted, somebody still has to defuse it, even if all terrorists are out.
 - If nothing is planted after 1:55, the counter-terrorists win.
@@ -445,25 +474,36 @@ The first side with 13 rounds wins. The host can also pick 3, 5 or 8. In the mid
 
 **Weapons and what they cost**
 
-| Slot | Weapon | Price | What it does |
+| Column | Weapon | Price | What it does |
 | --- | --- | --- | --- |
-| 1 | Bomb | Free | Like in the other games. |
-| 2 | Submachine gun | $1,200 | 120 bullets, 5 hits. Fires very fast for as long as you hold the button, but not very straight. |
-| 2 | Shotgun | $1,300 | 24 shots of 7 bullets each, side by side, up to 10 tiles far. Right in front of somebody one shot is enough. |
-| 2 | Rifle | $2,700 | 90 bullets, 3 hits. Fires for as long as you hold the button. |
-| 2 | Rocket launcher | $3,500 | 2 rockets with a 5 x 5 hole each. |
-| 2 | Machine gun | $4,200 | 200 bullets, 4 hits. Fires for as long as you hold the button. You walk slower with it in your hands. |
-| 2 | Sniper rifle | $4,750 | 10 bullets, one hit is enough. You see further to where you aim, and walk a bit slower. |
-| 3 | Pistol | Free | 30 bullets, 4 hits. |
-| 3 | Revolver | $700 | 12 bullets, 2 hits. Takes the place of the pistol. |
-| 4 | Frag grenade | $300 | 5 x 5 tiles. |
-| 4 | Smoke grenade | $300 | Nobody sees what is in 7 x 7 tiles, for 15 seconds. |
-| 4 | Flashbang | $200 | Up to 2. Only when everybody has a screen of their own. |
-| 4 | Fire grenade | $500 | 5 x 5 tiles burn for 7 seconds. Whoever stands in there loses 40 of their 100 every second. Smoke puts it out. |
-| 5 | Satchel | $600 | Up to 2. Secondary fire sets them off, 5 x 5 tiles. |
-| | Defuse kit | $400 | Only counter-terrorists see it in their buy menu. |
+|  | Bomb | Free | Like in the other games. |
+|  | Pistol | Free | 30 bullets, 4 hits. |
+| Equipment | Defuse kit | $400 | Only counter-terrorists see it in their buy menu. |
+| Equipment | Satchel | $600 | Up to 2. Secondary fire sets them off, 5 x 5 tiles. |
+| Pistols | Dual pistols | $300 | 40 bullets, 5 hits. One in each hand: they fire as fast as you can click. |
+| Pistols | Burst pistol | $500 | 36 bullets, 4 hits. 3 bullets with every click. |
+| Pistols | Auto pistol | $600 | 40 bullets, 5 hits. Fires for as long as you hold the button, up to 14 tiles far. |
+| Pistols | Revolver | $700 | 12 bullets, 2 hits. |
+| Mid-tier | Submachine gun | $1,200 | 120 bullets, 5 hits. Fires very fast for as long as you hold the button, but not very straight. |
+| Mid-tier | Shotgun | $1,300 | 24 shots of 7 bullets each, side by side, up to 10 tiles far. Right in front of somebody one shot is enough. |
+| Mid-tier | Silenced SMG | $1,600 | 90 bullets, 4 hits. Fires for as long as you hold the button. It is silenced. |
+| Mid-tier | Auto shotgun | $2,000 | 30 shots of 6 bullets each, up to 8 tiles far. Fires for as long as you hold the button. 2 shots from close by. |
+| Mid-tier | Rocket launcher | $3,500 | 2 rockets with a 5 x 5 hole each. |
+| Mid-tier | Machine gun | $4,200 | 200 bullets, 4 hits. Fires for as long as you hold the button. You walk slower with it in your hands. |
+| Rifles | Scout rifle | $1,800 | A light sniper rifle with 15 bullets, 2 hits. You see further to where you aim, and do not walk slower. |
+| Rifles | Light rifle | $1,900 | 100 bullets, 4 hits. Fires for as long as you hold the button. |
+| Rifles | Rifle | $2,700 | 90 bullets, 3 hits. Fires for as long as you hold the button. |
+| Rifles | Silenced rifle | $2,900 | 60 bullets, 3 hits. Fires very straight for as long as you hold the button. It is silenced. |
+| Rifles | Sniper rifle | $4,750 | 10 bullets, one hit is enough. You see further to where you aim, and walk a bit slower. |
+| Rifles | Auto sniper | $5,000 | 20 bullets, 2 hits. Fires for as long as you hold the button. You see further to where you aim, but walk slower. |
+| Grenades | Flashbang | $200 | Up to 2. Only when everybody has a screen of their own. |
+| Grenades | Smoke grenade | $300 | Nobody sees what is in 7 x 7 tiles, for 15 seconds. |
+| Grenades | Frag grenade | $300 | 5 x 5 tiles. |
+| Grenades | Fire grenade | $500 | 5 x 5 tiles burn for 7 seconds. Whoever stands in there loses 40 of their 100 every second. Smoke puts it out. |
 
-So you can carry a big gun and a pistol, a few grenades and satchels, all at the same time. The number of the slot is also the key for it. Every explosion kills at once. All grenades go off half a second after they land. Press `4` again for the next kind of grenade.
+The bullets of the three sniper rifles are there at once, however far that is. A silenced gun has no flash, only those within 12 tiles hear it, and it does not give you away for long when you hide.
+
+You carry all of this at the same time: the bomb in slot 1, one big gun from mid-tier or rifles in slot 2, a pistol in slot 3, grenades in slot 4 and satchels in slot 5. The number of the slot is also the key for it. Every explosion kills at once. All grenades go off half a second after they land. Press `4` again for the next kind of grenade.
 
 The bomb, satchels and the C4 stay exactly where you put them, also between two tiles. The explosion begins right there and is as big as always. A bomb between two rows reaches into both of them, and breaks the bricks on both sides if at least a quarter of them is in it.
 
@@ -472,9 +512,10 @@ The bomb, satchels and the C4 stay exactly where you put them, also between two 
 - You start with $800, and can have up to $16,000. A kill is $300.
 - A round that you win is $3,250, or $3,500 with the C4. One that you lose is $1,900, and $500 more for each one in a row, up to $3,400.
 - Whoever plants or defuses gets $300. If the terrorists have planted it and lose anyway, each of them gets $800 more.
-- The buy menu opens before each round, and with `B`. A click buys. Two number keys do too: first the slot, then the weapon on that shelf. `2` and `3` is the rifle, for example. You can buy until 20 seconds after the start, and only where your side starts.
+- The buy menu opens before each round, and with `B`. It has five columns: equipment, pistols, mid-tier, rifles and grenades. A click buys. Two number keys do too: first the column, then the weapon in it. `4` and `3` is the rifle, for example. You can buy until 20 seconds after the start, and only where your side starts.
 - For as long as you can buy, you can also give back what you have bought in this round, for the full price. Click the red button on it. It has to be unused: with one shot fired, the gun is yours.
-- If you survive, you keep everything for the next round. If you die, others can pick it up: `E` takes a gun and puts yours down for it, everything else you get by walking over it.
+- If you survive, you keep everything for the next round, and your guns are full again. If you die, others can pick it up: `E` takes a gun and puts yours down for it, everything else you get by walking over it.
+- A gun that you take from the floor is yours until you die, no matter whose it was. That also goes for the moment after a round, before the next one begins.
 
 **Moving and aiming**
 
@@ -489,7 +530,7 @@ On a phone, push the right pad all the way to fire. The button for taking things
 - The player who makes the lobby is the **host**. Their browser runs the game, and everyone else connects to them. When the host leaves, the game ends.
 - **Straight if possible, over the relay if not.** The lobby shows "relay" next to the ping of whoever needs it. If a network changes or starts blocking in the middle of a game, the game changes over by itself within a few seconds.
 - **A username is yours while the page is open.** There are no accounts, so when you close the page the name is free again.
-- Two browsers cannot find each other with nothing in between. For that, the game uses four free public services side by side: the [PeerJS](https://peerjs.com) matchmaker, and three message services (EMQX, HiveMQ and Mosquitto). With the relay switched on, your own site is the fifth. Only usernames, invites, open rooms and connection details go through them, never the game itself. One that works is enough.
+- Two browsers cannot find each other with nothing in between. For that, the game uses four free public services side by side: the [PeerJS](https://peerjs.com) matchmaker, and three message services (EMQX, HiveMQ and Mosquitto). With the relay switched on, your own site is the fifth. Only usernames, invites, open rooms and connection details go through them, never the game itself or what you say. One that works is enough.
 - **There is no list of rooms on a server.** Whoever has an open room tells everybody who is looking at the room browser. The ping in the list is a guess, the real one is in the lobby. For the guess, an open room also tells roughly where its host is: the country, the time zone and the nearest Cloudflare data center. Private rooms tell nothing.
 - As with any direct connection, the players in a game can find out each other's IP address. That goes for strangers in an open room too.
 
@@ -546,6 +587,7 @@ This has no relay, everything else works. `npm test` runs the tests: the game ru
 | Bomb plant: its maps | `src/game/sites.ts` |
 | Pictures | `src/render/sprites.ts` |
 | Sounds and music. The voice lines are the game's own, made with the open voice model Kokoro (Apache 2.0) | `src/audio/` |
+| Voice chat | `Voice` and `WORKLET` in `src/audio/audio.ts`, and who hears whom in `hears` in `src/app/app.ts` |
 | The rules themselves | `src/game/engine.ts` and `src/game/player.ts` |
 | Online play | `src/net/` (connection) and `src/play/` (host and guest) |
 | The room browser | `src/app/search.ts` and `src/ui/Search.tsx` |

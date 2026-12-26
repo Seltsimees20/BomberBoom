@@ -12,8 +12,9 @@ import {
 import { crossTiles, kamikazeTiles, squareTiles } from './engine';
 import { isInside } from './maps';
 import {
-  COUNTER, FIREBOMB, FRAG, FRAG_RADIUS, FREEZE_TICKS, GRENADE_SLOT, GUNS, KIT, MACHINE_GUN, MAIN_SLOT, PISTOL_SLOT, REVOLVER, RIFLE, SHOTGUN, SMG, SMOKE, SNIPER, TERRORISTS,
-  THROW_RANGE, WARES, burstTiles, castRay, gunOffer, paceWith, reaches, slotOf, ticksFor,
+  AUTO_PISTOL, AUTO_SHOTGUN, AUTO_SNIPER, BURST_PISTOL, COUNTER, DUALS, FIREBOMB, FRAG, FRAG_RADIUS, FREEZE_TICKS, GRENADE_SLOT, GUNS, KIT, LIGHT_RIFLE, MACHINE_GUN, MAIN_SLOT,
+  PISTOL_SLOT, QUIET_RANGE, QUIET_RIFLE, QUIET_SMG, REVOLVER, RIFLE, SCOUT, SHOTGUN, SMG, SMOKE, SNIPER, TERRORISTS,
+  THROW_RANGE, WARES, burstTiles, castRay, gunOnFloor, isInstant, isQuiet, paceWith, reaches, slotOf, ticksFor,
 } from './plant';
 import { isFree, isReady, stepLength } from './player';
 import { BIG_MAPS, Zone } from './sites';
@@ -694,7 +695,10 @@ const SKILLS: Skill[] = [
 ];
 
 /** How far away it likes to be with this in its hands, in tiles. */
-const COMFORT: Record<number, number> = { [SHOTGUN]: 3, [SMG]: 5, [REVOLVER]: 7, [RIFLE]: 8, [WEAPON.rocket]: 8, [MACHINE_GUN]: 9, [SNIPER]: 12 };
+const COMFORT: Record<number, number> = {
+  [AUTO_SHOTGUN]: 3, [SHOTGUN]: 3, [AUTO_PISTOL]: 5, [SMG]: 5, [QUIET_SMG]: 6, [REVOLVER]: 7, [RIFLE]: 8, [LIGHT_RIFLE]: 8, [WEAPON.rocket]: 8, [QUIET_RIFLE]: 9, [MACHINE_GUN]: 9,
+  [SCOUT]: 11, [AUTO_SNIPER]: 11, [SNIPER]: 12,
+};
 /** Half of what is on a screen, in tiles. */
 const SCREEN = { x: 14.5, y: 8.5 };
 /** For how long it remembers where somebody was, in ticks. */
@@ -984,12 +988,15 @@ export class SoldierBot {
     const isCounter = me.team === COUNTER;
     let isArmed = me.loadout[MAIN_SLOT] !== null;
     if (!isArmed) {
-      const dream = this.taste < 0.14 ? SNIPER : this.taste < 0.22 ? MACHINE_GUN : this.taste < 0.28 ? WEAPON.rocket : RIFLE;
+      // One that it would like to have, one that will do, and one that it can nearly always pay for.
+      const pick = (...kinds: number[]) => kinds[Math.floor(this.random() * kinds.length)];
+      const dream = this.taste < 0.12 ? SNIPER : this.taste < 0.17 ? AUTO_SNIPER : this.taste < 0.24 ? MACHINE_GUN : this.taste < 0.3 ? WEAPON.rocket : this.taste < 0.55 ? QUIET_RIFLE : RIFLE;
+      const middling = this.taste < 0.17 ? SCOUT : pick(LIGHT_RIFLE, LIGHT_RIFLE, AUTO_SHOTGUN, QUIET_SMG);
       const cheap = this.taste < 0.62 ? SMG : SHOTGUN;
       // Whoever thinks ahead waits a round for a good gun.
       const isSaving = isClever && money > 1300 && money < 2400 && this.random() < 0.6;
-      isArmed = buy(dream, 200) || buy(RIFLE) || (!isSaving && buy(cheap));
-      if (!isArmed && !isSaving && this.random() < 0.6) buy(REVOLVER);
+      isArmed = buy(dream, 200) || buy(RIFLE) || (!isSaving && (buy(middling) || buy(cheap)));
+      if (!isArmed && !isSaving && this.random() < 0.6) buy(pick(DUALS, BURST_PISTOL, AUTO_PISTOL, REVOLVER));
     }
     if (isCounter && !me.soldier.kit && (isArmed || !isSlow)) buy(KIT, isArmed ? 0 : 200);
     const grenades = [FRAG, FIREBOMB, SMOKE, WEAPON.flashbang].filter((kind) => me.ammo[kind] === 0 && (kind !== WEAPON.flashbang || w.ownScreens));
@@ -1092,7 +1099,7 @@ export class SoldierBot {
     const distance = between(me, p);
     const speed = this.speeds[p.slot];
     const hasFired = p.soldier!.wait > 0 && p.soldier!.wait === (GUNS[p.weapon]?.pause ?? -1);
-    return hasFired ? distance < 24 : distance < 10 && Math.hypot(speed.x, speed.y) > 0.85 * stepLength(w.rules, false);
+    return hasFired ? distance < (isQuiet(p.weapon) ? QUIET_RANGE : 24) : distance < 10 && Math.hypot(speed.x, speed.y) > 0.85 * stepLength(w.rules, false);
   }
 
   /** Whom it shoots at: the closest one that it can hit from here. Also somebody that it has been waiting for takes it a
@@ -1136,8 +1143,8 @@ export class SoldierBot {
   /** Whoever has no big gun takes one that lies close by. If that does not work out, it forgets about it. */
   private gunNear(w: World, me: Player): Point | null {
     const far = (i: number) => between(pointAt(w, i), me);
-    const isGood = (id: number, i: number, kind: number) => GUNS[kind] !== undefined && slotOf(kind) === MAIN_SLOT && !this.given.has(id) && !this.hot.has(i) && far(i) < 7;
-    const [gun] = w.items.filter(({ id, i, kind }) => isGood(id, i, kind) && isClear(w, me, pointAt(w, i))).sort((a, b) => far(a.i) - far(b.i));
+    const isGood = (id: number, i: number, kind: number, n: number) => n > 0 && GUNS[kind] !== undefined && slotOf(kind) === MAIN_SLOT && !this.given.has(id) && !this.hot.has(i) && far(i) < 7;
+    const [gun] = w.items.filter(({ id, i, kind, n }) => isGood(id, i, kind, n) && isClear(w, me, pointAt(w, i))).sort((a, b) => far(a.i) - far(b.i));
     if (!gun) return null;
     if (this.fetching.id !== gun.id) this.fetching = { id: gun.id, since: w.tick };
     if (w.tick - this.fetching.since > 3 * TPS) this.given.add(gun.id);
@@ -1324,8 +1331,8 @@ export class SoldierBot {
     const wanted = to ? angleTo(me, to) + (rival ? 0 : 0.5 * Math.sin(w.tick / 50 + this.slot)) : Math.hypot(speed.x, speed.y) > 0.01 ? Math.atan2(speed.y, speed.x) : s.aim;
     o.aim = s.aim + Math.max(-this.skill.turn, Math.min(this.skill.turn, turnTo(s.aim, wanted)));
     // A better gun on the floor.
-    const offer = main === null ? gunOffer(w, me) : null;
-    if (offer && (slotOf(offer.kind) === MAIN_SLOT || me.loadout[PISTOL_SLOT] === WEAPON.gun)) o.use = !s.using;
+    const other = main === null ? gunOnFloor(w, me) : undefined;
+    if (other && other.n > 0 && (slotOf(other.kind) === MAIN_SLOT || me.loadout[PISTOL_SLOT] === WEAPON.gun)) o.use = !s.using;
   }
 
   private armFor(w: World, me: Player, s: Soldier, prey: Player) {
@@ -1334,10 +1341,11 @@ export class SoldierBot {
     const distance = between(me, prey);
     if (main === null) return pistol;
     const isHeld = me.weapon === main;
-    if (main === SHOTGUN) return distance < (isHeld ? 9 : 7) ? main : pistol;
-    if (main === SNIPER) return distance > (isHeld ? 3 : 4) && s.cool < 40 ? main : pistol;
+    const { range, hasScope, isAutomatic } = GUNS[main];
+    if (range < 12) return distance < range - (isHeld ? 1 : 3) ? main : pistol;
+    if (hasScope && !isAutomatic) return distance > (isHeld ? 3 : 4) && s.cool < 40 ? main : pistol;
     if (main === WEAPON.rocket) {
-      const isSafe = distance > (isHeld ? 4 : 5) && !w.players.some((p) => p.alive && p !== prey && canHurt(w, this.slot, p.slot) && p.team === me.team && between(p, prey) < 3.5);
+      const isSafe = distance > (isHeld ? 5 : 6) && !w.players.some((p) => p.alive && p !== prey && canHurt(w, this.slot, p.slot) && p.team === me.team && between(p, prey) < 3.5);
       return isSafe && s.cool < 20 ? main : pistol;
     }
     return main;
@@ -1348,7 +1356,7 @@ export class SoldierBot {
     const weapon = this.armFor(w, me, s, prey);
     if (me.weapon !== weapon) o.change = slotOf(weapon) + 3;
     const distance = between(me, prey);
-    const time = (distance / (weapon === WEAPON.rocket ? ROCKET_SPEED : BULLET_SPEED)) * TPS;
+    const time = isInstant(weapon) ? 0 : (distance / (weapon === WEAPON.rocket ? ROCKET_SPEED : BULLET_SPEED)) * TPS;
     const speed = this.speeds[prey.slot];
     const exact = Math.atan2(prey.y + speed.y * time * lead - me.y, prey.x + speed.x * time * lead - me.x);
     if (w.tick >= this.sway.until) {
@@ -1362,6 +1370,7 @@ export class SoldierBot {
     o.reach = Math.min(THROW_RANGE, distance);
     if (me.weapon !== weapon || w.tick < this.ready || Math.abs(turnTo(o.aim, wanted)) > Math.max(0.05, 0.4 / distance)) return;
     if (w.friendlyFire && w.players.some((p) => p.alive && p !== me && p.team === me.team && (reaches(me, o.aim, p, 0.6) ?? Infinity) < distance)) return;
+    if (weapon === WEAPON.rocket && castRay(w, me.x, me.y, o.aim, 5.5).tile !== null) return; // it would go off right in front of it
     const isReady = s.wait === 0 && (s.cool === 0 || slotOf(weapon) !== MAIN_SLOT);
     const gun = GUNS[weapon];
     o.fire = gun.isAutomatic || !s.firing;

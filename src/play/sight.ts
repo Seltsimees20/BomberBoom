@@ -4,7 +4,7 @@
 
 import { DT, FLASH_FAR, FLASH_TIME, GRID_H, GRID_W, TOUCH_DISTANCE, TPS } from '../game/constants';
 import { shotSpeed } from '../game/engine';
-import { FADE_TICKS, SNIPER, castRay, rangeOf, reaches } from '../game/plant';
+import { FADE_TICKS, GUNS, castRay, rangeOf, reaches } from '../game/plant';
 import { SHOTS } from '../game/player';
 import { canHurt } from '../game/teams';
 import { DX, DY, FLOOR, ShotKind, columnOf, inGrid, isBorder, rowOf, tileAt, type Board, type Point } from '../game/types';
@@ -180,7 +180,7 @@ export class Camera {
   }
 
   private lookAhead([p, ...others]: FramePlayer[], now: number) {
-    const s = others.length === 0 && p?.weapon === SNIPER ? p.soldier : null;
+    const s = others.length === 0 && p && GUNS[p.weapon]?.hasScope ? p.soldier : null;
     const far = s ? Math.min(AHEAD, 0.6 * s.reach) : 0;
     const to = s ? { x: Math.cos(s.aim) * far, y: Math.sin(s.aim) * far } : { x: 0, y: 0 };
     const k = 1 - Math.exp((this.last - now) / SWING);

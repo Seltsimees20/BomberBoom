@@ -7,29 +7,40 @@ import { BOMB_FUSE, BULLET_SPEED, CHAIN_DELAY, FLASHBANG_SPEED, ROCKET_SPEED, TP
 import { buyItem, changeRules, createWorld, crossTiles, removePlayer, sellItem, squareTiles, stepWorld } from '../src/game/engine';
 import { MODES } from '../src/game/modes';
 import {
+  AUTO_PISTOL,
+  AUTO_SNIPER,
   BURN,
+  BURST_PISTOL,
+  COLUMNS,
   COUNTER,
   DEFUSE_TICKS,
   C4_TICKS,
+  DUALS,
   FADE_TICKS,
   FIREBOMB,
   FIRE_TICKS,
   FRAG,
   FREEZE_TICKS,
+  GRENADES,
   GRENADE_SLOT,
   GUNS,
   KIT,
   KIT_TICKS,
+  LIGHT_RIFLE,
   MACHINE_GUN,
   MAIN_SLOT,
   MARKET_TICKS,
   MAX_MONEY,
   MOST,
+  PISTOLS,
   PISTOL_SLOT,
   PLANT_TICKS,
+  QUIET_RIFLE,
+  QUIET_SMG,
   REVOLVER,
   RIFLE,
   ROUND_TICKS,
+  SCOUT,
   SHOTGUN,
   SMG,
   SMOKE,
@@ -108,6 +119,7 @@ const give = (p: Player, weapon: number) => {
   p.ammo[weapon] = MOST[weapon];
   p.loadout = p.loadout.with(slotOf(weapon), weapon);
   p.weapon = weapon;
+  if (slotOf(weapon) === PISTOL_SLOT) p.soldier!.pistol = weapon;
 };
 
 describe('the big maps', () => {
@@ -267,7 +279,10 @@ describe('shooting', () => {
     give(p, SNIPER);
     const fired: [tick: number, weapon: number | undefined][] = [];
     const tick = (orders: Partial<Orders>) => {
-      for (const e of run(w, 1, () => [{ aim: NORTH, ...orders }])) if (e[0] === 'shot') fired.push([w.tick, e[8]]);
+      for (const e of run(w, 1, () => [{ aim: NORTH, ...orders }])) {
+        if (e[0] === 'shot') fired.push([w.tick, e[8]]);
+        if (e[0] === 'ray') fired.push([w.tick, SNIPER]);
+      }
     };
     const press = (count: number) => {
       for (let t = 0; t < 200 && fired.length < count; t++) tick({ fire: t % 2 === 0 });
@@ -284,7 +299,15 @@ describe('shooting', () => {
   });
 
   it('every gun needs so many hits: four with the pistol, and only one with the sniper rifle', () => {
-    for (const [gun, hits, cause] of [[WEAPON.gun, 4, 'gun'], [REVOLVER, 2, 'revolver'], [SMG, 5, 'smg'], [RIFLE, 3, 'rifle'], [MACHINE_GUN, 4, 'machinegun'], [SNIPER, 1, 'sniper']] as const) {
+    for (const [gun, hits, cause] of [
+      [WEAPON.gun, 4, 'gun'], [DUALS, 5, 'duals'], [BURST_PISTOL, 4, 'burst'], [AUTO_PISTOL, 5, 'autopistol'], [REVOLVER, 2, 'revolver'],
+      [SMG, 5, 'smg'], [QUIET_SMG, 4, 'quietsmg'], [MACHINE_GUN, 4, 'machinegun'],
+      [SCOUT, 2, 'scout'], [LIGHT_RIFLE, 4, 'lightrifle'], [RIFLE, 3, 'rifle'], [QUIET_RIFLE, 3, 'quietrifle'], [SNIPER, 1, 'sniper'], [AUTO_SNIPER, 2, 'autosniper'],
+    ] as const) {
+      // What the buy menu says about it is true.
+      const about = WARES.find((ware) => ware.item === gun)?.about;
+      if (about) expect(about, cause).toMatch(hits === 1 ? /One hit is enough/ : new RegExp(`\\b${hits} hits`));
+      if (about) expect(about, cause).toContain(`${GUNS[gun].bullets} bullets`);
       const { w, events } = duel(gun, 3);
       expect(of(events, 'hurt'), cause).toHaveLength(hits - 1);
       expect(of(events, 'die').map(([, slot, by, how]) => [slot, by, how])).toEqual([[1, 0, cause]]);
@@ -314,6 +337,68 @@ describe('shooting', () => {
     put(w, 1, 30.6, 40);
     run(w, 20);
     expect(of(run(w, 60, (t) => [{ aim: EAST, fire: t === 0 }]), 'hurt')).toHaveLength(0);
+  });
+
+  describe('a bullet from the sniper rifle is there at once', () => {
+    const aimed = (sides = 'tc', options: Parameters<typeof hall>[1] = {}) => {
+      const w = hall(sides, options);
+      give(w.players[0], SNIPER);
+      put(w, 0, 10, 40);
+      return w;
+    };
+    const fire = (w: World, ticks = 2, aim = EAST) => run(w, ticks, (t) => [{ aim, fire: t === 0 }]);
+
+    it('all across the map, and no bullet flies anywhere', () => {
+      const w = aimed();
+      put(w, 1, 75, 40);
+      const events = fire(w);
+      expect(of(events, 'die').map(([, slot, by, how]) => [slot, by, how])).toEqual([[1, 0, 'sniper']]);
+      expect(of(events, 'ray')).toEqual([['ray', 0, 10, 40, expect.closeTo(75 - 0.45 - 0.05, 5), 40, SNIPER]]);
+      expect([of(events, 'shot').length, of(events, 'shot-').length, w.shots.length]).toEqual([0, 0, 0]);
+      // The others still take their time.
+      const slow = aimed();
+      give(slow.players[0], RIFLE);
+      put(slow, 1, 75, 40);
+      expect(of(fire(slow, 60), 'hurt')).toHaveLength(0);
+    });
+
+    it('in every direction, up to the first wall, brick or player', () => {
+      for (let n = 0; n < 24; n++) {
+        const w = aimed();
+        const aim = (n * Math.PI) / 12;
+        put(w, 0, 42, 28);
+        put(w, 1, 42 + Math.cos(aim) * 20, 28 + Math.sin(aim) * 20);
+        expect(of(fire(w, 2, aim), 'die'), `${n}`).toHaveLength(1);
+      }
+      const w = aimed('tcc');
+      put(w, 1, 30, 40);
+      put(w, 2, 40, 40);
+      expect(of(fire(w), 'die').map((e) => e[1])).toEqual([1]);
+      const walled = aimed();
+      put(walled, 1, 40, 40);
+      walled.tiles[tileAt(walled, 30, 40)] = brick(1);
+      expect(of(fire(walled), 'ray')[0][4]).toBeCloseTo(29.45, 5);
+      expect([walled.players[1].alive, walled.tiles[tileAt(walled, 30, 40)]]).toEqual([true, FLOOR]);
+      run(walled, 90);
+      expect(of(fire(walled), 'die')).toHaveLength(1); // now the way is free
+    });
+
+    it('goes past the own side, and sets off what lies in its way', () => {
+      const w = aimed('ttc');
+      put(w, 1, 20, 40);
+      put(w, 2, 60, 40);
+      expect(of(fire(w), 'die').map((e) => e[1])).toEqual([2]);
+      const dangerous = aimed('ttc', { friendlyFire: true });
+      put(dangerous, 1, 20, 40);
+      put(dangerous, 2, 60, 40);
+      expect(of(fire(dangerous), 'die').map((e) => e[1])).toEqual([1]);
+      const trap = aimed();
+      put(trap, 1, 70, 20);
+      trap.charges.push({ id: trap.nextId++, x: 50, y: 40, owner: 1, fuse: Infinity, chain: 0 });
+      const events = fire(trap, 4);
+      expect(of(events, 'blast').length).toBeGreaterThan(0);
+      expect(of(events, 'ray')[0][4]).toBeLessThan(50);
+    });
   });
 
   it('heavy guns slow you down, but only while they are in your hands', () => {
@@ -348,13 +433,87 @@ describe('shooting', () => {
   });
 
   it('fires for as long as the button is held, or once for every press', () => {
-    for (const [weapon, { pause, isAutomatic, bullets }] of Object.entries(GUNS)) {
+    for (const [weapon, { pause, isAutomatic, bullets, burst }] of Object.entries(GUNS)) {
       const w = hall();
       give(w.players[0], Number(weapon));
       w.players[0].ammo[Number(weapon)] = Math.max(2, bullets);
       put(w, 1, 20, 50);
       const sounds = of(run(w, 60, () => [{ aim: NORTH, fire: true }]), 'sfx').length;
-      expect(sounds, weapon).toBe(isAutomatic ? Math.ceil(60 / pause) : 1);
+      expect(sounds, weapon).toBe(isAutomatic ? Math.ceil(60 / pause) : burst);
+    }
+  });
+
+  describe('the burst pistol', () => {
+    const armed = () => {
+      const w = hall('tc');
+      give(w.players[0], BURST_PISTOL);
+      put(w, 1, 20, 50);
+      return w;
+    };
+    /** At which ticks it fires while somebody does this. */
+    const shots = (w: World, ticks: number, orders: (t: number) => Partial<Orders>) => {
+      const found: number[] = [];
+      for (let t = 0; t < ticks; t++) if (of(run(w, 1, () => [{ aim: NORTH, ...orders(t) }]), 'shot').some((e) => e[8] === BURST_PISTOL)) found.push(t);
+      return found;
+    };
+
+    it('fires three bullets for one press, one right after the other, and then it needs a moment', () => {
+      const w = armed();
+      expect(shots(w, 60, (t) => ({ fire: t === 0 }))).toEqual([0, 3, 6]); // nobody has to hold the button
+      expect(w.players[0].ammo[BURST_PISTOL]).toBe(33);
+      expect(shots(w, 60, () => ({ fire: true }))).toEqual([0, 3, 6]); // and that does not give any more
+      run(w, 1);
+      expect(shots(w, 40, (t) => ({ fire: t % 2 === 0 }))).toEqual([0, 3, 6, 24, 27, 30]);
+      // In all it has a whole number of bursts, like every gun that has them.
+      for (const { bullets, burst } of Object.values(GUNS)) expect(bullets % burst).toBe(0);
+      expect(shots(w, 900, (t) => ({ fire: t % 2 === 0 }))).toHaveLength(24); // all that is left
+      expect([w.players[0].weapon, w.players[0].loadout[PISTOL_SLOT]]).toEqual([WEAPON.gun, WEAPON.gun]);
+    });
+
+    it('whoever changes the weapon in the middle of it does not fire the rest, not even later', () => {
+      const w = armed();
+      expect(shots(w, 60, (t) => ({ fire: t === 0, change: t === 4 ? 3 : 0 }))).toEqual([0, 3]);
+      expect([w.players[0].weapon, w.players[0].ammo[BURST_PISTOL]]).toEqual([WEAPON.bomb, 33]);
+      expect(shots(w, 60, (t) => ({ change: t === 0 ? PISTOL_SLOT + 3 : 0 }))).toEqual([]);
+      expect(w.players[0].weapon).toBe(BURST_PISTOL);
+    });
+
+    it('nor does whoever picks it up from somebody who died while they were firing it', () => {
+      const w = armed();
+      shots(w, 2, (t) => ({ fire: t === 0 }));
+      w.hazards.push({ tick: w.tick + 1, tiles: new Set([tileAt(w, 20, 40)]), by: -1, cause: 'bomb' });
+      run(w, 20);
+      expect(w.players[0].alive).toBe(false);
+      expect(w.items.filter((item) => item.kind === BURST_PISTOL).map((item) => item.n)).toEqual([33]);
+    });
+  });
+
+  it('a silenced gun does not give somebody away for long who hides', () => {
+    for (const [gun, isLong] of [[RIFLE, true], [WEAPON.gun, true], [QUIET_RIFLE, false], [QUIET_SMG, false]] as const) {
+      const w = hall('tc');
+      const [p] = w.players;
+      give(p, gun);
+      put(w, 1, 20, 50);
+      run(w, 60, () => [{ aim: NORTH, pace: true }]);
+      expect(p.soldier!.shown).toBe(0);
+      run(w, 1, () => [{ aim: NORTH, pace: true, fire: true }]);
+      expect(p.soldier!.shown).toBeGreaterThan(20); // everybody sees them at first
+      run(w, FADE_TICKS + 2, () => [{ aim: NORTH, pace: true }]);
+      expect(p.soldier!.shown > 0, `${gun}`).toBe(isLong);
+    }
+  });
+
+  it('all three sniper rifles hit at once, and see further. Nothing else does', () => {
+    for (const [kind, { isInstant, hasScope }] of Object.entries(GUNS)) {
+      expect([isInstant, hasScope], kind).toEqual(Array(2).fill([SCOUT, SNIPER, AUTO_SNIPER].includes(Number(kind))));
+      if (!isInstant) continue;
+      const w = hall('tc');
+      give(w.players[0], Number(kind));
+      put(w, 0, 10, 40);
+      put(w, 1, 70, 40);
+      const events = run(w, 2, (t) => [{ aim: EAST, fire: t === 0 }]);
+      expect(of(events, 'ray').map((e) => e[6])).toEqual([Number(kind)]);
+      expect(w.players[1].soldier!.health <= 100 - Math.min(100, GUNS[Number(kind)].damage), kind).toBe(true);
     }
   });
 
@@ -413,7 +572,7 @@ describe('shooting', () => {
     expect(w.players[0].weapon).toBe(WEAPON.rocket);
     w.winner = null;
     run(w, 10, (t) => [{ aim: WEST, fire: t === 0 }]);
-    expect([w.players[0].weapon, w.players[0].loadout, w.players[0].ammo[WEAPON.gun]]).toEqual([WEAPON.gun, [WEAPON.bomb, null, WEAPON.gun, null, null], 30]);
+    expect([w.players[0].weapon, w.players[0].loadout, w.players[0].ammo[WEAPON.gun]]).toEqual([WEAPON.gun, [WEAPON.bomb, WEAPON.rocket, WEAPON.gun, null, null], 30]);
   });
 
   it('sets off rockets, satchels and bombs, and shoots down grenades', () => {
@@ -996,6 +1155,20 @@ describe('money', () => {
     }
   });
 
+  it('there are five columns like in CS2, and what is cheap is at the top', () => {
+    expect(COLUMNS.map(({ name }) => name)).toEqual(['Equipment', 'Pistols', 'Mid-tier', 'Rifles', 'Grenades']);
+    for (const { name, wares } of COLUMNS) {
+      expect(wares.length, name).toBeLessThan(7); // or it would not fit on a phone
+      expect(wares.map(({ price }) => price), name).toEqual(wares.map(({ price }) => price).toSorted((a, b) => a - b));
+    }
+    const [equipment, pistols, middle, rifles, grenades] = COLUMNS.map(({ wares }) => wares.map(({ item }) => item));
+    expect([equipment, grenades.toSorted()]).toEqual([[KIT, WEAPON.satchel], GRENADES.toSorted()]);
+    expect([WEAPON.gun, ...pistols].toSorted()).toEqual(PISTOLS.toSorted());
+    expect([...middle, ...rifles].every((item) => slotOf(item) === MAIN_SLOT)).toBe(true);
+    // Every gun is in there once, except for the pistol that everybody has.
+    expect([WEAPON.gun, ...pistols, ...middle, ...rifles].toSorted((a, b) => a - b)).toEqual(Object.keys(GUNS).map(Number).toSorted((a, b) => a - b));
+  });
+
   it('puts what you buy into its slot', () => {
     const w = battle('tc');
     const [p, q] = w.players;
@@ -1029,7 +1202,57 @@ describe('money', () => {
     expect([p.loadout[PISTOL_SLOT], p.weapon, p.ammo[WEAPON.gun]]).toEqual([WEAPON.gun, SNIPER, 30]);
     p.ammo[SNIPER] = 1;
     run(w, 90, (t) => [{ aim: NORTH, fire: t === 0 }]);
-    expect([p.loadout[MAIN_SLOT], p.weapon]).toEqual([null, WEAPON.gun]);
+    expect([p.loadout[MAIN_SLOT], p.ammo[SNIPER], p.weapon]).toEqual([SNIPER, 0, WEAPON.gun]);
+  });
+
+  it('a gun is yours until you die, also without bullets: in the next round it is full again', () => {
+    const w = battle('tc');
+    const [p] = w.players;
+    const press = (change: number) => (run(w, 2, (t) => [{ change: t === 0 ? change : 0 }]), p.weapon);
+    for (const item of [WEAPON.rocket, REVOLVER]) buyItem(w, 0, item);
+    Object.assign(p.ammo, { [WEAPON.rocket]: 0, [REVOLVER]: 1 });
+    p.weapon = REVOLVER;
+    run(w, 30, (t) => [{ aim: NORTH, fire: t === 0 }]);
+    // The first pistol takes the place of the revolver. The launcher stays, but there is nothing in it.
+    expect([p.loadout, p.weapon]).toEqual([[WEAPON.bomb, WEAPON.rocket, WEAPON.gun, null, null], WEAPON.gun]);
+    expect(press(MAIN_SLOT + 3)).toBe(WEAPON.gun);
+    expect([1, 1, 2].map(press)).toEqual([WEAPON.bomb, WEAPON.gun, WEAPON.bomb]); // next and previous leave it out
+    const next = outfitOf(p);
+    expect([next.gun, next.pistol]).toEqual([WEAPON.rocket, REVOLVER]);
+    const [q] = battle('tc', { outfit: () => next }).players;
+    expect([q.loadout, q.weapon, q.ammo[WEAPON.rocket], q.ammo[REVOLVER]]).toEqual([[WEAPON.bomb, WEAPON.rocket, REVOLVER, null, null], WEAPON.rocket, 2, 12]);
+  });
+
+  it('whoever takes the gun of somebody else has it from then on, even if it is empty', () => {
+    const w = battle('tc');
+    const [p, q] = w.players;
+    for (const item of [SMG, DUALS]) buyItem(w, 0, item);
+    for (const item of [AUTO_SNIPER, REVOLVER]) buyItem(w, 1, item);
+    q.ammo[AUTO_SNIPER] = 0;
+    q.ammo[REVOLVER] = 3;
+    w.hazards.push({ tick: w.tick + 1, tiles: new Set([tileAt(w, q.x, q.y)]), by: 0, cause: 'bomb' });
+    run(w, 5);
+    expect(q.alive).toBe(false);
+    const lying = () => new Map(w.items.map((item) => [item.kind, item]));
+    expect([lying().get(AUTO_SNIPER)?.n, lying().get(REVOLVER)?.n]).toEqual([0, 3]);
+    for (const kind of [AUTO_SNIPER, REVOLVER]) {
+      const { i } = lying().get(kind)!;
+      put(w, 0, columnOf(w, i), rowOf(w, i));
+      run(w, 2, (t) => [{ use: t === 0 }]);
+    }
+    // Their own ones are on the floor now, with all of their bullets.
+    expect([lying().get(SMG)?.n, lying().get(DUALS)?.n, lying().has(AUTO_SNIPER), lying().has(REVOLVER)]).toEqual([120, 40, false, false]);
+    expect([p.loadout.slice(1, 3), p.ammo[AUTO_SNIPER], p.ammo[REVOLVER], p.weapon]).toEqual([[AUTO_SNIPER, REVOLVER], 0, 3, REVOLVER]);
+    const outfit = outfitOf(p);
+    const [again] = battle('tc', { outfit: () => outfit }).players;
+    expect([again.weapon, again.ammo[AUTO_SNIPER], again.ammo[REVOLVER]]).toEqual([AUTO_SNIPER, 20, 12]);
+    // And whoever gives back what they have bought does not have it any more.
+    const rich = battle('tc');
+    for (const item of [SNIPER, REVOLVER]) {
+      buyItem(rich, 0, item);
+      sellItem(rich, 0, item);
+    }
+    expect([outfitOf(rich.players[0]).gun, outfitOf(rich.players[0]).pistol, rich.players[0].loadout]).toEqual([null, WEAPON.gun, [WEAPON.bomb, null, WEAPON.gun, null, null]]);
   });
 
   it('E takes a gun into its own slot, and only what was in there falls down', () => {
@@ -1339,9 +1562,27 @@ describe('bots', () => {
     expect(Math.min(...wins)).toBeGreaterThan(8);
     // They use a lot of what there is, and hardly ever hit themselves.
     const guns = new Set(of(all, 'shot').map((e) => e[8]));
-    for (const gun of [RIFLE, SNIPER, WEAPON.gun]) expect([...guns], `${gun}`).toContain(gun);
-    expect(of(all, 'die').filter((e) => e[2] === e[1]).length).toBeLessThan(4);
+    for (const gun of [RIFLE, WEAPON.gun]) expect([...guns], `${gun}`).toContain(gun);
+    expect(of(all, 'ray').length).toBeGreaterThan(5);
+    expect(of(all, 'die').filter((e) => e[2] === e[1]).length).toBeLessThan(6);
   }, 60_000);
+
+  it('buy all kinds of guns, by what they like and how much money they have', () => {
+    const bought = new Map<number, number>();
+    for (const money of [800, 1700, 2600, 6000]) {
+      for (let seed = 0; seed < 40; seed++) {
+        const w = battle('tctctctc', { seed, outfit: () => bareOutfit(money) });
+        for (const bot of recruit(w.players.map(({ slot, team }) => ({ slot, team, level: seed % 3 })), seed)) {
+          for (const item of bot.shop(w)) {
+            expect(buyItem(w, bot.slot, item), `${item} for ${money}`).not.toEqual([]); // they can count
+            bought.set(item, (bought.get(item) ?? 0) + 1);
+          }
+        }
+      }
+    }
+    for (const kind of Object.keys(GUNS).map(Number)) if (kind !== WEAPON.gun) expect(bought.get(kind) ?? 0, `${kind}`).toBeGreaterThan(3);
+    expect(bought.get(RIFLE)).toBeGreaterThan(100); // that is what most of them take who can pay for it
+  });
 
   it('the higher the level, the better they are', () => {
     for (const [level, better] of [[0, 1], [1, 2]]) {

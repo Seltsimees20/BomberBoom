@@ -2,8 +2,8 @@
 // are clicked one after the other trade places. That also goes with number keys: the column, the
 // weapon, and then the slot. The first slot is only for the bomb.
 //
-// In bomb plant mode everything has its price instead: a click buys at once, or two number keys, that of the
-// slot and that of the weapon. What somebody has only just bought they can also give back.
+// In bomb plant mode everything has its price instead, in columns like in CS2: a click buys at once, or two number
+// keys, that of the column and that of the weapon. What somebody has only just bought they can also give back.
 
 import { useEffect, useRef, useState, type CSSProperties, type DragEvent } from 'react';
 import { app } from '../app/app';
@@ -12,19 +12,19 @@ import { useStore } from '../app/store';
 import { DEFAULT_ORDER, INFINITE, MAX_LOCAL, PLAYER_COLORS, TPS, WEAPON, WEAPONS, needsOwnScreen } from '../game/constants';
 import { loadoutFor } from '../game/engine';
 import { MODES } from '../game/modes';
-import { KIT, MARKET_TICKS, MOST, WARES, armName, isGun, slotOf, type Refusal, type Ware } from '../game/plant';
+import { COLUMNS, KIT, MAIN_SLOT, MARKET_TICKS, MOST, WARES, armName, isGun, slotOf, type Refusal, type Ware } from '../game/plant';
 import { ABOUT, SHOP, slotsOf, trade } from '../game/shop';
 import { keyName } from '../input/keyboard';
 import { HostSession } from '../play/host';
 import type { HudPlayer, Session } from '../play/session';
 import { ICONS } from '../render/sprites';
 import { Glyph } from './Glyph';
-import { dollars } from './Plant';
+import { dollars, pictureOf } from './Plant';
 import { startsOf } from './Players';
 import { isTouch } from './TouchPad';
 import { padButton, useDevices } from './devices';
 import { Button, Face, Icon, Unlimited } from './parts';
-import { useWindowScale } from './screen';
+import { useIsSmall, useWindowScale } from './screen';
 
 /** What each player at this computer starts with, in this room or else in one of their own. */
 export function useLoadouts() {
@@ -49,7 +49,7 @@ export function BuyMenu() {
       onContextMenu={(e) => e.preventDefault()}
     >
       <div className="pointer-events-none grid min-h-full place-items-center p-3">
-        <div className="pointer-events-auto w-full max-w-[980px]" style={{ transform: isTouch ? undefined : `scale(${scale})` }}>
+        <div className={`pointer-events-auto w-full ${session?.isPlant ? 'max-w-[1180px]' : 'max-w-[980px]'}`} style={{ transform: isTouch ? undefined : `scale(${scale})` }}>
           {session?.isPlant ? <Market key={buying} session={session} player={buying} /> : <Shop key={buying} player={buying} />}
         </div>
       </div>
@@ -312,15 +312,6 @@ function Shop({ player }: { player: number }) {
 
 // --- Bomb plant mode ------------------------------------------------------------------
 
-/** By the slot that something goes into. The key for a shelf is the number of its slot, and then comes that of the thing. */
-const SHELVES = [
-  { key: 2, name: 'Guns' },
-  { key: 3, name: 'Pistol' },
-  { key: 4, name: 'Grenades' },
-  { key: 5, name: 'Satchel' },
-  { key: 6, name: 'Gear' },
-].map((shelf) => ({ ...shelf, wares: WARES.filter(({ item }) => (item === KIT ? 6 : slotOf(item) + 1) === shelf.key) }));
-
 /** Whatever only the other side can buy is not shown at all. */
 type Reason = Exclude<Refusal, 'side'>;
 
@@ -331,9 +322,6 @@ const WHY_NOT: Record<Reason, string> = {
   place: 'You can only buy where you start.',
   money: 'You do not have enough money.',
 };
-
-/** On a narrow screen this one takes two lines. */
-const labelOf = (item: number) => armName(item).replace('Flashb', 'Flash\u00adb');
 
 const has = ({ ammo, soldier }: HudPlayer, item: number) => (item === KIT ? Number(soldier?.kit ?? false) : (ammo[item] ?? 0));
 
@@ -361,14 +349,15 @@ function Market({ session, player }: { session: Session; player: number }) {
   const { mine, countdown } = useBuyers(session);
   const [seen, setSeen] = useState<Ware | null>(null);
   const [refused, setRefused] = useState<Reason | null>(null);
-  /** The shelf that was picked with its number key. */
+  /** The column that was picked with its number key. */
   const [picked, setPicked] = useState<number | null>(null);
+  const isSmall = useIsSmall();
   const p = mine[player];
   const { pad } = useDevices()[player] ?? {};
   const undo = pad && padButton(player, pad, 'take');
   const whyNot = (ware: Ware) => p?.wares[WARES.indexOf(ware)] ?? null;
   const canReturn = (ware: Ware) => p?.refunds[WARES.indexOf(ware)] ?? false;
-  const shelves = SHELVES.filter(({ wares }) => wares.some((ware) => whyNot(ware) !== 'side'));
+  const columns = COLUMNS.map(({ name, wares }, i) => ({ key: i + 1, name, wares: wares.filter((ware) => whyNot(ware) !== 'side') }));
 
   // What counts is how things are at this very moment. What is on the screen can be a blink older.
   const now = (ware: Ware) => {
@@ -398,11 +387,13 @@ function Market({ session, player }: { session: Session; player: number }) {
       if (e.code === 'Backspace') return setPicked(null);
       const key = Number(/^(?:Digit|Numpad)([1-9])$/.exec(e.code)?.[1]);
       if (!key || e.repeat) return;
-      const ware = shelves.find((shelf) => shelf.key === picked)?.wares[key - 1];
-      if (ware) return buy(ware);
-      const shelf = shelves.find((other) => other.key === key);
-      if (shelf?.wares.length === 1) buy(shelf.wares[0]);
-      else setPicked(shelf?.key ?? null);
+      if (picked !== null) {
+        const ware = columns[picked - 1].wares[key - 1];
+        return ware ? buy(ware) : setPicked(null);
+      }
+      const column = columns[key - 1];
+      if (column?.wares.length === 1) buy(column.wares[0]);
+      else setPicked(column?.key ?? null);
     };
     addEventListener('keydown', press);
     return () => removeEventListener('keydown', press);
@@ -451,77 +442,42 @@ function Market({ session, player }: { session: Session; player: number }) {
         </Button>
       </div>
 
-      <div className="flex flex-wrap gap-2.5 short:gap-1.5">
-        {shelves.map(({ key, name, wares }) => {
+      <div className={`grid ${isSmall ? 'grid-cols-2 gap-1.5 @2xl:grid-cols-5 @2xl:gap-1' : 'grid-cols-5 gap-2.5'}`}>
+        {columns.map(({ key, name, wares }) => {
           const isPicked = key === picked;
           return (
             <section
               key={key}
               aria-label={name}
-              className={`min-w-0 p-1.5 short:p-1 ${isPicked ? 'bg-yellow-500/15' : 'bg-gray-950/60'} ${wares.length > 5 ? 'basis-full' : wares.length > 1 ? 'order-1 basis-full @2xl:order-none @2xl:basis-0' : 'basis-0'}`}
-              style={{ flexGrow: wares.length }}
+              className={`min-w-0 ${isSmall ? 'p-1 last:col-span-2 @2xl:last:col-span-1' : 'p-2'} ${isPicked ? 'bg-yellow-500/15' : 'bg-gray-950/60'}`}
             >
-              <h3 className={`mb-1.5 flex items-center gap-2 px-1 text-[10px] short:mb-1 ${isPicked ? 'text-yellow-200' : 'text-gray-400'}`}>
+              <h3 className={`flex items-center gap-2 px-0.5 text-[10px] ${isSmall ? 'mb-1' : 'mb-2'} ${isPicked ? 'text-yellow-200' : 'text-gray-300'}`}>
                 {!isTouch && <kbd className={`px-1.5 py-1 leading-none ${isPicked ? 'bg-yellow-400 text-gray-950' : 'bg-gray-700 text-white'}`}>{key}</kbd>}
                 {name}
               </h3>
-              <ul className={`grid gap-1.5 short:gap-1 ${wares.length > 5 ? 'grid-cols-3 @2xl:grid-cols-6' : wares.length > 1 ? 'grid-cols-4' : ''}`}>
-                {wares.map((ware, nth) => {
-                  const { item, price } = ware;
-                  const why = whyNot(ware);
-                  const amount = has(p, item);
-                  const isOurs = isGun(item) ? p.loadout.includes(item) : amount > 0;
-                  return (
-                    <li
-                      key={item}
-                      className="relative min-w-0"
-                      onPointerEnter={() => {
-                        setSeen(ware);
-                        setRefused(null);
-                      }}
-                    >
-                      <button
-                        type="button"
-                        data-first={ware === WARES[0] ? '' : undefined}
-                        aria-label={`${armName(item)}, ${dollars(price)}`}
-                        aria-disabled={why !== null}
-                        onFocus={() => setSeen(ware)}
-                        onClick={() => {
-                          app.click();
-                          buy(ware);
-                        }}
-                        onContextMenu={() => giveBack(ware)}
-                        className={`relative grid h-[116px] w-full justify-items-center gap-1 border-4 px-1 pt-3 pb-2 text-[10px] leading-3 @max-2xl:text-[9px] @max-2xl:tracking-tighter short:h-[84px] short:gap-0.5 short:pt-1.5 short:pb-1 short:text-[8px] short:leading-[10px] ${
-                          why === null
-                            ? 'border-gray-600 bg-gray-800 text-white hover:border-yellow-400'
-                            : why === 'full'
-                              ? 'border-yellow-600 bg-yellow-500/15 text-yellow-100'
-                              : 'border-gray-700 bg-gray-800 text-gray-300 opacity-45'
-                        }`}
-                      >
-                        {!isTouch && wares.length > 1 && <span className={`absolute top-1.5 left-2 ${isPicked ? 'text-yellow-400' : 'text-gray-500'}`}>{nth + 1}</span>}
-                        {isOurs && !canReturn(ware) && <span className="absolute top-1.5 right-2 text-yellow-200">{!isGun(item) && MOST[item] > 1 ? `${amount} of ${MOST[item]}` : 'yours'}</span>}
-                        <Icon name={ICONS[item]} className="size-11 short:size-7" />
-                        <span className="self-end text-center">{labelOf(item)}</span>
-                        <span className={`text-xs tracking-normal short:text-[10px] short:leading-3 ${why === 'money' ? 'text-red-400' : 'text-green-400'}`}>{dollars(price)}</span>
-                      </button>
-                      {canReturn(ware) && (
-                        <button
-                          type="button"
-                          data-extra
-                          aria-label={`Give back: ${armName(item)}`}
-                          title={`Give back, ${dollars(price)}`}
-                          className={`absolute top-1 right-1 flex items-center gap-1.5 border-2 border-red-900 bg-red-700 text-[9px] leading-none text-white hover:bg-red-600 short:text-[8px] ${isTouch ? 'px-2 py-1.5' : 'px-1.5 py-1'}`}
-                          onClick={() => giveBack(ware)}
-                        >
-                          {amount > 1 && !isGun(item) && amount}
-                          {undo && <kbd className="bg-gray-950 px-1 py-0.5">{undo}</kbd>}
-                          <Glyph name="undo" className="size-3 short:size-2.5" />
-                        </button>
-                      )}
-                    </li>
-                  );
-                })}
+              <ul className={`grid ${isSmall ? `gap-1 ${key === columns.length ? 'grid-cols-2 @2xl:grid-cols-1' : ''}` : 'gap-1.5'}`}>
+                {wares.map((ware, nth) => (
+                  <Card
+                    key={ware.item}
+                    ware={ware}
+                    nth={wares.length > 1 ? nth + 1 : null}
+                    isFirst={key === 1 && nth === 0}
+                    isPicked={isPicked}
+                    isSmall={isSmall}
+                    p={p}
+                    why={whyNot(ware)}
+                    undo={canReturn(ware) ? (undo ?? '') : null}
+                    onSee={() => {
+                      setSeen(ware);
+                      setRefused(null);
+                    }}
+                    onBuy={() => {
+                      app.click();
+                      buy(ware);
+                    }}
+                    onGiveBack={() => giveBack(ware)}
+                  />
+                ))}
               </ul>
             </section>
           );
@@ -541,9 +497,93 @@ function Market({ session, player }: { session: Session; player: number }) {
             )}
           </span>
         ) : (
-          `The bomb in slot 1 and the pistol in slot 3 are free. If you survive the round, you keep what you have.${isTouch ? '' : ' Keys: first the number of the slot, then that of the weapon.'}`
+          `The bomb and the first pistol are free. If you survive the round, you keep what you have.${isTouch ? '' : ' Keys: first the number of the column, then that of the weapon.'}`
         )}
       </p>
     </div>
+  );
+}
+
+interface CardProps {
+  ware: Ware;
+  /** Its number key, or null if there is nothing else in that column. */
+  nth: number | null;
+  isFirst: boolean;
+  isPicked: boolean;
+  isSmall: boolean;
+  p: HudPlayer;
+  why: Refusal | null;
+  /** Null if they cannot give it back, and otherwise the button of the controller for that, if they have one. */
+  undo: string | null;
+  onSee(): void;
+  onBuy(): void;
+  onGiveBack(): void;
+}
+
+/** One thing in a column. On a small screen there is only space for it in one line. */
+function Card({ ware, nth, isFirst, isPicked, isSmall, p, why, undo, onSee, onBuy, onGiveBack }: CardProps) {
+  const { item, price } = ware;
+  const amount = has(p, item);
+  const isOurs = isGun(item) ? p.loadout.includes(item) : amount > 0;
+  const number = !isTouch && nth !== null && <span className={isPicked ? 'text-yellow-400' : 'text-gray-500'}>{nth}</span>;
+  const count = isOurs && (isGun(item) || MOST[item] === 1 ? 'yours' : `${amount} of ${MOST[item]}`);
+  const cost = <span className={`tracking-normal ${why === 'money' ? 'text-red-400' : 'text-green-400'}`}>{dollars(price)}</span>;
+  const look =
+    why === null
+      ? 'border-gray-600 bg-gray-800 text-white hover:border-yellow-400'
+      : why === 'full'
+        ? 'border-yellow-600 bg-yellow-500/15 text-yellow-100'
+        : 'border-gray-700 bg-gray-800 text-gray-300 opacity-45';
+  return (
+    <li className="relative min-w-0" onPointerEnter={onSee}>
+      <button
+        type="button"
+        data-first={isFirst ? '' : undefined}
+        aria-label={`${armName(item)}, ${dollars(price)}`}
+        aria-disabled={why !== null}
+        onFocus={onSee}
+        onClick={onBuy}
+        onContextMenu={onGiveBack}
+        className={`relative w-full border-4 ${look} ${
+          isSmall ? `flex h-11 items-center gap-1.5 pl-1 text-left text-[8px] leading-[10px] short:h-[42px] ${undo === null ? 'pr-1' : 'pr-8'}` : 'grid h-[86px] grid-rows-[1fr_auto] justify-items-center px-1 pt-1.5 pb-2 text-[10px] leading-3'
+        }`}
+      >
+        {isSmall ? (
+          <>
+            <span className="grid w-9 shrink-0 place-items-center">
+              <img src={pictureOf(item)} alt="" draggable={false} className={slotOf(item) === MAIN_SLOT ? 'w-9' : 'size-7'} />
+            </span>
+            <span className="grid min-w-0 flex-1 gap-0.5">
+              <span className="tracking-tighter">
+                {number} {armName(item).replace('Flashb', 'Flash\u00adb')}
+              </span>
+              {why === 'full' ? <span className="text-yellow-200">{count}</span> : cost}
+            </span>
+          </>
+        ) : (
+          <>
+            <span className="absolute top-1.5 left-2">{number}</span>
+            {count && <span className="absolute bottom-7 left-2 text-[8px] text-yellow-200">{count}</span>}
+            {why !== 'full' && <span className="absolute top-1.5 right-2">{cost}</span>}
+            <img src={pictureOf(item)} alt="" draggable={false} className="h-[50px] self-center" />
+            <span>{armName(item)}</span>
+          </>
+        )}
+      </button>
+      {undo !== null && (
+        <button
+          type="button"
+          data-extra
+          aria-label={`Give back: ${armName(item)}`}
+          title={`Give back, ${dollars(price)}`}
+          className={`absolute right-1 flex items-center gap-1.5 border-2 border-red-900 bg-red-700 text-[9px] leading-none text-white hover:bg-red-600 ${isSmall ? 'top-1 bottom-1' : 'top-[26px]'} ${isTouch ? 'px-2 py-1.5' : 'px-1.5 py-1'}`}
+          onClick={onGiveBack}
+        >
+          {amount > 1 && !isGun(item) && amount}
+          {undo && <kbd className="bg-gray-950 px-1 py-0.5">{undo}</kbd>}
+          <Glyph name="undo" className="size-3 short:size-2.5" />
+        </button>
+      )}
+    </li>
   );
 }

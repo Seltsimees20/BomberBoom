@@ -105,6 +105,10 @@ export class RelayRoad implements Road {
     if (this.socket?.readyState === WebSocket.OPEN && this.socket.bufferedAmount < CLOGGED) this.socket.send(data);
   }
 
+  sendVoice(data: ArrayBuffer) {
+    this.sendFast(data);
+  }
+
   close() {
     this.closed = true;
     this.ready = false;

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { app } from '../app/app';
 import { ACTIONS, AIM_SPEEDS, DEFAULT_CONTROLS, changePads, keyAt, readControls, rebind, settings, type KeySlot } from '../app/settings';
 import { useStore } from '../app/store';
-import { OWN_SOUNDS, audio, type OwnSound } from '../audio/audio';
+import { OWN_SHOTS, OWN_SOUNDS, audio, soundOf, type OwnSound } from '../audio/audio';
 import { DEFAULT_ORDER, WEAPONS } from '../game/constants';
 import { keyName, type PlayerKeys } from '../input/keyboard';
 import { checkReach, type Reach } from '../net/check';
@@ -204,7 +204,7 @@ function KeyControls({ capture }: { capture: Capture }) {
         </table>
       </div>
       <div className="mt-4 flex flex-wrap items-center gap-x-10 gap-y-2 border-t-4 border-gray-800 pt-4 text-[10px] text-gray-300">
-        {([['buy', 'Buy menu'], ['pause', 'Pause'], ['mute', 'Sound']] as const).map(([global, label]) => (
+        {([['buy', 'Buy menu'], ['pause', 'Pause'], ['mute', 'Sound'], ['talk', 'Talk (hold)']] as const).map(([global, label]) => (
           <span key={global} className="flex items-center gap-4">
             {label}
             <KeyButton slot={{ global }} label={label} capture={capture} className="w-24" />
@@ -216,7 +216,7 @@ function KeyControls({ capture }: { capture: Capture }) {
 }
 
 function Volume() {
-  const { music, sfx } = useStore(settings);
+  const { music, sfx, voices } = useStore(settings);
   const range = { min: 0, max: 1, step: 0.01 };
   return (
     <Panel title="Sound" side={<SoundButton />}>
@@ -230,26 +230,35 @@ function Volume() {
           onChange={(value) => settings.update({ sfx: value })}
           onDone={() => app.click()}
         />
+        <Slider label="Voice chat" text={`${Math.round(voices * 100)}`} value={voices} {...range} onChange={(value) => settings.update({ voices: value })}>
+          How loud the others are. You hear them also when the sound of the game is off.
+        </Slider>
       </div>
       <OwnSounds />
     </Panel>
   );
 }
 
-const OWN_NAMES: Record<OwnSound, string> = { planting: 'Planting', planted: 'Planted', defused: 'Defused', t: 'Terrorists win', ct: 'Counter-terrorists win' };
+const OWN_NAMES: Record<OwnSound, string> = {
+  planting: 'Planting', planted: 'Planted', defused: 'Defused', t: 'Terrorists win', ct: 'Counter-terrorists win',
+  pistol: 'Pistol', duals: 'Dual pistols', burstpistol: 'Burst pistol', autopistol: 'Auto pistol', revolver: 'Revolver',
+  smg: 'Submachine gun', shotgun: 'Shotgun', silencedsmg: 'Silenced SMG', autoshotgun: 'Auto shotgun', rocket: 'Rocket launcher', machinegun: 'Machine gun',
+  scout: 'Scout rifle', lightrifle: 'Light rifle', rifle: 'Rifle', silencedrifle: 'Silenced rifle', sniper: 'Sniper rifle', autosniper: 'Auto sniper',
+};
 
-/** The voices of bomb plant mode can be any file that somebody has. */
+/** The voices and the guns of bomb plant mode can be any file that somebody has. */
 function OwnSounds() {
   const files = useStore(audio.files);
   const input = useRef<HTMLInputElement>(null);
   /** Which of them a file is being chosen for. */
   const target = useRef<OwnSound>('planting');
   const [problem, setProblem] = useState<string | null>(null);
+  const [hasGuns, setGuns] = useState(false);
   useEffect(() => void audio.load(), []);
   const listen = (name: OwnSound) => {
     if (settings.get().muted) settings.update({ muted: false }); // whoever wants to hear it needs the sound
     audio.stop(...OWN_SOUNDS);
-    audio.play(name);
+    audio.play(soundOf(name));
   };
   const take = async (file: File | undefined) => {
     if (!file) return;
@@ -259,6 +268,47 @@ function OwnSounds() {
     if (!wrong) listen(name);
   };
   const small = '!px-2.5 !py-1.5 !text-[10px]';
+  const list = (names: readonly OwnSound[]) => (
+    <ul className="grid grid-cols-[minmax(0,1fr)] gap-2.5">
+      {names.map((name) => (
+        <li key={name} className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[10px]">
+          <span className="flex-1 text-gray-200">{OWN_NAMES[name]}</span>
+          <Button className={small} aria-label={`Play the sound: ${OWN_NAMES[name]}`} title="Play" onClick={() => listen(name)}>
+            <Glyph name="play" className="size-3" />
+          </Button>
+          <Button
+            className={small}
+            aria-label={`Choose a file: ${OWN_NAMES[name]}`}
+            onClick={() => {
+              target.current = name;
+              input.current?.click();
+            }}
+          >
+            {files[name] ? 'Change' : 'Choose'}
+          </Button>
+          {files[name] && (
+            <Button
+              look="leave"
+              className={small}
+              aria-label={`Remove your file: ${OWN_NAMES[name]}`}
+              title="Back to the sound of the game"
+              onClick={() => {
+                audio.forget(name);
+                setProblem(null);
+              }}
+            >
+              x
+            </Button>
+          )}
+          {files[name] && (
+            <span className="w-full truncate leading-4 text-gray-400" title={files[name]}>
+              {files[name]}
+            </span>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
   return (
     <section aria-label="Sounds of Bomb plant" className="mt-5 border-t-4 border-gray-800 pt-4">
       <h3 className="text-xs text-yellow-300">Bomb plant</h3>
@@ -276,45 +326,19 @@ function OwnSounds() {
           e.target.value = ''; // or the same file could not be chosen again
         }}
       />
-      <ul className="grid grid-cols-[minmax(0,1fr)] gap-2.5">
-        {OWN_SOUNDS.map((name) => (
-          <li key={name} className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[10px]">
-            <span className="flex-1 text-gray-200">{OWN_NAMES[name]}</span>
-            <Button className={small} aria-label={`Play the sound: ${OWN_NAMES[name]}`} title="Play" onClick={() => listen(name)}>
-              <Glyph name="play" className="size-3" />
-            </Button>
-            <Button
-              className={small}
-              aria-label={`Choose a file: ${OWN_NAMES[name]}`}
-              onClick={() => {
-                target.current = name;
-                input.current?.click();
-              }}
-            >
-              {files[name] ? 'Change' : 'Choose'}
-            </Button>
-            {files[name] && (
-              <Button
-                look="leave"
-                className={small}
-                aria-label={`Remove your file: ${OWN_NAMES[name]}`}
-                title="Back to the sound of the game"
-                onClick={() => {
-                  audio.forget(name);
-                  setProblem(null);
-                }}
-              >
-                x
-              </Button>
-            )}
-            {files[name] && (
-              <span className="w-full truncate leading-4 text-gray-400" title={files[name]}>
-                {files[name]}
-              </span>
-            )}
-          </li>
-        ))}
-      </ul>
+      {list(OWN_SOUNDS)}
+      <Button
+        className={`${small} my-3 w-full`}
+        aria-expanded={hasGuns}
+        onClick={() => {
+          if (settings.get().muted) settings.update({ muted: false });
+          audio.wantGuns();
+          setGuns(!hasGuns);
+        }}
+      >
+        {hasGuns ? 'Hide the guns' : 'Sounds of the guns'}
+      </Button>
+      {hasGuns && list(OWN_SHOTS)}
     </section>
   );
 }

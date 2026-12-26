@@ -3,13 +3,14 @@
 // A room always belongs to one computer, the host, which also runs the game. A local game is
 // simply a room that nobody else has joined.
 
-import { OWN_SOUNDS, audio } from '../audio/audio';
+import { OWN_SOUNDS, audio, voice, type Mic } from '../audio/audio';
+import { isVoice, signVoice, speakerOf } from '../net/packets';
 import type { SfxName } from '../audio/names';
 import { BOT_ORDER, Bot, LEVELS, recruit } from '../game/bots';
 import { MAX_LOCAL, MAX_PLAYERS, TPS, WEAPONS } from '../game/constants';
 import { pickMap } from '../game/maps';
 import { MODES, isUsual, mapsFor, type Rules } from '../game/modes';
-import { COUNTER, FREEZE_TICKS, THROW_RANGE, addRecord, countRound, freshOutfit, gridOf, isGun, newMatch, nextRound, outfitsAfter, richOutfit, type Match, type Outfit } from '../game/plant';
+import { COUNTER, FREEZE_TICKS, GUNS, QUIET_RANGE, THROW_RANGE, addRecord, countRound, freshOutfit, gridOf, isGun, newMatch, nextRound, outfitOf, outfitsAfter, richOutfit, type Match, type Outfit } from '../game/plant';
 import { slotsOf } from '../game/shop';
 import { fillTeams, teamSize } from '../game/teams';
 import { AIMING, BTN_PACE, mergeInput, packOrders, type DeathCause, type Dir, type Ending, type GameEvent, type Point } from '../game/types';
@@ -24,7 +25,7 @@ import { whereAmI, type Whereabouts } from '../net/place';
 import { every } from '../net/ticker';
 import { GuestSession } from '../play/guest';
 import { HostSession } from '../play/host';
-import { NOBODY, PROTOCOL, type FromGuest, type FromHost, type GameKind, type HillRoom, type PlantRoom, type Room, type Seat } from '../play/messages';
+import { NOBODY, PROTOCOL, type FromGuest, type FromHost, type GameKind, type HillRoom, type PlantRoom, type Room, type Seat, type VoiceRule } from '../play/messages';
 import type { Session } from '../play/session';
 import { blinded, type Camera } from '../play/sight';
 import { Crier, RoomList, type ListedRoom, type OpenRoom, type Place } from './search';
@@ -116,6 +117,7 @@ const newHillRoom = (): HillRoom => ({ ...settings.get().hill });
 const SCROLL_SPEED = 900;
 /** How many teams there are in bomb plant mode. */
 const SIDES = 2;
+const QUIET_SOUNDS: SfxName[] = Object.values(GUNS).flatMap((gun) => (gun.isQuiet ? [gun.sound] : []));
 /** What bots are called, the first one first. */
 const BOT_NAMES = ['Bot Bolt', 'Bot Chip', 'Bot Zap', 'Bot Rust', 'Bot Cog', 'Bot Byte', 'Bot Nut', 'Bot Volt'];
 /** How many can play at one computer. */
@@ -159,7 +161,12 @@ interface GuestComputer {
   /** All weapons in the order that they want them, for each of the players there. */
   orders: number[][];
   seated: boolean;
+  /** Up to when the pieces of voice from there have been counted, see passVoice. */
+  spoken: number;
 }
+
+/** More voices than this at once nobody understands, and the host's connection has to carry all of them. */
+const MOST_VOICES = 4;
 
 class App {
   readonly state: Store<AppState>;
@@ -221,7 +228,18 @@ class App {
       // In a game on a phone the thumb pads come back. With a controller they are only in the way.
       if (e.pointerType === 'touch' && this.s.screen === 'game' && this.s.usesPad) this.state.update({ usesPad: false });
     });
+    voice.onPiece = (data) => this.sendVoice(data);
+    voice.state.subscribe(() => {
+      const { mic } = voice.state.get();
+      if (mic === this.lastMic) return;
+      this.lastMic = mic;
+      // The lobby has its own line about it.
+      if (this.s.screen === 'lobby') return;
+      if (mic === 'refused') this.toast('Your browser does not let this page use the microphone. You can allow it at the left of the address.', true);
+      if (mic === 'missing') this.toast('There is no microphone that this browser can use.', true);
+    });
     addEventListener('blur', () => {
+      voice.hold(false);
       this.keyboard.clear();
       this.peek(false);
     });
@@ -247,6 +265,7 @@ class App {
       document.title = invite ? `${invite.from} invites you!` : arrival ? `${arrival} joined you!` : 'BomberBoom';
       this.mindRooms();
       this.mindHands();
+      this.mindVoices();
     });
     addEventListener('gamepadconnected', () => this.watchPads());
     addEventListener('pointermove', (e) => this.moveMouse(e));
@@ -318,6 +337,78 @@ class App {
     const { session, room } = this.s;
     this.keyboard.clear();
     this.go(session ? 'game' : room ? 'lobby' : 'home');
+  }
+
+  // --- Voice chat ---------------------------------------------------------------
+  //
+  // Everybody sends what they say to the host, and the host passes it on to all who may hear it.
+
+  /** Whether voice chat is on. In a game only if there is somebody to talk to, and not if everybody is in the same room with
+   *  one big screen anyway. */
+  get canTalk() {
+    const { room, session } = this.s;
+    return room !== null && room.host !== '' && room.voice !== 'off' && !room.party && (this.isOnline || !session);
+  }
+
+  /** Somebody clicks on the microphone. */
+  switchMic() {
+    audio.unlock();
+    const { mic } = voice.state.get();
+    voice.setMic(mic !== 'on' && mic !== 'asking');
+  }
+
+  private computers: number[] = [];
+  private lastMic: Mic = 'off';
+
+  /** The microphone does not stay on when nobody is meant to hear it, and whoever leaves is forgotten. */
+  private mindVoices() {
+    if (!this.canTalk) voice.stop();
+    const computers = [...new Set(this.s.room?.seats.map((seat) => seat.computer))];
+    for (const computer of this.computers) if (!computers.includes(computer)) voice.part(computer);
+    this.computers = computers;
+  }
+
+  /** Host only, and remembered for the next room. */
+  setVoiceRule(rule: VoiceRule) {
+    settings.update({ voice: rule });
+    this.changeRoom({ voice: rule });
+  }
+
+  /** What somebody at this computer says goes out. */
+  private sendVoice(data: ArrayBuffer) {
+    if (!this.canTalk) return;
+    if (this.isHost) this.passVoice(0, data);
+    else this.uplink?.link.sendVoice(data);
+  }
+
+  /** When something came from each computer that is talking right now. */
+  private speaking = new Map<number, number>();
+
+  /** Host only. */
+  private passVoice(from: number, data: ArrayBuffer) {
+    const guest = this.guests.get(from);
+    if (!this.canTalk || guest?.seated === false) return;
+    const now = performance.now();
+    if (guest) {
+      // Twice as much as a voice needs is fine, and after a hiccup a second of it at once. More than that nobody can say.
+      guest.spoken = Math.max(guest.spoken, now - 1000) + 20;
+      if (guest.spoken > now) return;
+    }
+    for (const [other, at] of this.speaking) if (now - at > 300) this.speaking.delete(other);
+    if (!this.speaking.has(from) && this.speaking.size >= MOST_VOICES) return;
+    this.speaking.set(from, now);
+    signVoice(data, from);
+    for (const g of this.guests.values()) if (g.seated && g.number !== from && this.hears(g.number, from)) g.link.sendVoice(data);
+    if (from !== 0 && this.hears(0, from)) voice.hear(data);
+  }
+
+  /** Whether those at one computer may hear those at another one. */
+  private hears(listener: number, speaker: number) {
+    const { room, session } = this.s;
+    if (!room) return false;
+    if (room.voice === 'all' || room.teams === 0 || !session) return true;
+    const teamsOf = (computer: number) => room.seats.filter((seat) => seat.computer === computer).map((seat) => seat.team);
+    return teamsOf(listener).some((team) => teamsOf(speaker).includes(team));
   }
 
   // --- Buy menu -----------------------------------------------------------------
@@ -434,7 +525,7 @@ class App {
     this.removed.clear();
     this.before = {};
     this.sharing = [];
-    const { mode, limited, slots, random, pool, plant, ...chosen } = settings.get();
+    const { mode, limited, slots, random, pool, plant, voice: rule, ...chosen } = settings.get();
     const isPlant = chosen.game === 'plant' && this.username !== '';
     const game = isPlant || chosen.game !== 'plant' ? chosen.game : 'last'; // without a username it is a local game
     const teams = game === 'last' ? 0 : SIDES;
@@ -459,6 +550,7 @@ class App {
       lineup: [],
       open,
       party: false,
+      voice: rule,
       pings: {},
       relayed: [],
     };
@@ -498,7 +590,7 @@ class App {
     for (const g of this.guests.values()) if (g.seated) g.link.send({ t: 'room', room });
   }
 
-  changeRoom(change: Partial<Pick<Room, 'map' | 'random' | 'pool' | 'mode' | 'rules' | 'open' | 'party' | 'friendlyFire' | 'limited' | 'slots'>>) {
+  changeRoom(change: Partial<Pick<Room, 'map' | 'random' | 'pool' | 'mode' | 'rules' | 'open' | 'party' | 'voice' | 'friendlyFire' | 'limited' | 'slots'>>) {
     if (!this.s.room || !this.isHost) return;
     this.setRoom(withMap({ ...this.s.room, ...change }));
   }
@@ -672,8 +764,19 @@ class App {
     if (match.isHalfTime) {
       this.outfits.clear();
       this.state.update({ room: { ...room, seats: room.seats.map((seat) => ({ ...seat, team: 1 - seat.team })) } });
-    }
+    } else this.keepLoot();
     this.playRound(nextRound(match));
+  }
+
+  /** After the end of a round there is a moment to look around. A gun that somebody takes then is theirs as well. */
+  private keepLoot() {
+    const { room, session } = this.s;
+    if (!room || !(session instanceof HostSession)) return;
+    for (const p of session.world.players) {
+      const id = room.lineup[p.slot];
+      const outfit = this.outfits.get(id);
+      if (p.alive && p.soldier && outfit) this.outfits.set(id, { ...outfitOf(p), money: outfit.money });
+    }
   }
 
   private countDeath([, victim, by]: GameEvent & ['die', ...unknown[]]) {
@@ -803,6 +906,7 @@ class App {
       g.link.close();
     }
     this.guests.clear();
+    voice.leave();
     for (const id of [...this.openInvites.keys()]) this.closeInvite(id);
     this.state.update({ room: null, me: 0, joining: null, sent: [], buying: null });
   }
@@ -1267,7 +1371,7 @@ class App {
         if (e[1] === 'letGo') audio.stop('planting');
         const isPlanting = e[1] === 'planting' || e[1] === 'keypad' || e[1] === 'letGo';
         if (isPlanting) audio.play(e[1], near(p, 45, 0.6)); // that is heard everywhere, by both sides
-        else from(e[1], p, 45);
+        else from(e[1], p, QUIET_SOUNDS.includes(e[1]) ? QUIET_RANGE : 45);
         break;
       }
       case 'fizzle':
@@ -1583,6 +1687,7 @@ class App {
     const { controls, muted } = settings.get();
     const { session, screen } = this.s;
 
+    if (e.code === controls.talk && !e.repeat && !e.ctrlKey && !e.metaKey && this.canTalk) voice.hold(true);
     if (e.code === controls.mute && !e.repeat) {
       settings.update({ muted: !muted });
       audio.play('uiClick');
@@ -1643,6 +1748,7 @@ class App {
     if (e.code === 'Tab') this.peek(false);
     // On a Mac, keys released while Cmd is down never report back.
     if (e.code.startsWith('Meta')) this.keyboard.clear();
+    if (e.code === settings.get().controls.talk) voice.hold(false);
     this.keyboard.up(e.code);
   }
 
@@ -1789,12 +1895,13 @@ class App {
       onOpen: () => this.seatGuest(number),
       onMessage: (message) => this.fromGuest(number, message),
       onFast: (data) => {
+        if (isVoice(data)) return this.passVoice(number, data);
         const { session } = this.s;
         if (session instanceof HostSession) session.onKeys(number, data);
       },
       onClose: () => this.dropGuest(number),
     });
-    this.guests.set(number, { number, name, id: mail.id, link, orders: [], seated: false });
+    this.guests.set(number, { number, name, id: mail.id, link, orders: [], seated: false, spoken: 0 });
     for (const s of [mail.s, ...(this.early.get(mail.id) ?? [])]) link.signal(s);
   }
 
@@ -1874,6 +1981,7 @@ class App {
       onOpen: () => {},
       onMessage: (message) => this.fromHost(message),
       onFast: (data) => {
+        if (isVoice(data)) return speakerOf(data) === this.s.me ? undefined : voice.hear(data);
         const { session } = this.s;
         if (session instanceof GuestSession) session.onSnapshot(data, performance.now());
       },

@@ -125,6 +125,8 @@ export interface Soldier {
   shown: number;
   /** What they have bought in this round and could still give back. */
   bought: number[];
+  /** The pistol that is theirs, also while it is used up and the first one is in its place. Guests do not need to know. */
+  pistol: number;
 }
 
 export interface Bomb {
@@ -258,7 +260,9 @@ export interface Burst extends Point {
   isCross: boolean;
 }
 
-export type GunCause = 'gun' | 'revolver' | 'smg' | 'shotgun' | 'rifle' | 'machinegun' | 'sniper';
+export type GunCause =
+  | 'gun' | 'duals' | 'burst' | 'autopistol' | 'revolver' | 'smg' | 'shotgun' | 'quietsmg' | 'autoshotgun' | 'machinegun'
+  | 'scout' | 'lightrifle' | 'rifle' | 'quietrifle' | 'sniper' | 'autosniper';
 export type DeathCause = BlastKind | GunCause | 'fire' | 'left';
 /** How a round of bomb plant mode ended. */
 export type Ending = 'dead' | 'time' | 'exploded' | 'defused';
@@ -287,6 +291,8 @@ export type GameEvent =
   /** The last two only in bomb plant mode. */
   | [type: 'shot', id: number, kind: ShotKind, x: number, y: number, dir: Dir, owner: number, angle?: number, weapon?: number]
   | [type: 'shot-', id: number]
+  /** A bullet that is there at once: who has fired it, from where, up to where it has got, and with what. */
+  | [type: 'ray', slot: number, x: number, y: number, toX: number, toY: number, weapon: number]
   | [type: 'strike', strike: Strike]
   /** Shot down on the way. */
   | [type: 'strike-', id: number]

@@ -1,6 +1,7 @@
-// The direct road: browser to browser (WebRTC), with two channels:
+// The direct road: browser to browser (WebRTC), with three channels:
 //  - messages: always arrive, in order. Lobby, explosions, bricks.
 //  - fast: may get lost, never waits. Key presses and positions, 30 - 60 times a second.
+//  - voice: what gets lost is sent again, but only for as long as anybody still waits for it.
 
 import type { Road, RoadEvents } from './road';
 
@@ -28,11 +29,15 @@ function iceServers(): RTCIceServer[] {
 /** How long to collect what the other side needs, so that it fits in one or two letters. */
 const COLLECT = 300;
 
+/** For so many milliseconds a piece of somebody's voice is worth another try. */
+const VOICE_LIFE = 120;
+
 /** Throws where WebRTC does not exist. Some blockers remove it from the browser. */
 export class DirectRoad implements Road {
   private pc = new RTCPeerConnection({ iceServers: iceServers() });
   private messages: RTCDataChannel;
   private fast: RTCDataChannel;
+  private voice: RTCDataChannel;
   private closed = false;
   /** What the other side needs, waiting to be sent in one go. */
   private outbox: Signal = {};
@@ -45,10 +50,11 @@ export class DirectRoad implements Road {
     events: RoadEvents,
     private onSignal: (signal: Signal) => void,
   ) {
-    // Both sides create the same two channels with fixed numbers, so nothing has to be announced.
+    // Both sides create the same channels with fixed numbers, so nothing has to be announced.
     this.messages = this.pc.createDataChannel('messages', { negotiated: true, id: 0, ordered: true });
     this.fast = this.pc.createDataChannel('fast', { negotiated: true, id: 1, ordered: false, maxRetransmits: 0 });
-    this.fast.binaryType = 'arraybuffer';
+    this.voice = this.pc.createDataChannel('voice', { negotiated: true, id: 2, ordered: false, maxPacketLifeTime: VOICE_LIFE });
+    this.fast.binaryType = this.voice.binaryType = 'arraybuffer';
 
     this.pc.onicecandidate = ({ candidate }) => {
       if (candidate) this.post({ ice: [candidate.toJSON()] });
@@ -61,7 +67,7 @@ export class DirectRoad implements Road {
     this.fast.onopen = opened;
     this.messages.onclose = () => !this.closed && events.onGone();
     this.messages.onmessage = ({ data }) => events.onText(String(data));
-    this.fast.onmessage = ({ data }) => events.onFast(data as ArrayBuffer);
+    this.fast.onmessage = this.voice.onmessage = ({ data }) => events.onFast(data as ArrayBuffer);
     if (caller) this.call(false);
   }
 
@@ -132,6 +138,10 @@ export class DirectRoad implements Road {
   sendFast(data: ArrayBuffer) {
     // When the line is clogged, skip this one: a newer one is coming anyway.
     if (this.fast.readyState === 'open' && this.fast.bufferedAmount < 64 * 1024) this.fast.send(data);
+  }
+
+  sendVoice(data: ArrayBuffer) {
+    if (this.voice.readyState === 'open' && this.voice.bufferedAmount < 8 * 1024) this.voice.send(data);
   }
 
   close() {

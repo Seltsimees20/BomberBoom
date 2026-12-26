@@ -65,6 +65,7 @@ import {
   fireAt,
   fireTiles,
   flyShots,
+  isInstant,
   gather,
   giveBack,
   gridOf,
@@ -332,13 +333,11 @@ function freeTiles(board: Board, x: number, y: number) {
 function spread(w: World, { x, y }: Point, things: [kind: number, n: number][], chain?: number): GameEvent[] {
   const taken = new Set([...w.items.map((item) => item.i), ...w.bombs.map((b) => tileAt(w, b.x, b.y))]);
   const free = freeTiles(w, Math.round(x), Math.round(y)).filter((i) => !taken.has(i));
-  return things
-    .filter(([, n]) => n > 0)
-    .map(([kind, n], nth) => {
-      const item = { id: w.nextId++, i: free[nth] ?? tileAt(w, x, y), kind, n, chain };
-      w.items.push(item);
-      return ['item', item.id, item.i, kind, n];
-    });
+  return things.map(([kind, n], nth) => {
+    const item = { id: w.nextId++, i: free[nth] ?? tileAt(w, x, y), kind, n, chain };
+    w.items.push(item);
+    return ['item', item.id, item.i, kind, n];
+  });
 }
 
 /** What a kamikaze reaches: everything close by, and without an end in all four directions. */
@@ -440,7 +439,8 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
   /** Everything they still had falls to the floor. */
   const dropAll = (p: Player, chain?: number) => {
     const carried = p.loadout.flatMap((weapon): [number, number][] => (weapon === null ? [] : [[weapon, p.ammo[weapon]]]));
-    events.push(...spread(w, p, p.soldier ? belongings(p) : [...carried, [ITEM_FLAME, p.flame % INFINITE]], chain));
+    const all: [number, number][] = [...carried, [ITEM_FLAME, p.flame % INFINITE]];
+    events.push(...spread(w, p, p.soldier ? belongings(p) : all.filter(([, n]) => n > 0), chain));
   };
 
   /** Something that was flying is gone, without an explosion. */
@@ -647,6 +647,7 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
         fizzle(at.x, at.y);
       },
       rocket: (x, y, owner) => rocketBlast(Math.round(x), Math.round(y), owner),
+      ray: (s, from) => events.push(['ray', s.owner, from.x, from.y, s.x, s.y, s.weapon!]),
     });
   }
   for (const s of w.plant ? [] : w.shots) {
@@ -707,7 +708,7 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
       else if (isBrick(tile)) hurt([i], 1, s.owner);
     }
   }
-  for (const s of w.shots) if (s.hp <= 0) events.push(['shot-', s.id]);
+  for (const s of w.shots) if (s.hp <= 0 && !isInstant(s.weapon)) events.push(['shot-', s.id]);
   w.shots = w.shots.filter((s) => s.hp > 0);
 
   // --- 5. Bombs drift: dragged by vortexes, or sliding back onto the grid --
@@ -772,6 +773,7 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
         const shot: Shot = { id: w.nextId++, kind, x, y, dir, owner: p.slot, hp: kind === ShotKind.Bullet ? 1 : 2, clear: false, wait: LAYER_INTERVAL, hit: [] };
         const free = angle === undefined ? {} : { angle, weapon: p.weapon, lag: Math.max(0, Math.min(MOST_LAG, w.tick - now)) };
         w.shots.push({ ...shot, ...free });
+        if (angle !== undefined && isInstant(p.weapon)) return; // there is nothing to see until it has got there
         events.push(angle === undefined ? ['shot', shot.id, kind, x, y, dir, p.slot] : ['shot', shot.id, kind, x, y, dir, p.slot, angle, p.weapon]);
       },
       strike: (kind, sx, sy, ex, ey) => {

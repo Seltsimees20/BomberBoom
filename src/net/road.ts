@@ -8,6 +8,8 @@ export interface Road {
   send(text: string): void;
   /** May get lost, never waits. */
   sendFast(data: ArrayBuffer): void;
+  /** Somebody's voice. It may come a moment later, but not much. Arrives like something fast. */
+  sendVoice(data: ArrayBuffer): void;
   close(): void;
 }
 

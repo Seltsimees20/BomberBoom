@@ -85,6 +85,7 @@ class Net {
         if (kind === 'direct' ? !net.directUp : !net.relayUp) return;
         setTimeout(() => other && !other.closed && other.events.onFast(data), 30);
       },
+      sendVoice: (data) => end.sendFast(data),
       close() {
         end.closed = true;
         end.ready = false;

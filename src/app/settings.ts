@@ -1,6 +1,6 @@
 // Controls, volume, weapons, game modes and username, remembered in this browser.
 
-import { audio } from '../audio/audio';
+import { audio, voice } from '../audio/audio';
 import { LEVELS } from '../game/bots';
 import { DEFAULT_ORDER, LOADOUT_SIZE, MAX_LOCAL, MAX_SLOTS, WEAPON, WEAPONS } from '../game/constants';
 import { MAPS } from '../game/maps';
@@ -10,7 +10,7 @@ import { BIG_MAPS } from '../game/sites';
 import { DEFAULT_PAD, PAD_ACTIONS, type Pad, type PadAction, type PadMap } from '../input/gamepad';
 import type { ChosenPad } from '../input/hands';
 import type { PlayerKeys } from '../input/keyboard';
-import type { GameKind, HillRoom } from '../play/messages';
+import type { GameKind, HillRoom, VoiceRule } from '../play/messages';
 import { Store } from './store';
 
 export interface Controls {
@@ -20,6 +20,8 @@ export interface Controls {
   buy: string;
   pause: string;
   mute: string;
+  /** While it is held, the others hear you. */
+  talk: string;
 }
 
 /** One player's controller. */
@@ -73,6 +75,10 @@ export interface Settings {
   muted: boolean;
   music: number;
   sfx: number;
+  /** How loud the others are when they talk. */
+  voices: number;
+  /** Who hears whom in a room of our own. */
+  voice: VoiceRule;
   name: string;
 }
 
@@ -100,6 +106,7 @@ export const DEFAULT_CONTROLS: Controls = {
   buy: 'KeyB',
   pause: 'KeyP',
   mute: 'KeyM',
+  talk: 'KeyV',
 };
 
 export const DEFAULT_PAD_SETTINGS: PadSettings = { device: null, maps: {}, aim: 1 };
@@ -130,6 +137,8 @@ const DEFAULTS: Settings = {
   muted: true,
   music: 0.2,
   sfx: 0.4,
+  voices: 0.8,
+  voice: 'all',
   name: '',
 };
 
@@ -167,6 +176,7 @@ export function readControls(saved: Partial<Controls> | undefined): Controls {
     buy: key(saved?.buy, saved ? NEW : DEFAULT_CONTROLS.buy),
     pause: key(saved?.pause, DEFAULT_CONTROLS.pause),
     mute: key(saved?.mute, DEFAULT_CONTROLS.mute),
+    talk: key(saved?.talk, saved ? NEW : DEFAULT_CONTROLS.talk),
   };
   if (!saved?.weapons) {
     // Before there were weapon keys, 1 paused the game and 2 switched the sound.
@@ -242,11 +252,14 @@ export function readSettings(saved: Saved): Settings {
     muted: typeof saved.muted === 'boolean' ? saved.muted : DEFAULTS.muted,
     music: isVolume(saved.music) ? saved.music : DEFAULTS.music,
     sfx: isVolume(saved.sfx) ? saved.sfx : DEFAULTS.sfx,
+    voices: isVolume(saved.voices) ? saved.voices : DEFAULTS.voices,
+    voice: VOICE_RULES.find((rule) => rule === saved.voice) ?? DEFAULTS.voice,
     name: typeof saved.name === 'string' ? saved.name : '',
   };
 }
 
 const GAME_KINDS: GameKind[] = ['last', 'wipeout', 'hill', 'plant'];
+export const VOICE_RULES: VoiceRule[] = ['all', 'team', 'off'];
 
 function readHill(value: unknown): HillRoom {
   const { goal, back, isSecret } = (value ?? {}) as Partial<HillRoom>;
@@ -367,7 +380,7 @@ export function withButton(map: PadMap, action: PadAction, place: number, button
 export type KeySlot =
   | { player: number; action: keyof PlayerKeys }
   | { weapon: number }
-  | { global: 'buy' | 'pause' | 'mute' };
+  | { global: 'buy' | 'pause' | 'mute' | 'talk' };
 
 export const keyAt = (c: Controls, slot: KeySlot) =>
   'global' in slot ? c[slot.global] : 'weapon' in slot ? c.weapons[slot.weapon] : c.players[slot.player][slot.action];
@@ -383,6 +396,7 @@ export const allSlots = (c: Controls): KeySlot[] => [
   { global: 'buy' },
   { global: 'pause' },
   { global: 'mute' },
+  { global: 'talk' },
   ...c.weapons.map((_, weapon) => ({ weapon })),
 ];
 
@@ -390,6 +404,7 @@ export const settings = new Store<Settings>(load());
 
 settings.subscribe(() => {
   audio.configure(settings.get());
+  voice.configure(settings.get());
   try {
     localStorage.setItem(KEY, JSON.stringify(settings.get()));
   } catch {
@@ -397,6 +412,7 @@ settings.subscribe(() => {
   }
 });
 audio.configure(settings.get());
+voice.configure(settings.get());
 
 /** Assigns a key. If something else already used it, the two swap, so no key does two things. */
 export function rebind(slot: KeySlot, code: string) {
