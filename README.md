@@ -1,6 +1,6 @@
 # BomberBoom
 
-A Bomberman-style arena game for 1 to 8 players. Play online with friends by username, join open rooms, or play with up to 4 people at one computer, with the keyboard, the mouse and controllers, or against bots. There are three games: Last man standing, Team wipeout and Bomb plant. There are 13 weapons, a buy menu to choose yours, 14 maps, 5 modes, teams, a party mode for one big screen, and bomb chain reactions. You can install it like an app, and then it also starts without internet.
+A Bomberman-style arena game for 1 to 8 players. Play online with friends by username, join open rooms, or play with up to 4 people at one computer, with the keyboard, the mouse and controllers, or against bots. There are four games: Last man standing, Team wipeout, King of the hill and Bomb plant. There are 13 weapons, a buy menu to choose yours, 26 maps, 5 modes, teams, a party mode for one big screen, and bomb chain reactions. You can install it like an app, and then it also starts without internet.
 
 Players connect straight to each other. You do not run a server, and nobody has to open ports. When a network blocks the direct way, a small relay on your own free Cloudflare account takes over.
 
@@ -204,12 +204,21 @@ All keys can be changed in **Settings**, and so can the order of your weapons, h
 
 You can also change them in the middle of a game: press `P` or `Esc` and click **Settings**. **Done** leads back into the game. The host finds **Mode and speeds** there as well.
 
-**Your own sounds.** Under **Sound** you can choose a file of your own for three sounds of Bomb plant: when somebody is planting, when it is planted, and when it is defused. WAV, MP3 and whatever else your browser plays will do, up to one minute and 20 MB. The game brings every file to about the same loudness. It stays on this computer, and only you hear it.
+**Your own sounds.** Under **Sound** you can choose a file of your own for five sounds of Bomb plant: when somebody is planting, when it is planted, when it is defused, when the terrorists win a round, and when the counter-terrorists win one. WAV, MP3 and whatever else your browser plays will do, up to one minute and 20 MB. The game brings every file to about the same loudness. It stays on this computer, and only you hear it.
 
 If everybody should hear them, put the files into your repository:
 
 1. On GitHub, open the folder `src/audio`.
-2. Click **Add file**, then **Upload files**, and drop your files there. They have to be called `planting`, `planted` and `defused`, with the ending they have, for example `planted.wav` and `defused.mp3`. One or two of them are fine too.
+2. Click **Add file**, then **Upload files**, and drop your files there. You do not need all five. They have to be called like this, with the ending they have, for example `t.wav` or `defused.mp3`:
+
+   | Name | When you hear it |
+   | --- | --- |
+   | `planting` | Somebody is planting the C4 |
+   | `planted` | The C4 is planted |
+   | `defused` | The C4 is defused |
+   | `t` | The terrorists win a round |
+   | `ct` | The counter-terrorists win a round |
+
 3. Click **Commit changes** and wait until **Deploy** is green.
 
 An update of the game leaves these files alone. Everybody who opens your site gets them, so only use sounds that you are allowed to share. To go back to the sounds of the game, delete them on GitHub.
@@ -303,9 +312,10 @@ At the very top of the lobby the host picks the game:
 
 - **Last man standing**, which is everything up to here: alone or in teams, whoever is still alive at the end wins.
 - **Team wipeout**: whoever dies comes back, until a whole team is out at once.
+- **King of the hill**: whoever dies comes back, and the first team that has been on the hill for long enough wins.
 - **Bomb plant**: two sides, two bombsites, and weapons that cost money.
 
-The last two have chapters of their own below. For Last man standing and Team wipeout there are five modes:
+The last three have chapters of their own below. For all of them but Bomb plant there are five modes:
 
 | Mode | Everybody starts with | Drop chance |
 | --- | --- | --- |
@@ -341,13 +351,13 @@ The score counts the rounds everybody has won. It starts over when the host clic
 | Fortification | 1 | Aim it. Builds a thick ring of strong bricks. |
 | Teleport | 1 | Aim at a free tile and jump there. |
 | Implosion | 2 | Aim it. Pulls players and bombs in for 5 seconds. |
-| Flashbang | 2 | Only online, and not in party mode. Goes off 3 seconds after you throw it, and until then it lies there. Blinds everybody who has a clear view of it for 2 to 4 seconds, whichever way they look, and the closer the longer. You too, if you can see it. |
+| Flashbang | 2 | Only online, and not in party mode. Goes off half a second after it lands. Blinds everybody who has a clear view of it for 2 to 4 seconds, whichever way they look, and the closer the longer. You too, if you can see it. |
 
 Everything that flies can be shot down with the gun or a rocket. A rocket explodes, everything else vanishes. Only the plane of the airstrike flies too high.
 
 ### Bots
 
-In Last man standing the computer can play too. The host clicks **Add bot** in the lobby, up to 8 players in all. Next to its name is how well it plays. Click that to change it, for each bot on its own:
+The computer can play too, in every game. The host clicks **Add bot** in the lobby, up to 8 players in all. Next to its name is how well it plays. Click that to change it, for each bot on its own:
 
 | Level | What it does |
 | --- | --- |
@@ -356,11 +366,12 @@ In Last man standing the computer can play too. The host clicks **Add bot** in t
 | Hard | Reacts fast, aims ahead, gets out of the way of bullets, and uses nearly every weapon. |
 
 - Bots follow the same rules as everybody: they break blocks, pick things up, and can blow themselves up.
-- They leave you alone for the first seconds of a round. The easier they are, the longer.
+- They leave you alone for the first seconds of a round. The easier they are, the longer. In Bomb plant they are ready from the start.
 - With teams, they are dealt out like people, and the host can drag them to another team.
 - When a friend joins and all 8 places are taken, the last bot makes way.
-- When only bots are still alive, the host can start the next round at once.
-- There are no bots in Team wipeout and Bomb plant.
+- When only bots are still alive, the host can start the next round at once. In Bomb plant they play it to the end, because it counts for the match.
+- In Team wipeout, the last one of a team stays away from the others until somebody is back. In King of the hill they go for the hill, but not all of them at once.
+- In Bomb plant they buy their own weapons, plant, guard and defuse the C4, throw grenades, and tell the others on their side whom they have seen. People get the C4 before bots do, and then the bots go with whoever has it. They only know what somebody in their place would know: they cannot see through smoke, and somebody who hides has to be close.
 
 ### Team wipeout
 
@@ -372,11 +383,51 @@ In Last man standing the computer can play too. The host clicks **Add bot** in t
 - What you had lies where you died. Another loadout from the buy menu counts from the next time you come back.
 - At the top you see all teams, and the seconds until each player is back.
 
+### King of the hill
+
+Two teams of up to 4 players, with the same modes, weapons and loadouts as in Last man standing. In the middle of the map is the hill, with a golden line around it.
+
+- Your team has a timer. It runs while somebody from your team is on the hill, and nobody from the other team. It does not matter how many of you are there.
+- You do not have to stay there all the time: the timer keeps what it has. The first team that gets it down to zero wins the round.
+- While both teams are there, no timer runs. The hill has the colour of the team that is on it, and stripes when both are.
+- If you die, you come back where your team starts, with what everybody has at the start. For the first 2 seconds nothing can hurt you.
+- At the top you see both timers, who is out, and when they are back. The last 5 seconds can be heard.
+
+The host sets these in the lobby:
+
+| Setting | What it does |
+| --- | --- |
+| Seconds to win | How long a team has to be on the hill, all in all: 10 to 300 seconds. At first it is 60. |
+| Seconds until you are back | How long you are out if you die: 0 to 30 seconds. At first it is 5. |
+| Secret timers | Everybody only sees the timer of their own team. |
+
+It has six maps of its own, with roads, so you get everywhere without breaking a block. The blocks between the roads are cover, and drop things as always:
+
+| Map | What it is like |
+| --- | --- |
+| Crossing | Two wide roads, and the hill where they meet. |
+| Roundabout | A wide road all around the hill, and blocks in a big ring. |
+| Old Town | Narrow streets with many corners. |
+| Canyon | A valley from side to side, with the hill in the middle of it. |
+| Twister | The roads wind around the hill. |
+| Fort | The hill has walls around it, and a gate on every side. |
+
 ### Bomb plant
 
-Terrorists against counter-terrorists on a big map, like a competitive match in CS2. It has its own maps, weapons and speeds, and changes nothing in the other two games.
+Terrorists against counter-terrorists on a big map, like a competitive match in CS2. It has its own maps, weapons and speeds, and changes nothing in the other games.
 
-You can only play it online, and everybody needs a computer of their own. Pick a username first, then it is there at the top of the lobby. As long as you are alone in your room, you can practice it: plant the C4, and defuse it again.
+You can only play it online, and everybody needs a computer of their own. Pick a username first, then it is there at the top of the lobby. If nobody else is there, add some bots, or practice it alone: plant the C4, and defuse it again.
+
+The host picks one of six maps. You can get everywhere without breaking a single brick, but the bricks are cover, and some of them are shortcuts:
+
+| Map | What it is like |
+| --- | --- |
+| Sandstone | A town in the desert. A long way to A, and tunnels to B. |
+| Frostbite | Snow. A is above and B below, with a wide middle between them. |
+| Tidewater | A harbor. Both sides start close together, with A on the left and B on the right behind the containers. |
+| Overgrown | A jungle with a ruin in the middle. The way to A is long and full of trees. |
+| Magma | A volcano. A is in the crater in the middle, and you can come from all four sides. |
+| Night Shift | A factory at night. B is close to the terrorists, A is far away. |
 
 **A round**
 
@@ -386,7 +437,7 @@ You can only play it online, and everybody needs a computer of their own. Pick a
 - If nothing is planted after 1:55, the counter-terrorists win.
 - If whoever has the C4 dies, it falls to the floor. Any terrorist can walk over it to pick it up.
 - If you are out, you watch the others on your side. A click changes to the next one.
-- With the sound on, a voice tells everybody when the C4 is planted, and when it is defused. While somebody plants it, only the terrorists hear a voice and the keys.
+- With the sound on, a voice tells everybody when somebody is planting the C4, when it is planted, when it is defused, and which side wins. You can use sounds of your own for all of these, see [Settings](#settings).
 
 **The match**
 
@@ -397,16 +448,22 @@ The first side with 13 rounds wins. The host can also pick 3, 5 or 8. In the mid
 | Slot | Weapon | Price | What it does |
 | --- | --- | --- | --- |
 | 1 | Bomb | Free | Like in the other games. |
-| 2 | Pistol | Free | 30 bullets. 4 hits. |
-| 2 | Rifle | $2,700 | 90 bullets. Fires for as long as you hold the button. 3 hits. |
-| 2 | Rocket launcher | $3,500 | 2 rockets with a 7 x 7 hole each. |
-| 3 | Satchel | $600 | Up to 2. Secondary fire sets them off, 5 x 5 tiles. |
+| 2 | Submachine gun | $1,200 | 120 bullets, 5 hits. Fires very fast for as long as you hold the button, but not very straight. |
+| 2 | Shotgun | $1,300 | 24 shots of 7 bullets each, side by side, up to 10 tiles far. Right in front of somebody one shot is enough. |
+| 2 | Rifle | $2,700 | 90 bullets, 3 hits. Fires for as long as you hold the button. |
+| 2 | Rocket launcher | $3,500 | 2 rockets with a 5 x 5 hole each. |
+| 2 | Machine gun | $4,200 | 200 bullets, 4 hits. Fires for as long as you hold the button. You walk slower with it in your hands. |
+| 2 | Sniper rifle | $4,750 | 10 bullets, one hit is enough. You see further to where you aim, and walk a bit slower. |
+| 3 | Pistol | Free | 30 bullets, 4 hits. |
+| 3 | Revolver | $700 | 12 bullets, 2 hits. Takes the place of the pistol. |
 | 4 | Frag grenade | $300 | 5 x 5 tiles. |
 | 4 | Smoke grenade | $300 | Nobody sees what is in 7 x 7 tiles, for 15 seconds. |
 | 4 | Flashbang | $200 | Up to 2. Only when everybody has a screen of their own. |
+| 4 | Fire grenade | $500 | 5 x 5 tiles burn for 7 seconds. Whoever stands in there loses 40 of their 100 every second. Smoke puts it out. |
+| 5 | Satchel | $600 | Up to 2. Secondary fire sets them off, 5 x 5 tiles. |
 | | Defuse kit | $400 | Only counter-terrorists see it in their buy menu. |
 
-Every explosion kills at once. All grenades go off 3 seconds after you throw them. Press `4` again for the next kind of grenade.
+So you can carry a big gun and a pistol, a few grenades and satchels, all at the same time. The number of the slot is also the key for it. Every explosion kills at once. All grenades go off half a second after they land. Press `4` again for the next kind of grenade.
 
 The bomb, satchels and the C4 stay exactly where you put them, also between two tiles. The explosion begins right there and is as big as always. A bomb between two rows reaches into both of them, and breaks the bricks on both sides if at least a quarter of them is in it.
 
@@ -415,12 +472,15 @@ The bomb, satchels and the C4 stay exactly where you put them, also between two 
 - You start with $800, and can have up to $16,000. A kill is $300.
 - A round that you win is $3,250, or $3,500 with the C4. One that you lose is $1,900, and $500 more for each one in a row, up to $3,400.
 - Whoever plants or defuses gets $300. If the terrorists have planted it and lose anyway, each of them gets $800 more.
-- The buy menu opens before each round, and with `B`. A click or a number key buys. You can buy until 20 seconds after the start, and only where your side starts.
+- The buy menu opens before each round, and with `B`. A click buys. Two number keys do too: first the slot, then the weapon on that shelf. `2` and `3` is the rifle, for example. You can buy until 20 seconds after the start, and only where your side starts.
+- For as long as you can buy, you can also give back what you have bought in this round, for the full price. Click the red button on it. It has to be unused: with one shot fired, the gun is yours.
 - If you survive, you keep everything for the next round. If you die, others can pick it up: `E` takes a gun and puts yours down for it, everything else you get by walking over it.
 
 **Moving and aiming**
 
-You move and shoot in every direction here, not only in four: with two keys at once you go diagonally, and you aim exactly at your mouse. Whoever holds the walk button makes no sound. The map scrolls with you, and the small one shows you and your side. At the edge of the picture, arrows point to the bombsites A and B. Nothing points to the C4 when it is off your screen, but the terrorists see it on the small map.
+You move and shoot in every direction here, not only in four: with two keys at once you go diagonally, and you aim exactly at your mouse. The map scrolls with you, and the small one shows you and your side. At the edge of the picture, arrows point to the bombsites A and B. Nothing points to the C4 when it is off your screen, but the terrorists see it on the small map.
+
+Whoever holds the walk button (`Shift`) makes no sound. If they also stand still, the other side can hardly see them, like a satchel on the floor. Their own side still can. Walking, firing, planting and defusing give them away again.
 
 On a phone, push the right pad all the way to fire. The button for taking things also plants and defuses: hold it.
 
@@ -476,15 +536,16 @@ This has no relay, everything else works. `npm test` runs the tests: the game ru
 | The modes as they come | `src/game/modes.ts` |
 | Teams: names, colours, who starts where | `src/game/teams.ts` |
 | Team wipeout: how long it takes until somebody is back, and how long nothing can hurt them | `BACK_TICKS` and `SAFE_TICKS` in `src/game/constants.ts` |
-| Bots: how quick, careful and brave each level is | `LEVELS` in `src/game/bots.ts` |
+| King of the hill: the time that the host starts with, and the least and the most of it | `DEFAULT_HILL`, `HILL_GOAL` and `HILL_BACK` in `src/app/settings.ts` |
+| Bots: how quick, careful and brave each level is | `LEVELS` in `src/game/bots.ts`, and `SKILLS` there for Bomb plant |
 | The tutorial: its texts, and its films | `src/ui/Tutorial.tsx` and `src/play/scenes.ts` |
 | What the buy menu says and in which column | `src/game/shop.ts` |
 | Whether rockets and airstrikes set off bombs too | `CHAIN_REACTION` in `src/game/constants.ts` |
 | Maps | `src/game/maps.ts` |
-| Bomb plant: times, damage, prices, money, rules | `src/game/plant.ts` |
-| Bomb plant: its two maps | `src/game/sites.ts` |
+| Bomb plant: weapons, prices, times, money, rules | `src/game/plant.ts` |
+| Bomb plant: its maps | `src/game/sites.ts` |
 | Pictures | `src/render/sprites.ts` |
-| Sounds and music. The three voice lines are the game's own, made with the open voice model Kokoro (Apache 2.0) | `src/audio/` |
+| Sounds and music. The voice lines are the game's own, made with the open voice model Kokoro (Apache 2.0) | `src/audio/` |
 | The rules themselves | `src/game/engine.ts` and `src/game/player.ts` |
 | Online play | `src/net/` (connection) and `src/play/` (host and guest) |
 | The room browser | `src/app/search.ts` and `src/ui/Search.tsx` |
