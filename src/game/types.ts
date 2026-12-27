@@ -69,6 +69,10 @@ export interface Player {
    *  with only a few keys, walking turns them. Every tick of input says which it is, see BTN_FREE. */
   freeLook: boolean;
   turnWait: number;
+  /** Ticks until their gun can fire again, and for how many more a press counts that came too early for that.
+   *  In bomb plant mode see Soldier. */
+  cool: number;
+  wish: number;
   /** There is a crosshair at ax/ay. Without freeLook the player stands still meanwhile. */
   aiming: boolean;
   ax: number;
@@ -94,6 +98,17 @@ export interface Player {
   safeUntil: number;
   /** Only in bomb plant mode, see plant.ts. */
   soldier: Soldier | null;
+  /** They have used an auto clicker. */
+  fate: Fate | null;
+}
+
+/** What the wheel brings somebody. */
+export interface Fate {
+  /** Its number in FATES. */
+  kind: number;
+  /** Ticks until the wheel is done, and how many are left of what comes after that. */
+  spin: number;
+  left: number;
 }
 
 /** What bomb plant mode has to know about a player, besides everything else. */
@@ -307,6 +322,8 @@ export type GameEvent =
   | [type: 'warp', slot: number, x0: number, y0: number, x1: number, y1: number]
   | [type: 'die', slot: number, by: number, cause: DeathCause, x: number, y: number]
   | [type: 'spawn', slot: number, x: number, y: number]
+  /** Somebody was caught with an auto clicker, and this is what they get. */
+  | [type: 'fate', slot: number, kind: number]
   | [type: 'end', winner: number, how?: Ending]
   /** King of the hill: other teams are there now than a moment ago, and how long each of them has been there so far. */
   | [type: 'hill', there: number[], held: number[]]
@@ -324,7 +341,7 @@ export type GameEvent =
   | [type: 'refund', slot: number, item: number];
 
 /** King of the hill: a team wins when somebody from it has been there for long enough, all in all. That only counts while
- *  nobody from another team is there too. */
+ *  nobody from another team is there too. Without teams all of this is for each player, by slot. */
 export interface Hill {
   area: Area;
   /** Ticks until a team has won, and until somebody who has died is back. */

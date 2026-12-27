@@ -19,7 +19,7 @@ export const TEAM_COUNTS = [0, 2, 4];
 /** Everybody fits in: 2 teams of 4, or 4 of 2. */
 export const teamSize = (teams: number) => MAX_PLAYERS / teams;
 
-/** Which of a map's eight starts belong to which team. Teammates start on the same side. */
+/** Which of a map's eight starts belong to which team. Teammates start on the same side, or in the same corner. */
 const STARTS: Record<number, number[][]> = {
   2: [[0, 2, 6, 4], [3, 1, 7, 5]],
   4: [[0, 4], [3, 5], [2, 6], [1, 7]],
@@ -27,7 +27,7 @@ const STARTS: Record<number, number[][]> = {
 
 /** Where everybody starts, and in which colour. `teamOf` has the team of each player. */
 export function lineUp(map: number, teams: number, teamOf: number[]) {
-  const spawns = spawnsFor(map);
+  const spawns = spawnsFor(map, teams);
   if (!teams) return teamOf.map((_, slot) => ({ ...spawns[slot], color: PLAYER_COLORS[slot] }));
   return teamOf.map((team, slot) => {
     /** Whether they are the first, second ... of their team. */
@@ -53,9 +53,13 @@ interface Sides {
   friendlyFire: boolean;
 }
 
+/** Who is behind a punishment. It is nobody's, and can only hurt the one player that it is for. The other way round it says who
+ *  that is. */
+export const punisherOf = (slot: number) => -2 - slot;
+
 /** Whether something of one player can hurt another one. What is your own can always hurt you. */
 export const canHurt = ({ players, friendlyFire }: Sides, by: number, slot: number) =>
-  friendlyFire || by === slot || players[by]?.team !== players[slot].team;
+  by < -1 ? by === punisherOf(slot) : friendlyFire || by === slot || players[by]?.team !== players[slot].team;
 
 /** Team wipeout: how long it takes until this player is back, in ticks. 5 seconds in a team of two, 10 in one of four. */
 export const backAfter = (players: { team: number }[], slot: number) => BACK_TICKS * players.filter((p) => p.team === players[slot].team).length;

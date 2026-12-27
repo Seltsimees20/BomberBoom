@@ -299,6 +299,23 @@ The microphone is always off until you switch it on, and it goes off by itself w
 
 Browsers only allow the microphone on addresses that start with `https://`, like your `pages.dev` address.
 
+### Auto clickers
+
+They do not pay off here. The gun fires twice a second, however fast somebody clicks. And whoever fires more than 20 times per second, for a whole second, gets a flashing screen, "Nice try!", and a wheel that decides what they get for it. It spins for 3 seconds, and until then they cannot do anything. Everybody else sees it above their head.
+
+| On the wheel | What they get |
+| --- | --- |
+| Frozen | They cannot move for 2.5 more seconds. |
+| Bomb cage | Bombs all around them, which go off a moment later. |
+| Mixed-up keys | Left is right and up is down, for 8 seconds. |
+| Airstrike | Five planes, one after the other, for wherever they are. In Bomb plant these are grenades. |
+| Snail | A quarter of the usual speed, for 8 seconds. |
+| Hiccups | They drop a bomb every second, six times. |
+| Jammed | Their weapons do not work for 8 seconds. |
+| Empty pockets | Everything that they have besides a bomb flies away, and others can pick it up. |
+
+None of that can hurt anybody else. It counts for the mouse, the keys, controllers and phones, in every game, and for each button on its own: two fast hands are fine.
+
 ### Loadout and buy menu
 
 You carry 6 weapons. Slot 1 is always the bomb, and only the bomb. The host can change the number of slots in the lobby: the slider under **Limited loadout** goes from 1 (only bombs) to 12, and with **Limited loadout** off everybody carries every weapon.
@@ -376,7 +393,7 @@ The score counts the rounds everybody has won. It starts over when the host clic
 | Bomb | 1 at a time | Goes off after 3 seconds in a cross and sets off every other bomb it reaches. |
 | Satchel | 2 | Lies on the floor, where the others can hardly see it. Clears 5 x 5 tiles when you press secondary fire, when anybody shoots it, or when another explosion reaches it. |
 | Kamikaze | 1 | Blows you up, with 5 x 5 tiles around you, even solid walls, and everything in all four directions up to the next wall. If it gets everybody else, you win. If not, the game goes on without you. |
-| Gun | 25 | Breaks a brick in 5 shots. Sets off bombs and satchels. |
+| Gun | 25 | Fires 2 bullets per second. Breaks a brick in 5 shots. Sets off bombs and satchels. |
 | Rocket | 2 | Much faster than a player. Blows a 7 x 7 hole when it hits something or touches a player. One bullet from behind sets it off in mid-air. |
 | Blockbuster | 5 | Flies through everything and breaks every brick on its way. Strong bricks take two. |
 | Block layer | 1 | Leaves a row of bricks behind it. |
@@ -419,21 +436,21 @@ The computer can play too, in every game. The host clicks **Add bot** in the lob
 
 ### King of the hill
 
-Two teams of up to 4 players, with the same modes, weapons and loadouts as in Last man standing. In the middle of the map is the hill, with a golden line around it.
+With the same modes, weapons and loadouts as in Last man standing. In the middle of the map is the hill, with a golden line around it. Next to **Teams**, the host picks 2 teams of up to 4 players, 4 teams of 2, or **Off**: then everybody plays for themselves and has a timer of their own.
 
-- Your team has a timer. It runs while somebody from your team is on the hill, and nobody from the other team. It does not matter how many of you are there.
+- Your team has a timer. It runs while somebody from your team is on the hill, and nobody from another team. It does not matter how many of you are there.
 - You do not have to stay there all the time: the timer keeps what it has. The first team that gets it down to zero wins the round.
-- While both teams are there, no timer runs. The hill has the colour of the team that is on it, and stripes when both are.
-- If you die, you come back where your team starts, with what everybody has at the start. For the first 2 seconds nothing can hurt you.
-- At the top you see both timers, who is out, and when they are back. The last 5 seconds can be heard.
+- While more than one team is there, no timer runs. The hill has the colour of whoever is on it, and stripes when there are several.
+- If you die, you come back where you have started, with what everybody has at the start. For the first 2 seconds nothing can hurt you.
+- At the top you see all timers, who is out, and when they are back. The last 5 seconds can be heard.
 
 The host sets these in the lobby:
 
 | Setting | What it does |
 | --- | --- |
-| Seconds to win | How long a team has to be on the hill, all in all: 10 to 300 seconds. At first it is 60. |
+| Seconds to win | How long a team, or without teams a player, has to be on the hill, all in all: 10 to 300 seconds. At first it is 60. The more teams there are, the longer it takes, because they are in each other's way. |
 | Seconds until you are back | How long you are out if you die: 0 to 30 seconds. At first it is 5. |
-| Secret timers | Everybody only sees the timer of their own team. |
+| Secret timers | Everybody only sees their own timer, or that of their own team. |
 
 It has six maps of its own, with roads, so you get everywhere without breaking a block. The blocks between the roads are cover, and drop things as always:
 
@@ -501,7 +518,7 @@ The first side with 13 rounds wins. The host can also pick 3, 5 or 8. In the mid
 | Rifles | Silenced rifle | $2,900 | 60 bullets, 3 hits. Fires very straight for as long as you hold the button. It is silenced. |
 | Rifles | Sniper rifle | $4,750 | 10 bullets, one hit is enough. You see further to where you aim, and walk a bit slower. |
 | Rifles | Auto sniper | $5,000 | 20 bullets, 2 hits. Fires for as long as you hold the button. You see further to where you aim, but walk slower. |
-| Grenades | Flashbang | $200 | Up to 2. Only when everybody has a screen of their own. |
+| Grenades | Flashbang | $200 | Up to 2. Blinds everybody who can see it, also you and your own side. Only when everybody has a screen of their own. |
 | Grenades | Smoke grenade | $300 | Nobody sees what is in 7 x 7 tiles, for 15 seconds. |
 | Grenades | Frag grenade | $300 | 5 x 5 tiles. |
 | Grenades | Fire grenade | $500 | 5 x 5 tiles burn for 7 seconds. Whoever stands in there loses 40 of their 100 every second. Smoke puts it out. |
@@ -578,6 +595,8 @@ This has no relay, everything else works. `npm test` runs the tests: the game ru
 | --- | --- |
 | Speeds, damage, what drops, how much a power-up gives, the usual loadout, buy time, colours | `src/game/constants.ts` |
 | How many blocks it takes to unlock an airstrike | `blocksBefore` in `src/game/constants.ts` |
+| How fast the gun fires | `GUN_PAUSE` in `src/game/constants.ts` |
+| Auto clickers: what is on the wheel, for how long, and from how many clicks on | `FATES` in `src/game/constants.ts`, and `MOST_CLICKS` in `src/input/keyboard.ts` |
 | What the sticks and buttons of a controller do at first | `DEFAULT_PAD` in `src/input/gamepad.ts` |
 | The modes as they come | `src/game/modes.ts` |
 | Teams: names, colours, who starts where | `src/game/teams.ts` |

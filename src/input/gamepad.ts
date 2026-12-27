@@ -162,6 +162,11 @@ export class Pad {
     return buttons.some((button) => this.pressed.delete(button));
   }
 
+  /** Whether something that fires was pressed just now. */
+  isShot({ buttons }: PadMap) {
+    return [...buttons.fire, ...buttons.second].some((button) => this.pressed.has(button));
+  }
+
   /** Forgets the presses that nobody has used. */
   flush() {
     this.pressed.clear();

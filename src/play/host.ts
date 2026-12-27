@@ -1,7 +1,7 @@
 // Runs the real game. Used for local games (no guests) and by the player who hosts online.
 
 import { DT, TPS } from '../game/constants';
-import { buyItem, buyTime, changeLoadout, changeRules, createWorld, removePlayer, sellItem, shotSpeed, stepWorld, strikeSpeed, type GameOptions, type Seat } from '../game/engine';
+import { buyItem, buyTime, changeLoadout, changeRules, createWorld, punish, removePlayer, sellItem, shotSpeed, stepWorld, strikeSpeed, type GameOptions, type Seat } from '../game/engine';
 import type { LiveRules, Rules } from '../game/modes';
 import { FREEZE_TICKS, REST_TICKS, SPEED, WARES, canReturn, gunOffer, isInstant, jobOf, refusal } from '../game/plant';
 import { offerFor, strikePosition } from '../game/player';
@@ -16,6 +16,7 @@ import {
   farthest,
   frozen,
   secondsUntil,
+  showFate,
   showHill,
   showPlant,
   type EventSink,
@@ -169,6 +170,12 @@ export class HostSession implements Session {
   trade(what: 'buy' | 'refund', computer: number, index: number, item: number) {
     const slots = computer === 0 ? this.options.mine : (this.guests.get(computer)?.slots ?? []);
     if (slots[index] !== undefined) this.publish((what === 'buy' ? buyItem : sellItem)(this.world, slots[index], item));
+  }
+
+  /** A computer has noticed that one of its players lets a program click for them. */
+  punish(computer: number, index: number) {
+    const slots = computer === 0 ? this.options.mine : (this.guests.get(computer)?.slots ?? []);
+    if (slots[index] !== undefined) this.publish(punish(this.world, slots[index]));
   }
 
   /** The guests hear of it with the room. */
@@ -325,6 +332,7 @@ export class HostSession implements Session {
         .map((s) => ({ ...s, ...strikePosition(s, tick, strikeSpeed(s.kind)) })),
       vortexes: w.vortexes.filter((v) => w.tick <= v.t1).map((v) => ({ x: v.x, y: v.y, left: v.t1 - tick })),
       blasts: this.blasts.visible(tick),
+      teams: w.teams,
       friendlyFire: w.friendlyFire,
       players: w.players.map((p, i) => ({ ...p, ...this.movers[i].at(alpha), mine: this.options.mine.includes(p.slot), isSafe: w.tick < p.safeUntil })),
       map: w.map,
@@ -368,6 +376,7 @@ export class HostSession implements Session {
         hasCharges: w.charges.some((c) => c.owner === p.slot),
         soldier: p.soldier && { health: p.soldier.health, money: p.soldier.money, kit: p.soldier.kit },
         job: p.alive ? jobOf(w, p) : null,
+        fate: p.alive ? showFate(p.fate) : null,
         wares: p.soldier && this.options.mine.includes(p.slot) ? WARES.map((ware) => refusal(w, p, ware)) : [],
         refunds: p.soldier && this.options.mine.includes(p.slot) ? WARES.map((ware) => canReturn(w, p, ware)) : [],
       })),

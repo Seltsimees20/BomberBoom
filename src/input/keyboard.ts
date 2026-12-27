@@ -76,10 +76,12 @@ export class Keyboard {
   /** The mouse button is still down. */
   private isShooting = false;
 
+  /** Says whether that is a new press. */
   down(code: string) {
-    if (this.held.includes(code)) return;
+    if (this.held.includes(code)) return false;
     this.held.push(code);
     this.pressed.set(code, (this.pressed.get(code) ?? 0) + 1);
+    return true;
   }
 
   /** Pressed and let go at once, like a click. */
@@ -261,6 +263,29 @@ export class Keyboard {
       if (place >= 0) btn |= btnWeapon(place);
     }
     return btn;
+  }
+}
+
+/** Nobody clicks more often than this in a second, for longer than a second. An auto clicker does. */
+export const MOST_CLICKS = 20;
+
+/** Finds out whether somebody lets a program click for them. */
+export class ClickGuard {
+  /** When they have clicked, in milliseconds: all of the last second, and the last one before that. */
+  private clicks: number[] = [];
+
+  /** One more click. Says whether it was one too many. */
+  click(now: number) {
+    const last = this.clicks.findLastIndex((time) => now - time >= 1000);
+    this.clicks = [...this.clicks.slice(Math.max(0, last)), now];
+    const span = now - this.clicks[0];
+    if (last < 0 || ((this.clicks.length - 1) / span) * 1000 <= MOST_CLICKS) return false;
+    // All of that second, and not only a wild moment in it.
+    const parts = 4;
+    const isSteady = Array.from({ length: parts }, (_, n) => this.clicks.filter((time) => Math.floor(((now - time) / 1000) * parts) === n).length).every((n) => n >= MOST_CLICKS / parts);
+    if (!isSteady) return false;
+    this.clicks = [];
+    return true;
   }
 }
 

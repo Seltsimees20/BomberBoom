@@ -67,7 +67,7 @@ export function Lobby() {
           {!isFull && keys}
         </div>
         <div className="grid grid-cols-[minmax(0,1fr)] gap-5">
-          {room.hill && <HillPanel hill={room.hill} host={host} />}
+          {room.hill && <HillPanel hill={room.hill} teams={room.teams} host={host} />}
           <MapPanel room={room} host={host} />
           <ModePanel room={room} host={host} />
           <Loadouts room={room} me={me} host={host} />
@@ -101,17 +101,17 @@ const StartBar = ({ room, host, isReady }: { room: Room; host: boolean; isReady:
   </div>
 );
 
-function HillPanel({ hill, host }: { hill: HillRoom; host: boolean }) {
+function HillPanel({ hill, teams, host }: { hill: HillRoom; teams: number; host: boolean }) {
   return (
     <Panel title="The hill">
       <div className="grid gap-y-4">
         <Speed label="Seconds to win" value={hill.goal} usual={DEFAULT_HILL.goal} {...HILL_GOAL} step={5} disabled={!host} onChange={(goal) => app.changeHill({ goal: Math.round(goal) })}>
-          How long a team has to be on the hill in total.
+          {`How long ${teams > 0 ? 'a team has' : 'you have'} to be on the hill in total.${teams === 2 ? '' : ' Rounds take longer this way: try 30.'}`}
         </Speed>
         <Speed label="Seconds until you are back" value={hill.back} usual={DEFAULT_HILL.back} {...HILL_BACK} step={1} disabled={!host} onChange={(back) => app.changeHill({ back: Math.round(back) })} />
       </div>
       <Switch label="Secret timers" on={hill.isSecret} disabled={!host} onChange={(isSecret) => app.changeHill({ isSecret })} className="mt-4 border-t-4 border-gray-800 pt-4">
-        {hill.isSecret ? 'You only see the timer of your own team.' : 'Off: everybody sees both timers.'}
+        {hill.isSecret ? `You only see ${teams > 0 ? 'the timer of your own team' : 'your own timer'}.` : 'Off: everybody sees all timers.'}
       </Switch>
     </Panel>
   );

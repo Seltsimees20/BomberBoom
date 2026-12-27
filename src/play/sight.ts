@@ -105,14 +105,15 @@ export function inView(board: Board, x: number, y: number) {
 
 /**
  * For how many seconds a flashbang blinds whom, by slot. Everybody who can see it, whichever way
- * they look, and the longer the closer they are. It spares your own team when shots do too.
+ * they look, and the longer the closer they are. It spares your own team when shots do too, but never in
+ * bomb plant mode.
  */
-export function blinded(frame: Board & Pick<Frame, 'players' | 'friendlyFire'>, x: number, y: number, by: number) {
+export function blinded(frame: Board & Pick<Frame, 'players' | 'friendlyFire' | 'plant'>, x: number, y: number, by: number) {
   const { near, far } = FLASH_TIME;
   if (frame.tiles[tileAt(frame, x, y)] !== FLOOR) return new Map<number, number>();
   return new Map(
     frame.players
-      .filter((p) => p.alive && canHurt(frame, by, p.slot) && sees(frame, x, y, Math.round(p.x), Math.round(p.y)))
+      .filter((p) => p.alive && (frame.plant !== null || canHurt(frame, by, p.slot)) && sees(frame, x, y, Math.round(p.x), Math.round(p.y)))
       .map((p) => [p.slot, near + (far - near) * Math.min(1, Math.hypot(p.x - x, p.y - y) / FLASH_FAR)]),
   );
 }

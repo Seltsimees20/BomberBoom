@@ -7,16 +7,16 @@ import { OWN_SOUNDS, audio, voice, type Mic } from '../audio/audio';
 import { isVoice, signVoice, speakerOf } from '../net/packets';
 import type { SfxName } from '../audio/names';
 import { BOT_ORDER, Bot, LEVELS, recruit } from '../game/bots';
-import { MAX_LOCAL, MAX_PLAYERS, TPS, WEAPONS } from '../game/constants';
+import { MAX_LOCAL, MAX_PLAYERS, TPS, WEAPONS, WHEEL_REST, WHEEL_TICKS } from '../game/constants';
 import { pickMap } from '../game/maps';
 import { MODES, isUsual, mapsFor, type Rules } from '../game/modes';
 import { COUNTER, FREEZE_TICKS, GUNS, QUIET_RANGE, THROW_RANGE, addRecord, countRound, freshOutfit, gridOf, isGun, newMatch, nextRound, outfitOf, outfitsAfter, richOutfit, type Match, type Outfit } from '../game/plant';
 import { slotsOf } from '../game/shop';
-import { fillTeams, teamSize } from '../game/teams';
+import { TEAM_COUNTS, fillTeams, punisherOf, teamSize } from '../game/teams';
 import { AIMING, BTN_PACE, mergeInput, packOrders, type DeathCause, type Dir, type Ending, type GameEvent, type Point } from '../game/types';
 import { Pads, padLabel, type Pad } from '../input/gamepad';
 import { Hands, atKeyboard, describePad, findWishes, type Hand, type Wish } from '../input/hands';
-import { Keyboard, type PlayerKeys } from '../input/keyboard';
+import { ClickGuard, Keyboard, type PlayerKeys } from '../input/keyboard';
 import { hideRing, keepRing, moveRing, pressBack, pressExtra, pressMain, pressRing, showRing } from '../input/ring';
 import { isTouch } from '../input/touch';
 import { Link, type CloseReason, type Signal } from '../net/link';
@@ -80,12 +80,11 @@ export interface AppState {
   isPeeking: boolean;
 }
 
-export interface Kill {
-  id: number;
-  victim: number;
-  by: number;
-  cause: DeathCause;
-}
+export type Kill = { id: number; victim: number; by: number } & (
+  | { cause: DeathCause; fate?: undefined }
+  /** Not dead yet, but caught with an auto clicker. This is what they get. */
+  | { cause?: undefined; fate: number }
+);
 
 type Mail =
   | { k: 'invite'; id: string; host: string; code: string }
@@ -138,6 +137,9 @@ const NO_THUMB: { angle: number | null; lean: number } = { angle: null, lean: 0 
 /** The rules that count for the round that is on. In bomb plant mode blocks drop nothing. */
 const liveRules = ({ rules, plant }: Room) => (plant ? { ...rules, drops: 0, speed: plant.speed, pace: plant.pace } : rules);
 /** The maps that can come up by chance: those that the host has selected, as far as they go with the mode. */
+/** How many teams there can be in each game. Without teams nobody could come back in Team wipeout. */
+export const teamCountsOf = (game: GameKind) => TEAM_COUNTS.filter((teams) => (game === 'plant' ? teams === SIDES : teams > 0 || game !== 'wipeout'));
+
 export const mapsOf = ({ mode, rules, hill }: Room) => mapsFor(mode, rules, hill !== null);
 export const choicesOf = (room: Room) => mapsOf(room).filter((map) => room.pool.includes(map));
 /** Changes the map if it does not go with the mode, or with the game. */
@@ -722,7 +724,7 @@ class App {
     this.setRoom({ ...room, friendlyFire: friendlyFire ?? room.friendlyFire, plant: { ...room.plant, ...change } });
   }
 
-  /** King of the hill: the last team that had it to themselves, -1 at first. */
+  /** King of the hill: the last team that had it to themselves, or without teams the last player. -1 at first. */
   private holder = -1;
 
   /** What everybody brings into the next round, by the id of their seat. */
@@ -815,7 +817,7 @@ class App {
   /** Host only: so many teams, or 0 for none. Everybody is dealt out anew, one after the other. */
   setTeams(teams: number) {
     const { room } = this.s;
-    if (!room || !this.isHost || teams === room.teams || (room.game !== 'last' && !teams) || (room.game === 'hill' && teams !== SIDES)) return;
+    if (!room || !this.isHost || teams === room.teams || !teamCountsOf(room.game).includes(teams)) return;
     const seats = fillTeams(room.seats.map((seat) => ({ ...seat, team: -1 })), teams);
     this.setRoom({ ...room, teams, teamWins: Array.from({ length: teams }, () => 0), seats });
   }
@@ -1141,6 +1143,7 @@ class App {
     audio.playMusic(null);
     audio.stop(...OWN_SOUNDS.filter((name) => !goesOn || (name !== 't' && name !== 'ct')));
     clearTimeout(this.hush);
+    this.guards.clear();
     this.isWaiting = false;
     const { session, buying } = this.s;
     // What there is to buy in bomb plant mode is gone with the round.
@@ -1156,6 +1159,7 @@ class App {
     this.pads.read(performance.now());
     const pad = this.pads.at(list[index]);
     if (!pad || this.isInMenu) return keys;
+    if (pad.isShot(padMapOf(index, pad))) this.clicked(index, 'controller');
     const own = pad.sample(padMapOf(index, pad), settings.get().pads[index].aim);
     if (own & AIMING && index === this.mouseOwner) this.keyboard.leaveMouse();
     return mergeInput(own, keys);
@@ -1201,6 +1205,7 @@ class App {
     const keys = nth < 0 ? null : this.keyboard.sampleSoldier(isAlone ? [players[0], players[1]] : [players[nth]], this.picksOf(nth), isAlone);
     this.pads.read(performance.now());
     const pad = this.isInMenu ? undefined : this.pads.at(list[index]);
+    if (pad?.isShot(padMapOf(index, pad))) this.clicked(index, 'controller');
     const own = pad?.sampleSoldier(padMapOf(index, pad));
     const [left, right] = isAlone ? this.thumbs : [NO_THUMB, NO_THUMB];
 
@@ -1262,6 +1267,7 @@ class App {
   }
 
   shoot(tile: number | null) {
+    this.clicked(this.mouseOwner, 'left');
     this.keyboard.shoot(tile);
   }
 
@@ -1271,7 +1277,48 @@ class App {
   }
 
   shootSecond() {
+    this.clicked(this.mouseOwner, 'right');
     this.keyboard.shootSecond();
+  }
+
+  // Auto clickers. Every computer looks after its own players, so that a bad connection can never look like one. The host
+  // turns the wheel, see punish in engine.ts.
+
+  /** By player here and by button. Two fingers on two keys are not a program. */
+  private guards = new Map<string, ClickGuard>();
+  /** When each key was let go. */
+  private released = new Map<string, number>();
+
+  /** One of the players here has fired, with this button. */
+  private clicked(player: number | null | undefined, button: string) {
+    const { session } = this.s;
+    if (player === null || player === undefined || !session) return;
+    const hud = session.hud();
+    const p = hud.players.filter((q) => q.mine)[player];
+    if (hud.paused || hud.countdown > 0 || hud.winner !== null || !p?.alive || p.fate) return this.guards.clear();
+    const name = `${player} ${button}`;
+    const guard = this.guards.get(name) ?? new ClickGuard();
+    this.guards.set(name, guard);
+    if (!guard.click(performance.now())) return;
+    this.guards.clear();
+    if (session instanceof HostSession) session.punish(0, player);
+    else this.uplink?.link.send({ t: 'caught', player });
+  }
+
+  /** A key goes down. Those that fire count as clicks. */
+  private press(code: string) {
+    if (!this.keyboard.down(code)) return;
+    const { players } = settings.get().controls;
+    const set = players.findIndex(({ action, second }) => code === action || code === second);
+    // On some computers a key that is held lets go and comes back again and again, all in the same moment.
+    if (set < 0 || performance.now() - (this.released.get(code) ?? -Infinity) < 3) return;
+    // Somebody who is alone at the keyboard has two sets of keys.
+    this.clicked(this.mouseOwner === null ? atKeyboard(this.hands.list)[set] : set < 2 ? this.mouseOwner : null, code);
+  }
+
+  private letGo(code: string) {
+    this.keyboard.up(code);
+    this.released.set(code, performance.now());
   }
 
   get followsMouse() {
@@ -1317,14 +1364,23 @@ class App {
   private show = (e: GameEvent) => {
     const { session } = this.s;
     if (e[0] === 'die') {
-      const kill = { id: this.counter++, victim: e[1], by: e[2], cause: e[3] };
-      this.kills.set([...this.kills.get().slice(-4), kill]);
-      setTimeout(() => this.kills.set(this.kills.get().filter((k) => k !== kill)), 5000);
+      this.report({ id: this.counter++, victim: e[1], by: e[2], cause: e[3] });
+    }
+    // Everybody hears what the wheel has brought them, but not before it has stopped.
+    if (e[0] === 'fate') {
+      setTimeout(() => {
+        if (session && this.s.session === session) this.report({ id: this.counter++, victim: e[1], by: -1, fate: e[2] });
+      }, ((WHEEL_TICKS - WHEEL_REST) / TPS) * 1000);
     }
     if (session?.isPlant) this.hear(e, session);
     else this.sound(e);
     if (session) this.onEffect?.(e);
   };
+
+  private report(kill: Kill) {
+    this.kills.set([...this.kills.get().slice(-4), kill]);
+    setTimeout(() => this.kills.set(this.kills.get().filter((k) => k !== kill)), 5000);
+  }
 
   private sound(e: GameEvent) {
     switch (e[0]) {
@@ -1346,7 +1402,8 @@ class App {
         audio.play('playerDie');
         break;
       case 'hill': {
-        // Only when another team than before has it to themselves. Whoever just watches hears the same for both.
+        // Only when another team than before has it to themselves, or without teams another player. Whoever just watches
+        // hears the same for all of them.
         const [team, ...others] = e[1];
         if (team === undefined || others.length > 0 || team === this.holder) break;
         this.holder = team;
@@ -1380,7 +1437,7 @@ class App {
     switch (e[0]) {
       case 'sfx': {
         // For everything else there is a word of its own below.
-        const p = player(e[2]);
+        const p = player(e[2] < -1 ? punisherOf(e[2]) : e[2]);
         if (!p) break;
         if (e[1] === 'letGo') audio.stop('planting');
         const isPlanting = e[1] === 'planting' || e[1] === 'keypad' || e[1] === 'letGo';
@@ -1729,7 +1786,7 @@ class App {
     if (e.repeat) return;
     if (isPeek) return this.peek(true);
     if (e.code === controls.pause || e.code === 'Escape') this.togglePause();
-    else this.keyboard.down(e.code);
+    else this.press(e.code);
   }
 
   /** There is something to choose or to buy on this screen. In the lobby of bomb plant mode there is not. */
@@ -1746,8 +1803,8 @@ class App {
   /** On-screen buttons act as the first player's keys, and those for looking as the second's. */
   touch(action: keyof PlayerKeys, down: boolean, set = 0) {
     const key = settings.get().controls.players[set][action];
-    if (down) this.keyboard.down(key);
-    else this.keyboard.up(key);
+    if (down) this.press(key);
+    else this.letGo(key);
   }
 
   togglePace() {
@@ -1763,7 +1820,7 @@ class App {
     // On a Mac, keys released while Cmd is down never report back.
     if (e.code.startsWith('Meta')) this.keyboard.clear();
     if (e.code === settings.get().controls.talk) voice.hold(false);
-    this.keyboard.up(e.code);
+    this.letGo(e.code);
   }
 
   // --- Invites ------------------------------------------------------------------------
@@ -1949,6 +2006,8 @@ class App {
       if (seat) this.changeTeam(seat, message.team);
     } else if (message.t === 'buy' || message.t === 'refund') {
       if (this.s.session instanceof HostSession) this.s.session.trade(message.t, number, message.player, message.item);
+    } else if (message.t === 'caught') {
+      if (this.s.session instanceof HostSession) this.s.session.punish(number, message.player);
     } else if (message.t === 'players') {
       const theirs = room.seats.filter((seat) => seat.computer === number);
       const others = this.people.length - theirs.length;

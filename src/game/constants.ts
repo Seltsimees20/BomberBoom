@@ -39,6 +39,10 @@ export const SATCHEL_RADIUS = 2; // 5 x 5 tiles
 // --- Projectiles ---------------------------------------------------------
 /** Faster than a rocket, so that you can shoot down your own from behind. */
 export const BULLET_SPEED = 20;
+/** The gun fires twice a second. In bomb plant mode every gun has a rate of its own. */
+export const GUN_PAUSE = ms(500);
+/** A press that comes this much too early still counts. */
+export const GUN_EARLY = ms(150);
 export const ROCKET_SPEED = 14;
 export const BLOCKBUSTER_SPEED = 8;
 export const ROCKET_RADIUS = 3; // 7 x 7 tiles
@@ -47,6 +51,32 @@ export const LAYER_INTERVAL = ms(150);
 export const HIT_DISTANCE = 0.5;
 /** A rocket or carpet bomb touches players this close to it, also when they are between two tiles. */
 export const TOUCH_DISTANCE = 0.6;
+
+// --- The wheel -----------------------------------------------------------
+// It decides what happens to somebody who lets a program click for them, see punish in engine.ts.
+/** For so long it spins, and for the last part of that it stands still. Until then they cannot do anything. */
+export const WHEEL_TICKS = ms(3000);
+export const WHEEL_REST = ms(700);
+/** The bombs of the cage go off much sooner than others. */
+export const CAGE_FUSE = ms(1300);
+
+/** What there is on the wheel, clockwise. What comes `every` so many ticks comes again and again. */
+export const FATES: { id: string; name: string; about: string; ticks: number; every?: number }[] = [
+  { id: 'frozen', name: 'Frozen', about: 'You cannot move.', ticks: ms(2500) },
+  { id: 'cage', name: 'Bomb cage', about: 'Bombs all around you. Bye!', ticks: ms(1500) },
+  { id: 'mixed', name: 'Mixed-up keys', about: 'Left is right, and up is down.', ticks: ms(8000) },
+  { id: 'strike', name: 'Airstrike', about: 'Planes are after you. Keep running!', ticks: ms(5000), every: ms(1000) },
+  { id: 'snail', name: 'Snail', about: 'You are very slow.', ticks: ms(8000) },
+  { id: 'hiccups', name: 'Hiccups', about: 'You drop bombs, and cannot stop it.', ticks: ms(6000), every: ms(1000) },
+  { id: 'jammed', name: 'Jammed', about: 'Your weapons do not work.', ticks: ms(8000) },
+  { id: 'pockets', name: 'Empty pockets', about: 'Everything you had has flown away.', ticks: ms(2500) },
+];
+export const FATE = { frozen: 0, cage: 1, mixed: 2, strike: 3, snail: 4, hiccups: 5, jammed: 6, pockets: 7 };
+/** In bomb plant mode there are no planes. */
+const GRENADES = { name: 'Grenades', about: 'Somebody throws them at you. Keep running!' };
+export const fateOn = (kind: number, isPlant: boolean) => (isPlant && kind === FATE.strike ? { ...FATES[kind], ...GRENADES } : FATES[kind]);
+/** How fast a snail is, as times the usual speed. */
+export const SNAIL_PACE = 0.25;
 
 // --- Strikes -------------------------------------------------------------
 export const PLANE_SPEED = 30; // from one side of the board to the other in a second

@@ -5,11 +5,11 @@ import type { Match } from '../game/plant';
 import type { Bomb, Charge, GameEvent, Hill, Item, Plant, Player, Shot, Strike, Vortex } from '../game/types';
 
 /** Bumped whenever old and new versions of the game could not play together. */
-export const PROTOCOL = 20;
+export const PROTOCOL = 21;
 
 /** last: the last player or team that is still alive wins. wipeout: the same with teams, but whoever dies comes back
- *  after a while, as long as somebody from their team is still there. hill: King of the hill, the team wins that has
- *  been there for long enough. plant: bomb plant mode, see plant.ts. */
+ *  after a while, as long as somebody from their team is still there. hill: King of the hill, the player or team wins
+ *  that has been there for long enough. plant: bomb plant mode, see plant.ts. */
 export type GameKind = 'last' | 'wipeout' | 'hill' | 'plant';
 
 /** The computer of a bot. It is nobody's own, and the host's does the thinking. */
@@ -87,7 +87,7 @@ export interface HillRoom {
   /** How many seconds a team has to be there, and after how many somebody who has died is back. */
   goal: number;
   back: number;
-  /** Nobody sees how far the other team is. */
+  /** Nobody sees how far the others are. */
   isSecret: boolean;
 }
 
@@ -129,4 +129,6 @@ export type FromGuest =
   | { t: 'team'; seat: number; team: number }
   /** Bomb plant mode: one of their players, counting from 0, buys something, or gives it back. */
   | { t: 'buy' | 'refund'; player: number; item: number }
+  /** One of them lets a program click for them. */
+  | { t: 'caught'; player: number }
   | { t: 'bye' };

@@ -84,7 +84,7 @@ function RoomRow({ room }: { room: ListedRoom }) {
                 ...(room.game === 'last' ? [] : [gameName(room.game)]),
                 room.random ? 'Random maps' : MAPS[room.map].name,
                 MODES[room.mode].name,
-                ...(room.teams && room.game !== 'hill' ? [`${room.teams} teams`] : []),
+                ...(room.teams ? [`${room.teams} teams`] : []),
               ].join(', ')}
           {room.playing && <span className="text-orange-300">, playing</span>}
         </p>

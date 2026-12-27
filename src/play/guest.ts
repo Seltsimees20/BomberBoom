@@ -7,7 +7,7 @@
 //    When the host's answer comes back, everything it has not seen yet is replayed on top.
 // Shots are drawn on the second clock, so what you dodge on screen is what you dodge for real.
 
-import { BOMB_FUSE, DT, SAFE_TICKS, TPS } from '../game/constants';
+import { BOMB_FUSE, DT, SAFE_TICKS, TPS, FATES, WHEEL_TICKS } from '../game/constants';
 import { buyTime, shotSpeed, strikeSpeed } from '../game/engine';
 import type { LiveRules } from '../game/modes';
 import { GUNS, HALF, SPEED, WARES, canReturn, castRay, gridOf, gunOffer, isCaught, isInstant, jobOf, rangeOf, refusal, stepSoldier } from '../game/plant';
@@ -22,6 +22,7 @@ import {
   tileAt,
   type Charge,
   type Dir,
+  type Fate,
   type Ending,
   type Fire,
   type GameEvent,
@@ -44,6 +45,7 @@ import {
   farthest,
   frozen,
   secondsUntil,
+  showFate,
   showHill,
   showPlant,
   type EventSink,
@@ -134,6 +136,8 @@ export class GuestSession implements Session {
   private safe: number[];
   /** King of the hill, as it was at this tick. */
   private hill: (Hill & { tick: number }) | null;
+  /** What the wheel has brought everybody, and the tick at which it was done. For our own players see OwnPlayer. */
+  private fates = new Map<number, { kind: number; end: number }>();
   private winner: number | null;
   private how: Ending | null = null;
   private rules: LiveRules;
@@ -188,6 +192,9 @@ export class GuestSession implements Session {
     this.back = w.players.map((p) => p.respawnAt);
     this.safe = w.players.map((p) => p.safeUntil);
     this.hill = w.hill && { ...w.hill, tick: w.tick };
+    for (const { slot, fate } of w.players) {
+      if (fate) this.fates.set(slot, { kind: fate.kind, end: w.tick + fate.spin + fate.left - FATES[fate.kind].ticks });
+    }
     this.winner = w.winner;
     this.rules = w.rules;
     this.bombs = w.bombs.map((b) => ({ id: b.id, x: b.x, y: b.y, owner: b.owner, end: w.tick + b.fuse, hot: b.hot }));
@@ -381,6 +388,7 @@ export class GuestSession implements Session {
       charge: () => {},
       detonate: () => {},
       work: () => {},
+      punish: () => {},
     };
     const btn = keys.btns[index] ?? 0;
     const step = arena.plant ? stepSoldier : stepPlayer;
@@ -552,8 +560,12 @@ export class GuestSession implements Session {
       case 'fire':
         this.fires.push(e[1]);
         break;
+      case 'fate':
+        this.fates.set(e[1], { kind: e[2], end: tick + WHEEL_TICKS });
+        break;
       case 'spawn': {
         this.alive[e[1]] = true;
+        this.fates.delete(e[1]);
         const me = this.own.find((o) => o.player.slot === e[1]);
         if (me) me.doomed = null;
         break;
@@ -583,6 +595,14 @@ export class GuestSession implements Session {
         this.options.onEvent(['die', p.slot, e[3], e[1], p.x, p.y]);
       }
     }
+  }
+
+  private fateAt(slot: number, tick: number): Fate | null {
+    const fate = this.fates.get(slot);
+    if (!fate || !this.alive[slot]) return null;
+    const spin = Math.max(0, fate.end - tick);
+    const left = FATES[fate.kind].ticks - Math.max(0, tick - fate.end);
+    return left > 0 ? { kind: fate.kind, spin, left } : null;
   }
 
   /** King of the hill: for how many ticks each team has been there by then. */
@@ -654,6 +674,7 @@ export class GuestSession implements Session {
         .map((v) => ({ x: v.x, y: v.y, left: v.t1 - tick })),
       blasts: this.blasts.visible(tick),
       players: this.players.map((p) => this.drawPlayer(p, tick, alpha)),
+      teams: this.options.world.teams,
       friendlyFire: this.options.world.friendlyFire,
       party: this.party,
       sights: [],
@@ -714,13 +735,15 @@ export class GuestSession implements Session {
         ay: q.ay,
         weapon: q.weapon,
         soldier: q.soldier,
+        fate: q.fate,
       };
     }
+    const fate = this.fateAt(p.slot, tick);
     const found = this.around(tick);
     const seen = (s: Snapshot): SeenPlayer | undefined => s.players[p.slot];
     const a = found && seen(found[0]);
     const b = found && seen(found[1]);
-    if (!found || !a || !b) return { ...p, ...base, mine: false, alive: this.alive[p.slot] };
+    if (!found || !a || !b) return { ...p, ...base, mine: false, alive: this.alive[p.slot], fate };
     const far = 1 + 1.2 * farthest(this.rules) * (found[1].tick - found[0].tick);
     const jumped = Math.abs(a.x - b.x) + Math.abs(a.y - b.y) > far;
     const k = jumped ? Math.floor(Math.min(1, found[2])) : found[2];
@@ -739,6 +762,7 @@ export class GuestSession implements Session {
       ax: now.ax,
       ay: now.ay,
       weapon: now.weapon,
+      fate,
       soldier: now.soldier && a.soldier && { ...now.soldier, aim: a.soldier.aim + turn * Math.min(1, k) },
     };
   }
@@ -783,6 +807,7 @@ export class GuestSession implements Session {
           hasCharges: this.charges.some((c) => c.owner === p.slot),
           soldier: soldier && { health: soldier.health, money: soldier.money, kit: soldier.kit },
           job: me && q.alive ? jobOf({ map: this.map, plant }, q) : null,
+          fate: showFate(me ? (q.alive ? q.fate : null) : this.fateAt(p.slot, this.screen)),
           wares: me && this.isPlant ? WARES.map((ware) => refusal(market, { ...q, alive: this.alive[p.slot] }, ware)) : [],
           refunds: me && this.isPlant ? WARES.map((ware) => canReturn(market, { ...q, alive: this.alive[p.slot] }, ware)) : [],
         };

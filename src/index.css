@@ -80,6 +80,22 @@
   }
 }
 
+/* Twice a second and not more: faster than three times can be dangerous for people with epilepsy. */
+.flashing {
+  background: #b91c1cb8;
+  animation: flashing 0.5s steps(1) infinite;
+}
+@keyframes flashing {
+  50% {
+    background: #111827b8;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .flashing {
+    animation: none;
+  }
+}
+
 /* Buttons and panels are tiles too: flat colour, hard edge, a lit top. */
 .tile-edge {
   border-width: 4px;

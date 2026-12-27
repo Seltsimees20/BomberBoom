@@ -290,10 +290,11 @@ const gun: Scene = {
       has: { gun: 25, bomb: 1 },
       *script(s) {
         s.hold = btnLook(4);
-        s.say('Bullets fly straight ahead. Five of them break a block', 'fire');
-        yield* wait(1.4);
+        s.say('Two bullets a second, straight ahead. Five break a block', 'fire');
+        yield* wait(1.2);
         yield* walk(s, 2, 2);
-        for (const _ of [1, 2, 3, 4, 5]) yield* fire(0.25);
+        for (const _ of [1, 2, 3, 4]) yield* fire(0.5);
+        yield* fire(0.25);
         yield* walk(s, 1, 2);
         s.say('Shoot at a bomb, and it goes off at once', 'fire');
         yield* wait(0.3);
@@ -305,7 +306,7 @@ const gun: Scene = {
       has: { bomb: 2 },
       flame: 2,
       *script(s) {
-        yield* wait(3.05);
+        yield* wait(3.85);
         yield* fire(0.1);
         yield* walk(s, 1, 1);
       },

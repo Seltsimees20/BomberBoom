@@ -2,8 +2,8 @@ import { useState, type ButtonHTMLAttributes, type ReactNode, type SelectHTMLAtt
 import { app } from '../app/app';
 import { settings } from '../app/settings';
 import { useStore } from '../app/store';
-import { MAX_LOCAL } from '../game/constants';
-import { playerSvg, dataUrl, spriteUrl, type SpriteName } from '../render/sprites';
+import { MAX_LOCAL, fateOn } from '../game/constants';
+import { FIELDS, playerSvg, dataUrl, fatePicture, spriteUrl, type SpriteName } from '../render/sprites';
 import type { Dir } from '../game/types';
 import { Glyph } from './Glyph';
 
@@ -30,6 +30,23 @@ export function Button({ look = 'stone', big, className = '', onClick, ...rest }
     />
   );
 }
+
+/** One field of the wheel. */
+export const FatePicture = ({ kind, isPlant, className }: { kind: number; isPlant: boolean; className: string }) => (
+  <span className={`grid shrink-0 place-items-center ${className}`} style={{ background: FIELDS[kind] }}>
+    <Icon name={fatePicture(kind, isPlant)} className="size-[84%]" />
+  </span>
+);
+
+/** A line for everybody: what the wheel has brought somebody with an auto clicker. */
+export const FateNews = ({ name, kind, isPlant }: { name: ReactNode; kind: number; isPlant: boolean }) => (
+  <>
+    {name}
+    <span className="text-gray-300">auto clicker</span>
+    <FatePicture kind={kind} isPlant={isPlant} className="size-[1.8em]" />
+    <span className="text-yellow-300">{fateOn(kind, isPlant).name}</span>
+  </>
+);
 
 /** Something that is on or off, with a word of explanation. */
 export function Switch({ label, on, disabled, onChange, children, className = '' }: SwitchProps) {

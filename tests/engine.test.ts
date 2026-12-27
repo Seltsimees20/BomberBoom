@@ -3,16 +3,17 @@ import { BOT_ORDER, Bot, LEVELS } from '../src/game/bots';
 import {
   AIRSTRIKE_RADIUS, BOMB_FUSE, BULLET_SPEED, CHAIN_DELAY, FLASHBANG_SPEED, FORT_HP, FORT_RADIUS, GRID_H, GRID_W, HIT_DISTANCE, INFINITE,
   ITEM_FLAME, ITEM_WEIGHTS, MAX_PLAYERS, ROCKET_SPEED, TPS, VORTEX_TICKS, WALK_SPEED, WEAPON, WEAPONS, SAFE_TICKS, BUY_TICKS, DEFAULT_ORDER,
-  LOADOUT_SIZE, MAX_SLOTS, blocksBefore,
+  LOADOUT_SIZE, MAX_SLOTS, blocksBefore, CAGE_FUSE, FATE, FATES, SNAIL_PACE, WHEEL_TICKS, fateOn,
 } from '../src/game/constants';
 import {
-  changeRules, createWorld, removePlayer, shotSpeed, stepWorld, changeLoadout, buyTime, loadoutFor, type GameOptions,
+  changeRules, createWorld, punish, removePlayer, shotSpeed, stepWorld, changeLoadout, buyTime, loadoutFor, type GameOptions,
 } from '../src/game/engine';
 import { MAPS, buildTiles, hasBlocks, pickMap, spawnsFor, isInside } from '../src/game/maps';
 import { HILL_MAPS, MODES, isRules, mapsFor, type Rules } from '../src/game/modes';
 import { blocksLeft, strikePosition, collect, offerFor } from '../src/game/player';
 import { ABOUT, SHOP, slotsOf, trade } from '../src/game/shop';
-import { TEAMS, TEAM_COUNTS, canHurt, fillTeams, isAwaited, lineUp, teamSize } from '../src/game/teams';
+import { TEAMS, TEAM_COUNTS, canHurt, fillTeams, isAwaited, lineUp, punisherOf, teamSize } from '../src/game/teams';
+import { turnOf } from '../src/render/sprites';
 import {
   BTN_FIRE, BTN_FREE, BTN_LOOK_AHEAD, BTN_NEXT, BTN_PACE, BTN_PREV, BTN_SECOND, BTN_STEP, BTN_TAKE, DX, DY, FLOOR, ShotKind, StrikeKind,
   USUAL, WALL, brick, btnElse, btnLook, btnStepToo, btnTile, btnWeapon, fort, isBorder, isBrick, type Dir, type GameEvent, type World,
@@ -531,7 +532,41 @@ describe('gun', () => {
     const w = world(1);
     place(w, 0, 1, 5, RIGHT).weapon = WEAPON.gun;
     run(w, 40, (t) => [RIGHT | (t % 5 === 0 ? BTN_FIRE : 0)]);
-    expect(w.shots).toHaveLength(8);
+    expect(w.shots).toHaveLength(2);
+  });
+
+  it('fires twice a second, however fast somebody clicks', () => {
+    const shotsWith = (every: number, seconds = 5) => {
+      const w = gunner();
+      w.tiles.fill(FLOOR);
+      place(w, 1, 28, 15);
+      return of(run(w, seconds * TPS, (t) => [t % every === 0 ? BTN_FIRE : 0]), 'shot').length;
+    };
+    expect([1, 2, 3, 5, 7, 12, 30].map((every) => shotsWith(every))).toEqual([10, 10, 10, 10, 10, 10, 10]);
+    expect(shotsWith(60)).toBe(5); // and slower is always fine
+    // Somebody who is a little early gets their bullet as soon as there can be one, and only one.
+    const w = gunner();
+    const at = of(run(w, 24, (t) => [t === 0 || t === 23 ? BTN_FIRE : 0]), 'shot').length;
+    expect([at, of(run(w, 5), 'shot').length, of(run(w, 5), 'shot').length, of(run(w, 60), 'shot').length]).toEqual([1, 0, 1, 0]);
+    // Much too early does not count.
+    const hasty = gunner();
+    expect(of(run(hasty, 100, (t) => [t === 0 || t === 10 ? BTN_FIRE : 0]), 'shot').length).toBe(1);
+  });
+
+  it('is not any faster with a change of weapon in between, and nothing else has to wait', () => {
+    const w = world(1);
+    const p = place(w, 0, 3, 5, RIGHT);
+    p.ammo[WEAPON.gun] = p.ammo[WEAPON.rocket] = 20;
+    p.weapon = WEAPON.gun;
+    const to = (weapon: number) => btnWeapon(p.loadout.indexOf(weapon));
+    // Gun, rocket, gun, rocket ... as fast as it goes.
+    const kinds: number[] = [];
+    for (let t = 0; t < 60; t++) {
+      kinds.push(...of(run(w, 1, () => [[BTN_FIRE, to(WEAPON.rocket), BTN_FIRE, to(WEAPON.gun)][t % 4]]), 'shot').map((e) => e[2]));
+      w.shots = []; // or one of them would set off another one
+    }
+    expect(kinds.filter((kind) => kind === ShotKind.Bullet).length).toBe(2);
+    expect(kinds.filter((kind) => kind === ShotKind.Rocket).length).toBe(15);
   });
 
   it('clicks when empty', () => {
@@ -1387,8 +1422,8 @@ describe('items', () => {
       const before = w.items;
       place(w, 0, 3, 12, RIGHT).weapon = WEAPON.gun;
       w.items = w.items.filter((item) => item.i !== at(3, 12));
-      const shots = run(w, 60, (t) => [t % 10 === 0 ? BTN_FIRE : 0]);
-      expect(of(shots, 'shot').length).toBeGreaterThan(3);
+      const shots = run(w, 120, (t) => [t % 10 === 0 ? BTN_FIRE : 0]);
+      expect(of(shots, 'shot').length).toBe(4);
       expect(of(shots, 'item-').filter((e) => e[2] < 0)).toEqual([]);
       expect(before.length - w.items.length).toBeLessThan(6);
     });
@@ -2660,7 +2695,7 @@ describe('King of the hill', () => {
   };
 
   describe.each(HILL_MAPS.map((map) => [MAPS[map].name, map] as const))('%s', (_, map) => {
-    const starts = spawnsFor(map);
+    const starts = spawnsFor(map, 2);
     const tiles = buildTiles(map, starts, () => 0.5);
     const index = ({ x, y }: { x: number; y: number }) => at(x, y);
     const { left, top, right, bottom } = MAPS[map].hill!;
@@ -2697,6 +2732,36 @@ describe('King of the hill', () => {
       expect(Math.max(...far(0))).toBeLessThan(16);
       expect(new Set(starts.map(index)).size).toBe(8);
       expect(starts.every((start) => tiles[index(start)] === FLOOR && !isInside(MAPS[map].hill!, start))).toBe(true);
+    });
+
+    it('is as far away for four teams, and for everybody on their own', () => {
+      const hill = [...tiles.keys()].filter((i) => isInside(MAPS[map].hill!, { x: i % 30, y: Math.floor(i / 30) }));
+      const all = spawnsFor(map);
+      const board = buildTiles(map, all, () => 0.5);
+      expect(new Set(all.map(index)).size).toBe(8);
+      const walked = all.map((start) => walk(index(start)));
+      const far = walked.map((steps) => Math.min(...hill.map((i) => steps.get(i) ?? Infinity)));
+      // The first four have a corner each, and exactly the same way. Then comes a second one in every corner.
+      expect(new Set(far.slice(0, 4)).size).toBe(1);
+      expect(new Set(far.slice(4)).size).toBe(1);
+      expect(Math.abs(far[0] - far[4])).toBeLessThanOrEqual(1);
+      expect(far[0]).toBeGreaterThan(9);
+      expect(new Set(all.slice(0, 4).map(({ x, y }) => `${x < 15} ${y < 9}`)).size).toBe(4);
+      // Nobody has to break anything there, and nobody starts right next to somebody else.
+      for (const { x, y } of all) for (const i of [at(x, y), at(x - 1, y), at(x + 1, y), at(x, y - 1), at(x, y + 1)]) expect(isBrick(tiles[i]), `${x} ${y}`).toBe(false);
+      expect(board).toEqual(tiles);
+      const apart = (a: number, b: number) => walked[a].get(index(all[b]))!;
+      for (let a = 0; a < 8; a++) for (let b = 0; b < a; b++) expect(apart(a, b)).toBeGreaterThanOrEqual(5);
+      // Teammates are closer to each other than to anybody else.
+      const four = lineUp(map, 4, [0, 1, 2, 3, 0, 1, 2, 3]).map((start) => all.findIndex((other) => index(other) === index(start)));
+      expect(new Set(four).size).toBe(8);
+      for (let slot = 0; slot < 8; slot++) {
+        const mate = apart(four[slot], four[(slot + 4) % 8]);
+        const others = four.filter((_, other) => other % 4 !== slot % 4).map((other) => apart(four[slot], other));
+        expect(Math.min(...others)).toBeGreaterThanOrEqual(map === HILL_MAPS[0] ? mate + 2 : 7);
+        expect(all[four[slot]].x < 15).toBe(all[four[(slot + 4) % 8]].x < 15);
+        expect(all[four[slot]].y < 9).toBe(all[four[(slot + 4) % 8]].y < 9);
+      }
     });
 
     it('can be left in more than one way', () => {
@@ -2761,7 +2826,7 @@ describe('King of the hill', () => {
     w.friendlyFire = true;
     const die = (slot: number) => {
       const p = place(w, slot, 14, 3);
-      w.shots.push({ id: w.nextId++, kind: ShotKind.Bullet, x: p.x - 1, y: p.y, dir: RIGHT, owner: 1 - slot, hp: 1, clear: true, wait: 0, hit: [] });
+      w.shots.push({ id: w.nextId++, kind: ShotKind.Bullet, x: p.x - 1, y: p.y, dir: RIGHT, owner: slot - 1, hp: 1, clear: true, wait: 0, hit: [] });
       return run(w, 6);
     };
     expect(of(die(1), 'die').length).toBe(1);
@@ -2803,6 +2868,70 @@ describe('King of the hill', () => {
     expect(w.winner).toBe(0);
   });
 
+  it('without teams everybody has a timer of their own', () => {
+    const w = game(8, 'Fort', { teams: 0 });
+    expect(w.players.map((p) => p.team)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    expect(w.hill!.held).toEqual(Array(8).fill(0));
+    const from = w.players.map(({ x, y }) => [x, y]);
+    expect(from).toEqual(spawnsFor(w.map).map(({ x, y }) => [x, y]));
+    onHill(w, 6);
+    expect(of(run(w, 60), 'hill')).toEqual([['hill', [6], [0, 0, 0, 0, 0, 0, 1, 0]]]);
+    // Two of them: nobody's timer runs, not even if they started next to each other.
+    onHill(w, 2, 1);
+    expect(of(run(w, 60), 'hill')).toEqual([['hill', [2, 6], [0, 0, 0, 0, 0, 0, 60, 0]]]);
+    // Whoever has died comes back where they have started, and it goes on with those who are left.
+    w.shots.push({ id: w.nextId++, kind: ShotKind.Bullet, x: w.players[6].x - 1, y: w.players[6].y, dir: RIGHT, owner: 1, hp: 1, clear: true, wait: 0, hit: [] });
+    const events = run(w, 10);
+    expect(of(events, 'die').map((e) => e.slice(1, 3))).toEqual([[6, 1]]);
+    const back = of(run(w, BACK), 'spawn');
+    expect(back.map(([, slot, x, y]) => [slot, x, y])).toEqual([[6, ...from[6]]]);
+    run(w, GOAL);
+    expect([w.winner, w.hill!.held[2], w.hill!.held[6]]).toEqual([2, GOAL, 60]);
+  });
+
+  it('with four teams the last one that is left wins too', () => {
+    const w = game(8, 'Twister', { teams: 4 });
+    expect(w.players.map((p) => p.team)).toEqual([0, 1, 2, 3, 0, 1, 2, 3]);
+    expect(w.hill!.held).toEqual([0, 0, 0, 0]);
+    onHill(w, 3);
+    onHill(w, 7, 1);
+    run(w, 60);
+    expect(w.hill!.held).toEqual([0, 0, 0, 60]);
+    onHill(w, 0, -1);
+    onHill(w, 1, 2);
+    run(w, 30);
+    expect(w.hill!.there).toEqual([0, 1, 3]);
+    for (const slot of [0, 1, 2, 4, 5]) removePlayer(w, slot);
+    run(w, 5);
+    expect(w.winner).toBe(null); // one of the third team is still there
+    removePlayer(w, 6);
+    run(w, 5);
+    expect(w.winner).toBe(3);
+  });
+
+  it('without teams it is over when only one is left', () => {
+    const w = game(3, 'Canyon', { teams: 0 });
+    removePlayer(w, 0);
+    run(w, 5);
+    expect(w.winner).toBe(null);
+    removePlayer(w, 2);
+    run(w, 5);
+    expect(w.winner).toBe(1);
+  });
+
+  it.each([[0, 'Roundabout'], [4, 'Twister']] as const)('bots play it with %i teams too', (teams, map) => {
+    const goal = 12 * TPS;
+    const seats = Array.from({ length: 8 }, (_, i) => ({ name: `B${i}`, team: teams ? i % teams : i, order: BOT_ORDER, freeLook: true }));
+    const w = createWorld(mapIndex(map), MODES[0].rules, seats, 3, { teams, hill: { goal, back: 5 * TPS } });
+    const bots = w.players.map((_, slot) => new Bot(slot, 1, 3));
+    let kills = 0;
+    while (w.winner === null && w.tick < 10 * 60 * TPS) kills += of(stepWorld(w, bots.map((bot) => [{ btn: bot.think(w), view: w.tick + 1 }])), 'die').length;
+    console.log(`${map}, ${teams} teams: ${Math.round(w.tick / TPS)} seconds until 12 are full, ${kills} kills, on the hill ${w.hill!.held.map((ticks) => Math.round(ticks / TPS))}`);
+    expect(w.winner).not.toBe(null);
+    expect(w.hill!.held.filter((ticks) => ticks > 0).length).toBeGreaterThan(2);
+    expect(kills).toBeGreaterThan(8);
+  });
+
   it('can be tried out alone', () => {
     const w = game(1);
     run(w, 100);
@@ -2834,6 +2963,277 @@ describe('King of the hill', () => {
     expect(wins[0] + wins[1]).toBe(2);
     expect(Math.max(...seconds)).toBeLessThan(5 * 60);
     expect(kills).toBeGreaterThan(4);
+  });
+});
+
+describe('the wheel for auto clickers', () => {
+  /** Two or more in an empty box, the first one in the middle and caught. The wheel has just stopped. */
+  const caught = (kind: number, players = 2, options: Parameters<typeof world>[1] = {}) => {
+    const w = world(players, options);
+    const p = place(w, 0, 14, 8, RIGHT);
+    expect(punish(w, 0, kind)).toEqual([['fate', 0, kind]]);
+    run(w, WHEEL_TICKS);
+    expect([p.fate!.spin, p.fate!.left, p.alive]).toEqual([0, FATES[kind].ticks, true]);
+    return { w, p };
+  };
+
+  it('stands still for them until it has stopped, and nothing they do counts', () => {
+    for (const freeLook of [false, true]) {
+      const w = world(2);
+      const p = place(w, 0, 14, 8, RIGHT);
+      p.freeLook = freeLook;
+      p.weapon = WEAPON.gun;
+      p.cool = 5; // they have clicked again, and would fire in a moment
+      p.wish = 9;
+      punish(w, 0, FATE.jammed);
+      const { ammo, loadout, weapon } = structuredClone(p);
+      const events = run(w, WHEEL_TICKS, () => [LEFT | BTN_FIRE | BTN_SECOND | BTN_NEXT | BTN_TAKE]);
+      expect(events).toEqual([]);
+      expect([p.x, p.y, p.dir, p.weapon, p.ammo, p.loadout]).toEqual([14, 8, RIGHT, weapon, ammo, loadout]);
+    }
+  });
+
+  it('is only for somebody who is there, once at a time, and not before the start or after the end', () => {
+    const w = world(3);
+    w.tick = -20;
+    expect(punish(w, 0)).toEqual([]);
+    w.tick = 10;
+    w.players[1].alive = false;
+    expect([punish(w, 1), punish(w, 7), punish(w, -1)]).toEqual([[], [], []]);
+    expect(punish(w, 0)).toHaveLength(1);
+    expect(punish(w, 0)).toEqual([]);
+    expect(punish(w, 2)).toHaveLength(1); // somebody else has a wheel of their own
+    const over = world(2);
+    over.winner = 1;
+    expect(punish(over, 0)).toEqual([]);
+  });
+
+  it('brings everything about as often, but no empty pockets for somebody who has nothing', () => {
+    const count = (mode: string) => {
+      const seen = FATES.map(() => 0);
+      const w = world(2, { mode });
+      for (let n = 0; n < 1600; n++) {
+        w.players[0].fate = null;
+        const [[, , kind]] = of(punish(w, 0), 'fate');
+        seen[kind]++;
+      }
+      return seen;
+    };
+    for (const n of count('Normal')) expect(Math.abs(n - 200)).toBeLessThan(60);
+    const poor = count('Hard');
+    expect(poor[FATE.pockets]).toBe(0);
+    expect(Math.min(...poor.slice(0, FATE.pockets))).toBeGreaterThan(160);
+  });
+
+  it('has a picture that turns fast at first, and stops with the right one at the top', () => {
+    for (const kind of FATES.keys()) {
+      const turns = Array.from({ length: WHEEL_TICKS + 1 }, (_, gone) => turnOf({ kind, spin: WHEEL_TICKS - gone }));
+      expect(turns[0]).toBe(0);
+      const steps = turns.slice(1).map((turn, i) => turn - turns[i]);
+      expect(Math.min(...steps)).toBeGreaterThanOrEqual(0);
+      expect(steps[0]).toBeGreaterThan(0.05);
+      expect(steps.at(-1)).toBe(0);
+      // Whatever is at the top: so far from the first line, in fields, against the way it turns.
+      const atTop = (((-turns.at(-1)! * FATES.length) % FATES.length) + FATES.length) % FATES.length;
+      expect(Math.floor(atTop)).toBe(kind);
+      expect(Math.min(atTop % 1, 1 - (atTop % 1))).toBeGreaterThan(0.1); // and never right on a line
+    }
+  });
+
+  it('frozen: they cannot do anything for 2.5 more seconds', () => {
+    const { w, p } = caught(FATE.frozen);
+    const go = () => [LEFT | BTN_FIRE];
+    expect(run(w, 2.5 * TPS, go)).toEqual([]);
+    expect([p.x, p.fate]).toEqual([14, null]);
+    run(w, 20, go);
+    expect(p.x).toBeLessThan(13);
+  });
+
+  it('bomb cage: bombs all around them, which only hurt them', () => {
+    const { w, p } = caught(FATE.cage, 4, { teams: 2 });
+    place(w, 1, 16, 8);
+    place(w, 2, 15, 8); // from their own team
+    place(w, 3, 14, 10);
+    const bombs = of(run(w, 1), 'bomb');
+    expect(bombs.map(([, , x, y]) => `${x} ${y}`).sort()).toEqual([13, 14, 15].flatMap((x) => [7, 8, 9].map((y) => `${x} ${y}`)).sort());
+    expect(new Set(bombs.map((e) => e[4]))).toEqual(new Set([punisherOf(0)]));
+    const waiting = run(w, CAGE_FUSE - 1, () => [LEFT | BTN_FIRE]);
+    expect([p.x, p.y, of(waiting, 'die')]).toEqual([14, 8, []]);
+    const events = run(w, 10);
+    expect(of(events, 'die').map((e) => e.slice(1, 4))).toEqual([[0, punisherOf(0), 'bomb']]);
+    expect(of(events, 'blast')).toHaveLength(9);
+    expect(alive(w)).toEqual([false, true, true, true]);
+    expect(w.winner).toBe(null);
+  });
+
+  it('bomb cage: works in a corner as well, and never makes them win', () => {
+    const { w } = caught(FATE.cage);
+    place(w, 0, 1, 1);
+    place(w, 1, 2, 1); // right next to them
+    w.tiles[at(1, 2)] = WALL;
+    w.tiles[at(2, 2)] = brick(5);
+    w.tiles[at(2, 1)] = brick(5);
+    const events = run(w, CAGE_FUSE + 10);
+    expect(of(events, 'bomb')).toHaveLength(1);
+    expect(of(events, 'die').map((e) => e[1])).toEqual([0]);
+    expect(w.winner).toBe(1);
+  });
+
+  it('bomb cage: nobody has won if it gets them together with the last other one', () => {
+    const w = world(2);
+    for (const [slot, other] of [[0, 1], [1, 0]]) {
+      place(w, slot, 5 + 10 * slot, 8);
+      punish(w, slot, FATE.cage);
+      expect(other).toBe(1 - slot);
+    }
+    run(w, WHEEL_TICKS + CAGE_FUSE + 10);
+    expect([alive(w), w.winner]).toEqual([[false, false], -1]);
+  });
+
+  it('airstrike: five planes, one after the other, for wherever they are', () => {
+    const { w } = caught(FATE.strike);
+    const [first] = of(run(w, 1), 'strike');
+    expect([first[1].kind, first[1].ex, first[1].ey, first[1].owner]).toEqual([StrikeKind.Plane, 14, 8, punisherOf(0)]);
+    expect((first[1].t1 - first[1].t0) / TPS).toBeCloseTo(0.9, 1);
+    run(w, TPS);
+    expect([alive(w), w.winner]).toEqual([[false, true], 1]); // they did not run
+
+    // Up and down along the board, and nobody else who stands there is hurt.
+    const lucky = caught(FATE.strike, 3);
+    place(lucky.w, 1, 14, 8);
+    place(lucky.w, 2, 20, 8);
+    let dir: 3 | 4 = RIGHT;
+    const events = run(lucky.w, 6.5 * TPS, () => {
+      if (lucky.p.x > 27) dir = LEFT;
+      if (lucky.p.x < 2) dir = RIGHT;
+      return [dir];
+    });
+    expect(of(events, 'strike')).toHaveLength(5);
+    expect(of(events, 'blast')).toHaveLength(5);
+    expect(alive(lucky.w)).toEqual([true, true, true]);
+    expect(lucky.p.fate).toBe(null);
+  });
+
+  it('mixed-up keys: they go the other way, but look where they want', () => {
+    for (const [dir, x, y] of [[LEFT, 1, 0], [RIGHT, -1, 0], [UP, 0, 1], [DOWN, 0, -1]] as const) {
+      const { w, p } = caught(FATE.mixed);
+      p.freeLook = true;
+      run(w, 24, () => [dir | btnLook(UP)]);
+      expect([Math.sign(Math.round(p.x) - 14), Math.sign(Math.round(p.y) - 8), p.dir]).toEqual([x, y, UP]);
+    }
+    // With only a few keys, walking turns them too. And after 8 seconds it is over.
+    const { w, p } = caught(FATE.mixed);
+    run(w, 20, () => [LEFT]);
+    expect([p.x > 14, p.dir]).toEqual([true, RIGHT]);
+    run(w, 8 * TPS - 20);
+    expect(p.fate).toBe(null);
+    place(w, 0, 14, 8);
+    run(w, 20, () => [LEFT]);
+    expect([p.x < 14, p.dir]).toEqual([true, LEFT]);
+  });
+
+  it('snail: a quarter of the usual speed', () => {
+    const far = (kind?: number) => {
+      const { w, p } = kind === undefined ? { w: world(2), p: null } : caught(kind);
+      const walker = p ?? w.players[0];
+      place(w, 0, 3, 8, RIGHT);
+      run(w, 2 * TPS, () => [RIGHT]);
+      return walker.x - 3;
+    };
+    expect(far(FATE.snail) / far()).toBeCloseTo(SNAIL_PACE, 1);
+  });
+
+  it('jammed: they can walk, but nothing fires for 8 seconds', () => {
+    const { w, p } = caught(FATE.jammed);
+    p.weapon = WEAPON.gun;
+    const events = run(w, 8 * TPS, (t) => [(t % 20 < 10 ? LEFT : RIGHT) | (t % 10 === 0 ? BTN_FIRE | BTN_SECOND : 0)]);
+    expect([...of(events, 'shot'), ...of(events, 'sfx')]).toEqual([]);
+    expect(p.fate).toBe(null);
+    expect(of(run(w, 2, () => [BTN_FIRE]), 'shot')).toHaveLength(1);
+  });
+
+  it('hiccups: a bomb every second, that only they have to be afraid of', () => {
+    const { w, p } = caught(FATE.hiccups);
+    place(w, 0, 4, 3, RIGHT);
+    place(w, 1, 5, 3);
+    p.ammo[WEAPON.bomb] = 1; // more than they could put down themselves
+    // Around the board, so that they never come back to one of them in time.
+    let dir: 1 | 2 | 3 | 4 = RIGHT;
+    const events = run(w, 10 * TPS, () => {
+      if (p.x >= 25 && p.y <= 3) dir = DOWN;
+      else if (p.x >= 25 && p.y >= 14) dir = LEFT;
+      else if (p.x <= 4 && p.y >= 14) dir = UP;
+      else if (p.x <= 4 && p.y <= 3) dir = RIGHT;
+      return [dir];
+    });
+    expect(p.alive).toBe(true);
+    expect(of(events, 'bomb')).toHaveLength(6);
+    expect(new Set(of(events, 'bomb').map((e) => e[4]))).toEqual(new Set([punisherOf(0)]));
+    expect(w.players[1].alive).toBe(true);
+    // Whoever stands still does not survive it.
+    const lazy = caught(FATE.hiccups);
+    run(lazy.w, BOMB_FUSE + 10);
+    expect([alive(lazy.w), lazy.w.winner]).toEqual([[false, true], 1]);
+  });
+
+  it('empty pockets: everything they have found or had flies away, and others can pick it up', () => {
+    const w = world(2);
+    const p = place(w, 0, 14, 8, RIGHT);
+    p.flame += 3;
+    p.ammo[WEAPON.bomb] += 2;
+    const had = structuredClone(p);
+    punish(w, 0, FATE.pockets);
+    run(w, WHEEL_TICKS);
+    const events = run(w, 1);
+    const lost = new Map(of(events, 'item').map(([, , , kind, n]) => [kind, n]));
+    expect(lost.get(ITEM_FLAME)).toBe(3);
+    expect(lost.get(WEAPON.bomb)).toBe(2);
+    for (const weapon of had.loadout) if (weapon) expect(lost.get(weapon) ?? 0, `${weapon}`).toBe(had.ammo[weapon]);
+    expect(p.loadout.filter((weapon) => weapon !== null)).toEqual([WEAPON.bomb]);
+    expect([p.loadout.length, p.weapon, p.flame, p.ammo.reduce((sum, n) => sum + n, 0)]).toEqual([had.loadout.length, WEAPON.bomb, had.flame - 3, had.ammo[WEAPON.bomb] - 2]);
+    // Each thing on a tile of its own, and not where they could just pick it up again.
+    const spots = w.items.map(({ i }) => i);
+    expect(new Set(spots).size).toBe(spots.length);
+    for (const i of spots) expect(Math.hypot((i % GRID_W) - 14, Math.floor(i / GRID_W) - 8)).toBeGreaterThanOrEqual(4);
+    // They get it back like anything else that lies around.
+    const [item] = w.items.filter(({ kind }) => kind === WEAPON.gun);
+    place(w, 0, item.i % GRID_W, Math.floor(item.i / GRID_W));
+    run(w, 1);
+    expect([p.loadout.includes(WEAPON.gun), p.ammo[WEAPON.gun]]).toEqual([true, had.ammo[WEAPON.gun]]);
+  });
+
+  it('empty pockets: also when nothing ever runs out', () => {
+    const w = world(2, { mode: 'Infinite', online: true });
+    const p = place(w, 0, 14, 8, RIGHT);
+    punish(w, 0, FATE.pockets);
+    run(w, WHEEL_TICKS + 1);
+    expect(p.loadout.filter((weapon) => weapon !== null)).toEqual([WEAPON.bomb]);
+    expect(p.ammo[WEAPON.bomb]).toBeGreaterThan(0);
+    expect(w.items.length).toBeGreaterThan(6);
+    expect(p.flame).toBeGreaterThan(0);
+  });
+
+  it('is over as soon as they are dead, and whoever comes back has nothing to do with it any more', () => {
+    const w = world(4, { teams: 2, isWipeout: true });
+    place(w, 0, 14, 8);
+    place(w, 2, 3, 3);
+    punish(w, 0, FATE.strike);
+    run(w, 60);
+    w.shots.push({ id: w.nextId++, kind: ShotKind.Bullet, x: 13, y: 8, dir: RIGHT, owner: 1, hp: 1, clear: true, wait: 0, hit: [] });
+    expect(of(run(w, 10), 'die')).toHaveLength(1);
+    const events = run(w, 6 * TPS);
+    expect(of(events, 'spawn').map((e) => e[1])).toEqual([0]);
+    expect(of(events, 'strike')).toEqual([]);
+    expect([w.players[0].alive, w.players[0].fate]).toEqual([true, null]);
+  });
+
+  it('has a name and a line for everything, also in Bomb plant', () => {
+    expect(new Set(FATES.map(({ id }) => id)).size).toBe(8);
+    for (const [id, kind] of Object.entries(FATE)) {
+      expect(FATES[kind].id).toBe(id);
+      for (const isPlant of [false, true]) expect(fateOn(kind, isPlant).about.length).toBeGreaterThan(5);
+    }
+    expect([fateOn(FATE.strike, false).name, fateOn(FATE.strike, true).name]).toEqual(['Airstrike', 'Grenades']);
   });
 });
 
@@ -3484,7 +3884,7 @@ describe('taking things from the floor', () => {
 // --- Flashbangs, and who sees what ---------------------------------------------------------------
 
 /** The picture of a world, as far as the crosshair cares. */
-const picture = (w: World) => ({ width: w.width, height: w.height, tiles: w.tiles, bombs: w.bombs, charges: w.charges, players: w.players, friendlyFire: w.friendlyFire }) as unknown as Frame;
+const picture = (w: World) => ({ width: w.width, height: w.height, tiles: w.tiles, bombs: w.bombs, charges: w.charges, players: w.players, friendlyFire: w.friendlyFire, plant: w.plant }) as unknown as Frame;
 const look = (w: World) => sight(picture(w), w.players[0] as unknown as FramePlayer);
 
 /** Fires, and follows the shot until it is gone. Returns the crosshair and the last tile of the shot. */

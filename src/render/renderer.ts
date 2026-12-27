@@ -1,7 +1,7 @@
 // Paints the board on a canvas. The floor and bricks are kept as one finished picture and only
 // repainted where a tile changed, so a full board with 8 players stays smooth.
 
-import { AIRSTRIKE_RADIUS, BOMB_FUSE, BULLET_SPEED, FORT_RADIUS, FORT_WALL, GRID_H, GRID_W, INFINITE, ITEM_FLAME, TPS, VORTEX_RADIUS, WEAPON, WEAPONS } from '../game/constants';
+import { AIRSTRIKE_RADIUS, BOMB_FUSE, BULLET_SPEED, FORT_RADIUS, FORT_WALL, GRID_H, GRID_W, INFINITE, ITEM_FLAME, TPS, VORTEX_RADIUS, WEAPON, WEAPONS, WHEEL_REST, fateOn } from '../game/constants';
 import {
   AUTO_PISTOL,
   AUTO_SHOTGUN,
@@ -42,7 +42,7 @@ import { TEAMS } from '../game/teams';
 import { DX, DY, FLOOR, ShotKind, StrikeKind, WALL, columnOf, hpOf, isBrick, isFort, rowOf, type BlastKind, type Board, type Burst, type GameEvent, type Point } from '../game/types';
 import type { Frame, FramePlayer } from '../play/session';
 import { blinded, clarityOf, inView, isHidden, isUnseen, type View } from '../play/sight';
-import { FACE, HOT_BOMB, ICONS, SPRITES, angleOf, dataUrl, playerSvg } from './sprites';
+import { FACE, HOT_BOMB, ICONS, SPRITES, angleOf, dataUrl, playerSvg, FIELDS, fatePicture, turnOf, wheelOf } from './sprites';
 
 const FONT = '"Press Start 2P", monospace';
 const TELEPORT_COLOR = '#9f7aea';
@@ -776,6 +776,7 @@ export class Renderer {
     this.paintBangs(frame, dt);
     this.paintStrikes(frame);
     this.paintSmokes(frame);
+    this.paintFates(frame);
     this.paintAims(frame);
     this.paintParticles(dt);
     this.paintHits(dt);
@@ -853,13 +854,13 @@ export class Renderer {
     ctx.globalAlpha = 1;
   }
 
-  /** King of the hill: in the colour of the team that is there, and in the colours of all of them while they fight for it. */
-  private paintHill({ hill }: Frame) {
+  /** King of the hill: in the colour of whoever is there, and in the colours of all of them while they fight for it. */
+  private paintHill({ hill, teams, players }: Frame) {
     if (!hill) return;
     const { ctx, t } = this;
     const { left, top, right, bottom } = hill.area;
     const [x, y, w, h] = [left * t, top * t, (right - left + 1) * t, (bottom - top + 1) * t];
-    const colors = hill.there.length > 0 ? hill.there.map((team) => TEAMS[team].colors[0]) : [HILL_COLOR];
+    const colors = hill.there.length > 0 ? hill.there.map((side) => (teams ? TEAMS[side].colors[0] : players[side].color)) : [HILL_COLOR];
     const isHeld = colors.length === 1 && hill.there.length > 0;
     ctx.save();
     ctx.beginPath();
@@ -1515,6 +1516,52 @@ export class Renderer {
       if (!alive || !spot) continue;
       const below = spot.y < this.edges.bottom - 1.5;
       this.caption(name, (spot.x + 0.5) * t, (spot.y + 0.5) * t + (below ? 1 : -1) * (0.58 * t + size), size, color);
+    }
+  }
+
+  /** The wheel of this player is in front of everything already, so there is no second one on the board. */
+  ownWheel: number | null = null;
+
+  /** Whoever was caught with an auto clicker has the wheel above them, for everybody to see, and then what it has brought them. */
+  private paintFates(frame: Frame) {
+    const { ctx, t, edges } = this;
+    const isPlant = frame.plant !== null;
+    for (const p of frame.players) {
+      const { fate } = p;
+      if (!fate || !p.alive || isUnseen(frame, p)) continue;
+      if (fate.spin <= 0) {
+        // Above their name, on the colour that it has on the wheel.
+        const y = p.y - 1.62;
+        ctx.fillStyle = FIELDS[fate.kind];
+        ctx.strokeStyle = '#0b0f17';
+        ctx.lineWidth = Math.max(1.5, 0.07 * t);
+        ctx.beginPath();
+        ctx.arc((p.x + 0.5) * t, (y + 0.5) * t, 0.42 * t, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        const name = fatePicture(fate.kind, isPlant);
+        this.put(this.sprite(name, SPRITES[name], 0.6), p.x, y);
+        continue;
+      }
+      if (p.slot === this.ownWheel) continue;
+      const size = 2.9;
+      const x = Math.max(edges.left + size / 2, Math.min(edges.right - 1 - size / 2, p.x));
+      const y = p.y - 1 - size > edges.top ? p.y - 0.85 - size / 2 : p.y + 1 + size / 2;
+      this.put(this.sprite(isPlant ? 'wheel-plant' : 'wheel', wheelOf(isPlant), size), x, y, { angle: turnOf(fate) * 2 * Math.PI });
+      this.put(this.sprite(`p-${p.color}-2-0`, playerSvg(p.color, 2, 0)), x, y + 0.03, { scale: 0.62 });
+      const [tipX, tipY] = [(x + 0.5) * t, (y + 0.5 - size / 2 + 0.34) * t];
+      ctx.beginPath();
+      ctx.moveTo(tipX, tipY);
+      ctx.lineTo(tipX - 0.24 * t, tipY - 0.48 * t);
+      ctx.lineTo(tipX + 0.24 * t, tipY - 0.48 * t);
+      ctx.closePath();
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = Math.max(2, 0.12 * t);
+      ctx.strokeStyle = '#0b0f17';
+      ctx.stroke();
+      ctx.fillStyle = '#fde047';
+      ctx.fill();
+      if (fate.spin <= WHEEL_REST) this.caption(fateOn(fate.kind, isPlant).name, (x + 0.5) * t, (y + 0.5 + size / 2) * t, Math.max(9, Math.round(t * 0.34)), '#fde047');
     }
   }
 

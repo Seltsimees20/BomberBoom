@@ -111,7 +111,7 @@ export interface SeenPlayer {
 export type OwnPlayer = Pick<
   Player,
   | 'slot' | 'alive' | 'moving' | 'aiming' | 'freeLook' | 'dir' | 'weapon' | 'x' | 'y' | 'tx' | 'ty'
-  | 'turnWait' | 'ax' | 'ay' | 'broken' | 'flame' | 'ammo' | 'loadout' | 'chosen' | 'soldier'
+  | 'turnWait' | 'cool' | 'wish' | 'ax' | 'ay' | 'broken' | 'flame' | 'ammo' | 'loadout' | 'chosen' | 'soldier' | 'fate'
 >;
 
 export interface Snapshot {
@@ -195,7 +195,7 @@ export function encodeSnapshot(round: number, world: World, ack: number, sent: n
     w.u8(p.dir);
     w.u8(p.weapon);
     for (const v of [p.x, p.y, p.tx, p.ty]) w.f64(v);
-    for (const v of [p.turnWait, p.ax, p.ay, Math.min(255, p.broken)]) w.u8(v);
+    for (const v of [p.turnWait, p.cool, p.wish, p.ax, p.ay, Math.min(255, p.broken)]) w.u8(v);
     w.u16(p.flame);
     w.u8(p.ammo.length);
     for (const amount of p.ammo) w.u16(amount);
@@ -204,6 +204,11 @@ export function encodeSnapshot(round: number, world: World, ack: number, sent: n
       for (const weapon of weapons) w.u8(weapon ?? NOTHING);
     }
     writeSoldier(w, p.soldier, true);
+    w.u8(p.fate?.kind ?? NOTHING);
+    if (p.fate) {
+      w.u8(p.fate.spin);
+      w.u16(p.fate.left);
+    }
   }
 
   const adrift = world.bombs.filter((b) => b.adrift);
@@ -256,6 +261,10 @@ export function decodeSnapshot(data: ArrayBuffer): Snapshot {
     const { state, hasCursor } = head();
     players.push({ ...state, x: place(), y: place(), ax: r.u8(), ay: r.u8(), cursor: hasCursor ? readPoint(r) : null, soldier: readSoldier(r, false) });
   }
+  const fate = () => {
+    const kind = r.u8();
+    return kind === NOTHING ? null : { kind, spin: r.u8(), left: r.u16() };
+  };
   const own: OwnPlayer[] = [];
   for (let n = r.u8(); n > 0; n--) {
     own.push({
@@ -265,6 +274,8 @@ export function decodeSnapshot(data: ArrayBuffer): Snapshot {
       tx: r.f64(),
       ty: r.f64(),
       turnWait: r.u8(),
+      cool: r.u8(),
+      wish: r.u8(),
       ax: r.u8(),
       ay: r.u8(),
       broken: r.u8(),
@@ -273,6 +284,7 @@ export function decodeSnapshot(data: ArrayBuffer): Snapshot {
       loadout: list().map((weapon) => (weapon === NOTHING ? null : weapon)),
       chosen: list(),
       soldier: readSoldier(r, true),
+      fate: fate(),
     });
   }
   const bombs = new Map<number, { x: number; y: number }>();

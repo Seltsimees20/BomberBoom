@@ -10,10 +10,13 @@ import {
   BUY_TICKS,
   SATCHEL_RADIUS,
   CHAIN_DELAY,
+  CAGE_FUSE,
   CHAIN_REACTION,
   DEFAULT_ORDER,
   DT,
   EXPLOSION_DAMAGE,
+  FATE,
+  FATES,
   FLASHBANG_SPEED,
   FORT_HP,
   FORT_RADIUS,
@@ -39,6 +42,7 @@ import {
   WALK_SPEED,
   WEAPON,
   WEAPONS,
+  WHEEL_TICKS,
   blocksBefore,
   needsOwnScreen,
   pickupOf,
@@ -61,6 +65,7 @@ import {
   buy,
   dress,
   c4Tiles,
+  emptyPockets,
   finder,
   fireAt,
   fireTiles,
@@ -88,7 +93,7 @@ import {
 } from './plant';
 import { bombOn, collect, dragBomb, isReady, offered, stepPlayer, strikePosition, takeItem, vortexPull, type Actions } from './player';
 import { BIG_MAPS } from './sites';
-import { backAfter, canHurt, isAwaited, lineUp, teamsLeft, teamsOnHill } from './teams';
+import { backAfter, canHurt, isAwaited, lineUp, teamsLeft, teamsOnHill, punisherOf } from './teams';
 import {
   DX,
   DY,
@@ -205,7 +210,7 @@ export function createWorld(
     leaps: [],
     lastBlow: { tick: 0, deaths: [] },
     opened: new Map(),
-    hill: hill ? { ...hill, area: MAPS[map].hill!, there: [], held: Array.from({ length: teams }, () => 0) } : null,
+    hill: hill ? { ...hill, area: MAPS[map].hill!, there: [], held: Array.from({ length: teams || seats.length }, () => 0) } : null,
     plant: null,
     trail: new Map(),
     winner: null,
@@ -228,6 +233,8 @@ export function createWorld(
     dir: 2,
     freeLook: seat.freeLook ?? false,
     turnWait: 0,
+    cool: 0,
+    wish: 0,
     aiming: false,
     ax: 0,
     ay: 0,
@@ -242,6 +249,7 @@ export function createWorld(
     respawnAt: 0,
     safeUntil: 0,
     soldier: null,
+    fate: null,
   }));
   if (outfits) {
     w.players.forEach((p, slot) => dress(p, outfits[slot]));
@@ -329,16 +337,62 @@ function freeTiles(board: Board, x: number, y: number) {
 }
 
 /** Puts things on the floor, each on a tile of its own. Where something lies already, it goes to the next one,
- *  and nothing gets lost under a bomb. */
-function spread(w: World, { x, y }: Point, things: [kind: number, n: number][], chain?: number): GameEvent[] {
+ *  and nothing gets lost under a bomb. `isFar`: they fly in all directions, too far to pick them up again at once. */
+function spread(w: World, { x, y }: Point, things: [kind: number, n: number][], chain?: number, isFar = false): GameEvent[] {
   const taken = new Set([...w.items.map((item) => item.i), ...w.bombs.map((b) => tileAt(w, b.x, b.y))]);
-  const free = freeTiles(w, Math.round(x), Math.round(y)).filter((i) => !taken.has(i));
+  let free = freeTiles(w, Math.round(x), Math.round(y)).filter((i) => !taken.has(i));
+  if (isFar) {
+    const distance = (i: number) => Math.hypot(columnOf(w, i) - x, rowOf(w, i) - y);
+    const order = new Map(free.map((i) => [i, nextRandom(w) + (distance(i) < 4 || distance(i) > 9 ? 1 : 0)]));
+    free = free.sort((a, b) => order.get(a)! - order.get(b)!);
+  }
   return things.map(([kind, n], nth) => {
     const item = { id: w.nextId++, i: free[nth] ?? tileAt(w, x, y), kind, n, chain };
     w.items.push(item);
     return ['item', item.id, item.i, kind, n];
   });
 }
+
+/** What somebody has besides what everybody starts with: that would be gone with empty pockets. */
+function pocketsOf(w: World, p: Player): [kind: number, n: number][] {
+  if (p.soldier) return belongings(p);
+  const { start } = w.rules;
+  const extra = (n: number, least: number) => (n < INFINITE ? n - Math.max(1, least) : 0);
+  const weapons = p.loadout.flatMap((weapon): [number, number][] => (weapon === null || weapon === WEAPON.bomb ? [] : [[weapon, p.ammo[weapon]]]));
+  const rest: [number, number][] = [[WEAPON.bomb, extra(p.ammo[WEAPON.bomb], start[WEAPON.bomb])], [ITEM_FLAME, extra(p.flame, start[ITEM_FLAME])]];
+  return [...weapons, ...rest].filter(([, n]) => n > 0);
+}
+
+/** They lose all of that. */
+function turnOut(w: World, p: Player) {
+  const lost = pocketsOf(w, p);
+  if (p.soldier) emptyPockets(p);
+  else {
+    for (const [kind, n] of lost) {
+      if (kind === ITEM_FLAME) p.flame -= n;
+      else p.ammo[kind] = kind === WEAPON.bomb ? p.ammo[kind] - n : 0;
+    }
+    p.loadout = p.loadout.map((weapon) => (weapon === WEAPON.bomb ? weapon : null));
+    p.weapon = WEAPON.bomb;
+    p.aiming = false;
+  }
+  return lost;
+}
+
+/** Somebody has let a program click for them. The wheel decides what they get for it, and in this moment it is already
+ *  clear what that is. From here on their own steps go on with it, see sufferFate. */
+export function punish(w: World, slot: number, wanted?: number): GameEvent[] {
+  const p = w.players[slot];
+  if (!p?.alive || p.fate || w.winner !== null || w.tick < 0) return [];
+  // Whoever has nothing cannot lose it.
+  const kinds = [...FATES.keys()].filter((kind) => kind !== FATE.pockets || pocketsOf(w, p).length > 0);
+  const kind = wanted ?? kinds[Math.floor(nextRandom(w) * kinds.length)];
+  p.fate = { kind, spin: WHEEL_TICKS, left: FATES[kind].ticks };
+  return [['fate', slot, kind]];
+}
+
+/** Around somebody, and right where they are. */
+const NINE = [0, 1, -1].flatMap((dy) => [0, 1, -1].map((dx) => [dx, dy]));
 
 /** What a kamikaze reaches: everything close by, and without an end in all four directions. */
 export function kamikazeTiles({ width, height, tiles }: Board, x: number, y: number) {
@@ -478,10 +532,45 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
     }
   };
 
-  const addBomb = (x: number, y: number, owner: number, range: number, chain = w.nextId) => {
-    const bomb: Bomb = { id: w.nextId++, x, y, range, owner, fuse: BOMB_FUSE, hot: false, adrift: false, chain };
+  const addBomb = (x: number, y: number, owner: number, range: number, chain = w.nextId, fuse = BOMB_FUSE) => {
+    const bomb: Bomb = { id: w.nextId++, x, y, range, owner, fuse, hot: false, adrift: false, chain };
     w.bombs.push(bomb);
     events.push(['bomb', bomb.id, x, y, owner, bomb.fuse]);
+  };
+
+  const launch = (kind: StrikeKind, sx: number, sy: number, ex: number, ey: number, owner: number) => {
+    const distance = Math.sqrt((ex - sx) ** 2 + (ey - sy) ** 2);
+    const flight = Math.max(1, Math.ceil(distance / (strikeSpeed(kind) * DT) - 1e-6));
+    const time = isThrown(kind) ? flight + GRENADE_FUSE : flight;
+    const strike: Strike = { id: w.nextId++, kind, sx, sy, ex, ey, owner, t0: w.tick, t1: w.tick + time };
+    w.strikes.push(strike);
+    events.push(['strike', strike]);
+  };
+
+  /** What the wheel has brought somebody, see FATES. It can hurt nobody else. */
+  const carryOut = (p: Player, kind: number) => {
+    const by = punisherOf(p.slot);
+    const at = w.plant ? spotOf(p) : { x: Math.round(p.x), y: Math.round(p.y) };
+    const [x, y] = [Math.round(p.x), Math.round(p.y)];
+    if (kind === FATE.cage) {
+      const chain = w.nextId;
+      for (const [dx, dy] of NINE) {
+        if (!inGrid(w, x + dx, y + dy) || w.tiles[tileAt(w, x + dx, y + dy)] !== FLOOR || bombOn(w.bombs, x + dx, y + dy)) continue;
+        addBomb(at.x + dx, at.y + dy, by, 1, chain, CAGE_FUSE);
+      }
+      events.push(['sfx', 'placeBomb', by]);
+    } else if (kind === FATE.hiccups) {
+      if (!bombOn(w.bombs, x, y)) addBomb(at.x, at.y, by, p.flame);
+      events.push(['sfx', 'placeBomb', by]);
+    } else if (kind === FATE.strike) {
+      // It comes from the side where there is more space, and is there in about a second.
+      const strike = w.plant ? StrikeKind.Frag : StrikeKind.Plane;
+      const far = strikeSpeed(strike) * (w.plant ? 0.6 : 0.9);
+      launch(strike, x + (x < w.width / 2 ? far : -far), y, x, y, by);
+      events.push(['sfx', w.plant ? 'throw' : 'airstrikeConfirm', by]);
+    } else if (kind === FATE.pockets) {
+      events.push(...spread(w, p, turnOut(w, p), undefined, true), ['sfx', 'throw', by]);
+    }
   };
 
   /** For what lies exactly where somebody has put it, as everything does in bomb plant mode. */
@@ -776,14 +865,7 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
         if (angle !== undefined && isInstant(p.weapon)) return; // there is nothing to see until it has got there
         events.push(angle === undefined ? ['shot', shot.id, kind, x, y, dir, p.slot] : ['shot', shot.id, kind, x, y, dir, p.slot, angle, p.weapon]);
       },
-      strike: (kind, sx, sy, ex, ey) => {
-        const distance = Math.sqrt((ex - sx) ** 2 + (ey - sy) ** 2);
-        const flight = Math.max(1, Math.ceil(distance / (strikeSpeed(kind) * DT) - 1e-6));
-        const time = isThrown(kind) ? flight + GRENADE_FUSE : flight;
-        const strike: Strike = { id: w.nextId++, kind, sx, sy, ex, ey, owner: p.slot, t0: w.tick, t1: w.tick + time };
-        w.strikes.push(strike);
-        events.push(['strike', strike]);
-      },
+      strike: (kind, sx, sy, ex, ey) => launch(kind, sx, sy, ex, ey, p.slot),
       warp: (x0, y0, x1, y1) => events.push(['warp', p.slot, x0, y0, x1, y1]),
       kamikaze: (x, y) => w.leaps.push({ slot: p.slot, x, y }),
       charge: (x, y) => {
@@ -815,6 +897,7 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
           end(p.team, 'defused');
         }
       },
+      punish: (kind) => carryOut(p, kind),
     };
 
     for (const input of inputs[p.slot] ?? []) {
@@ -929,6 +1012,8 @@ function respawn(w: World, p: Player, setTile: (i: number, tile: number) => void
   p.x = p.tx = at.x;
   p.y = p.ty = at.y;
   p.dir = 2;
+  p.cool = p.wish = 0;
+  p.fate = null;
   p.seen = w.tick;
   if (p.soldier) p.soldier.health = 100;
   else if (w.players.length > 1) {

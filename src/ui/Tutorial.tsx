@@ -181,7 +181,7 @@ function Show({ name, label }: { name: SceneName; label: string }) {
         {hill && (
           <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-center gap-[3em]" style={{ height: `${100 / height}%`, fontSize: `${38 / cols}cqw` }}>
             {hill.held.map((_, team) => (
-              <HillTimer key={team} hill={hill} team={team} />
+              <HillTimer key={team} hill={hill} side={team} name={`${TEAMS[team].name} team`} color={TEAMS[team].colors[0]} isRight={team > 0} />
             ))}
           </div>
         )}
@@ -331,6 +331,7 @@ function Controls() {
             ? 'You can also connect a controller.'
             : 'The names are those on an Xbox controller. On other ones it is the button in the same place. When several people play at one computer, everybody has keys or a controller of their own.'}
         </p>
+        <p className={TEXT}>Auto clickers do not work here. Whoever clicks more than 20 times per second has to spin a wheel, and nothing good is on it.</p>
         <Button className="justify-self-start" onClick={() => app.go('settings')}>
           See and change everything
         </Button>
@@ -425,23 +426,26 @@ function Hill() {
         <Show name="hill" label="Two teams and the hill" />
         <div className="grid gap-4">
           <Part title="How you win">
-            <p>Two teams of up to 4 players. Your team&apos;s timer runs while somebody from your team is on the hill, and nobody from the other one.</p>
+            <p>Your team&apos;s timer runs while somebody from your team is on the hill, and nobody from another one.</p>
             <p>You do not have to stay there all the time: the timer keeps what it has. The first team that gets it down to zero wins the round.</p>
           </Part>
+          <Part title="Teams">
+            <p>The host picks 2 teams of up to 4 players, 4 teams of 2, or no teams. Without teams everybody has a timer of their own.</p>
+          </Part>
           <Part title="If you die">
-            <p>You come back where your team starts, after a few seconds and with what everybody has at the start. Nothing can hurt you in the first 2 seconds.</p>
+            <p>You come back where you have started, after a few seconds and with what everybody has at the start. Nothing can hurt you in the first 2 seconds.</p>
           </Part>
         </div>
       </Columns>
       <Columns>
         <Part title="The maps">
           <p>They have roads, so you get everywhere without breaking a block. In the blocks between the roads there are things to find, as always.</p>
-          <p>The hill is in the middle, with a golden line around it. It takes the colour of the team that is there. With stripes, both teams are fighting for it.</p>
+          <p>The hill is in the middle, with a golden line around it. It takes the colour of whoever is there. With stripes, somebody else is there too, and no timer runs.</p>
         </Part>
         <div className="grid gap-3">
           <Tip>Do not stand on the hill all together. One of you is enough, and one bomb could get all of you.</Tip>
           <Tip>A bomb on the hill gets everybody to leave, even if it hits nobody.</Tip>
-          <p className={TEXT}>The host decides how many seconds it takes, how long you are out, and whether you can see the timer of the other team.</p>
+          <p className={TEXT}>The host decides how many seconds it takes, how long you are out, and whether you can see the timers of the others.</p>
         </div>
       </Columns>
     </div>

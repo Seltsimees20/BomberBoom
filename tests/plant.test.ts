@@ -9,8 +9,9 @@ import type { SfxName } from '../src/audio/names';
 import { recruit } from '../src/game/bots';
 import {
   BOMB_FUSE, BULLET_SPEED, CHAIN_DELAY, FLASHBANG_SPEED, ROCKET_SPEED, TPS, WEAPON, GRID_H, GRID_W, WEAPONS, DEFAULT_ORDER, INFINITE,
+  CAGE_FUSE, FATE, SNAIL_PACE, WHEEL_TICKS,
 } from '../src/game/constants';
-import { buyItem, changeRules, createWorld, crossTiles, removePlayer, sellItem, squareTiles, stepWorld } from '../src/game/engine';
+import { buyItem, changeRules, createWorld, crossTiles, punish, removePlayer, sellItem, squareTiles, stepWorld } from '../src/game/engine';
 import { MAPS } from '../src/game/maps';
 import { MODES, HILL_MAPS } from '../src/game/modes';
 import {
@@ -21,6 +22,7 @@ import {
   newMatch, nextRound, outfitOf, outfitsAfter, refusal, richOutfit, siteName, slotOf, wages, type Match, type Outfit,
 } from '../src/game/plant';
 import { BIG_MAPS, Zone, zoneAt } from '../src/game/sites';
+import { punisherOf } from '../src/game/teams';
 import {
   BEFORE_START, FLOOR, ShotKind, StrikeKind, WALL, brick, columnOf, isBorder, isBrick, packOrders, readOrders, rowOf, tileAt, isFort,
   BTN_FIRE, BTN_FREE, BTN_NEXT, BTN_PACE, BTN_PREV, BTN_SECOND, BTN_STEP, BTN_TAKE, DX, DY, btnElse, btnLook, btnTile, mergeInput,
@@ -28,11 +30,11 @@ import {
 } from '../src/game/types';
 import { DEFAULT_PAD, Pad, Pads, buttonName, padLabel, padName, stickName, PAD_ACTIONS, type PadMap } from '../src/input/gamepad';
 import { Hands, atKeyboard, describePad, findWishes, type ChosenPad } from '../src/input/hands';
-import { Keyboard, keyName } from '../src/input/keyboard';
+import { ClickGuard, Keyboard, keyName } from '../src/input/keyboard';
 import { addressOf, isValidName } from '../src/net/mailbox';
 import { Film, SCENES, type SceneName } from '../src/play/scenes';
 import type { FramePlayer } from '../src/play/session';
-import { clarityOf } from '../src/play/sight';
+import { blinded, clarityOf } from '../src/play/sight';
 import { arrange, type Situation } from '../src/ui/layout';
 import { of, DOWN, LEFT, RIGHT, UP, place, run as playOn, world } from './helpers';
 
@@ -609,6 +611,17 @@ describe('grenades', () => {
     expect(of(events, 'die').map(([, slot, by, how]) => [slot, by, how])).toEqual([[1, 0, 'frag']]);
   });
 
+  it('a flashbang blinds everybody who can see it, also those on the same side', () => {
+    const w = hall('tcttc');
+    w.players.forEach((p) => put(w, p.slot, 20 + 3 * p.slot, 40));
+    put(w, 3, 40, 40);
+    for (let y = 1; y < 55; y++) w.tiles[tileAt(w, 37, y)] = WALL; // the fourth one is behind that
+    put(w, 4, 30, 44);
+    const frame = { ...w, friendlyFire: false } as unknown as Parameters<typeof blinded>[0];
+    expect([...blinded(frame, 26, 42, 0).keys()]).toEqual([0, 1, 2, 4]);
+    expect([...blinded(frame, 26, 42, 1).keys()]).toEqual([0, 1, 2, 4]);
+  });
+
   it('smoke fills 7 x 7 tiles for 15 seconds, round corners but not through walls', () => {
     const { w } = thrown(SMOKE);
     const [[, smoke]] = of(run(w, 180), 'smoke');
@@ -1097,6 +1110,94 @@ describe('hiding', () => {
     const seen = (mine: number, slot = 0) => clarityOf(frame(mine), frame(mine).players[slot]);
     expect([seen(0), seen(1), seen(2)]).toEqual([0.5, 0.7, 0.13]);
     expect([seen(0, 1), seen(2, 1), seen(0, 2)]).toEqual([1, 1, 1]);
+  });
+});
+
+describe('the wheel for auto clickers in Bomb plant', () => {
+  const caught = (kind: number, sides = 'tct') => {
+    const w = hall(sides);
+    punish(w, 0, kind);
+    const spinning = run(w, WHEEL_TICKS, () => [{ move: EAST, fire: true, second: true, change: 2 }]);
+    expect([w.players[0].x, w.players[0].y, spinning]).toEqual([20, 40, []]);
+    return { w, p: w.players[0] };
+  };
+
+  it('bomb cage: takes all of their health, and nobody else is hurt', () => {
+    const { w } = caught(FATE.cage);
+    put(w, 0, 20.3, 40.4);
+    put(w, 1, 21.2, 40);
+    put(w, 2, 19, 40.2);
+    const events = run(w, CAGE_FUSE + 10, () => [{ move: EAST }]);
+    expect(of(events, 'bomb')).toHaveLength(9);
+    expect(of(events, 'die').map((e) => e.slice(1, 4))).toEqual([[0, punisherOf(0), 'bomb']]);
+    expect(w.players.map((p) => p.soldier!.health)).toEqual([100, 100, 100]);
+    expect([w.players[1].soldier!.money, w.players[2].soldier!.money]).toEqual([hall('tct').players[1].soldier!.money, hall('tct').players[2].soldier!.money]);
+  });
+
+  it('grenades instead of an airstrike, one after the other, and running helps', () => {
+    const { w } = caught(FATE.strike);
+    const walls = w.tiles.slice();
+    const events = run(w, 90);
+    expect(of(events, 'strike').map(([, s]) => [s.kind, s.ex, s.ey])).toEqual([[StrikeKind.Frag, 20, 40], [StrikeKind.Frag, 20, 40]]);
+    expect(of(events, 'die').map((e) => e.slice(1, 4))).toEqual([[0, punisherOf(0), 'frag']]);
+    expect(w.tiles).toEqual(walls); // no walls are gone after that
+    const quick = caught(FATE.strike);
+    put(quick.w, 1, 21, 40);
+    const run1 = run(quick.w, 7 * TPS, () => [{ move: quick.p.x > 60 ? WEST : EAST }]);
+    expect(of(run1, 'strike')).toHaveLength(5);
+    expect([quick.p.alive, quick.w.players[1].alive, quick.p.fate]).toEqual([true, true, null]);
+  });
+
+  it('empty pockets: the guns and grenades are gone, but not the bomb, the first pistol and the C4', () => {
+    const w = hall('ttc');
+    const [p] = w.players;
+    for (const kind of [RIFLE, REVOLVER, FRAG, SMOKE]) give(p, kind);
+    w.plant!.carrier = 0;
+    const [money, bombs] = [p.soldier!.money, p.ammo[WEAPON.bomb]];
+    punish(w, 0, FATE.pockets);
+    run(w, WHEEL_TICKS);
+    const events = run(w, 1);
+    const lost = of(events, 'item').map((e) => e[3]);
+    for (const kind of [RIFLE, REVOLVER, FRAG, SMOKE]) expect(lost).toContain(kind);
+    expect(p.loadout).toEqual([WEAPON.bomb, null, WEAPON.gun, null, null]);
+    expect([p.weapon, p.soldier!.pistol, p.soldier!.bought, p.soldier!.money, p.ammo[WEAPON.bomb], w.plant!.carrier]).toEqual([WEAPON.gun, WEAPON.gun, [], money, bombs, 0]);
+    for (const { i } of w.items) expect(Math.hypot(columnOf(w, i) - 20, rowOf(w, i) - 40)).toBeGreaterThanOrEqual(4);
+    expect(of(run(w, 20, () => [{ fire: true }]), 'shot').length).toBeGreaterThan(0); // the pistol works
+  });
+
+  it('mixed-up keys, a snail, and weapons that are jammed', () => {
+    const mixed = caught(FATE.mixed);
+    run(mixed.w, 30, () => [{ move: SOUTH, aim: EAST }]);
+    expect([mixed.p.x, mixed.p.y < 39, mixed.p.soldier!.aim]).toEqual([20, true, EAST]);
+    const usual = hall('tct');
+    const snail = caught(FATE.snail);
+    for (const w of [usual, snail.w]) run(w, 60, () => [{ move: EAST }]);
+    expect((snail.p.x - 20) / (usual.players[0].x - 20)).toBeCloseTo(SNAIL_PACE, 2);
+    const jammed = caught(FATE.jammed);
+    const events = run(jammed.w, 8 * TPS, (t) => [{ move: EAST, fire: t % 20 < 10, second: t % 20 === 0 }]);
+    expect([...of(events, 'shot'), ...of(events, 'bomb'), ...of(events, 'ray')]).toEqual([]);
+    expect(jammed.p.x).toBeGreaterThan(30);
+    expect(of(run(jammed.w, 40, (t) => [{ fire: t % 20 < 10 }]), 'shot').length).toBeGreaterThan(0);
+  });
+
+  it('nobody can go on with planting while it spins', () => {
+    const w = battle('tc');
+    const at = site(0, 'A');
+    put(w, 0, at.x, at.y);
+    w.plant!.carrier = 0;
+    run(w, 100, () => [{ use: true }]);
+    expect(w.players[0].soldier!.work).toBe(100);
+    punish(w, 0, FATE.frozen);
+    run(w, WHEEL_TICKS + 2.5 * TPS, () => [{ use: true }]);
+    expect([w.players[0].soldier!.work, w.plant!.end, w.players[0].fate]).toEqual([0, null, null]);
+  });
+
+  it('hiccups: bombs that do not count as their own', () => {
+    const { w, p } = caught(FATE.hiccups);
+    put(w, 1, 20, 40);
+    const events = run(w, 9 * TPS, () => [{ move: EAST }]);
+    expect(of(events, 'bomb').map((e) => e[4])).toEqual(Array(6).fill(punisherOf(0)));
+    expect([p.alive, w.players[1].alive]).toEqual([true, true]);
   });
 });
 
@@ -2809,6 +2910,76 @@ describe('keyboard', () => {
 
   it('names keys in plain words', () => {
     expect(['KeyW', 'Digit1', 'ArrowUp', 'Numpad8', 'Space', 'Comma'].map(keyName)).toEqual(['W', '1', 'Up', 'Num 8', 'Space', ',']);
+  });
+});
+
+describe('noticing an auto clicker', () => {
+  /** Clicks at these times, in milliseconds. Returns when that was noticed. */
+  const seen = (times: number[]) => {
+    const guard = new ClickGuard();
+    return times.filter((time) => guard.click(time));
+  };
+  const steady = (perSecond: number, seconds: number, from = 5000) => Array.from({ length: Math.round(perSecond * seconds) }, (_, n) => from + (n * 1000) / perSecond);
+  const random = (seed: number) => () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+
+  it('more than 20 clicks per second for a second, and not up to 20', () => {
+    for (const rate of [5, 10, 15, 18, 20]) expect(seen(steady(rate, 20)), `${rate} per second`).toEqual([]);
+    for (const rate of [21, 25, 33, 50, 100, 500]) {
+      const [first] = seen(steady(rate, 20));
+      expect(first - 5000, `${rate} per second`).toBeGreaterThanOrEqual(1000);
+      expect(first - 5000, `${rate} per second`).toBeLessThan(1100);
+    }
+    // Again and again for as long as it goes on.
+    expect(seen(steady(30, 10)).length).toBeGreaterThan(7);
+  });
+
+  it('nobody who clicks as fast as they can, with uneven fingers', () => {
+    const rnd = random(77);
+    for (const rate of [8, 12, 15]) {
+      const times = [1000];
+      while (times.at(-1)! < 60_000) times.push(times.at(-1)! + (1000 / rate) * (0.55 + 0.9 * rnd()));
+      expect(seen(times), `${rate} per second`).toEqual([]);
+    }
+  });
+
+  it('nobody with a worn out mouse button or a moment of madness', () => {
+    // Every click counts twice.
+    expect(seen(steady(9, 30).flatMap((time) => [time, time + 12]))).toEqual([]);
+    // Thirty clicks in half a second, now and then.
+    expect(seen([0, 4000, 8000, 12_000].flatMap((from) => steady(60, 0.5, from)))).toEqual([]);
+    // And the same in between, while they go on as usual.
+    expect(seen([...steady(18, 3, 0), ...steady(26, 0.5, 3000), ...steady(16, 3, 3500), ...steady(40, 0.3, 6500), ...steady(14, 3, 6800)])).toEqual([]);
+  });
+
+  it('an auto clicker that is not quite even', () => {
+    const rnd = random(5);
+    const times = [1000];
+    while (times.at(-1)! < 10_000) times.push(times.at(-1)! + 28 + 20 * rnd());
+    expect(seen(times).length).toBeGreaterThan(5);
+  });
+
+  it('a computer that has stopped for a moment does not make a person one', () => {
+    // Ten clicks per second, but those of two seconds arrive all at once.
+    const times = steady(10, 10, 0).map((time) => (time > 3000 && time < 5000 ? 5000 : time));
+    expect(seen(times)).toEqual([]);
+  });
+
+  it('counts a key once for as long as it is held', () => {
+    const k = new Keyboard();
+    expect([k.down('Space'), k.down('Space'), k.down('KeyF')]).toEqual([true, false, true]);
+    k.up('Space');
+    expect(k.down('Space')).toBe(true);
+  });
+
+  it('knows which buttons of a controller fire', () => {
+    const hold = new Hold();
+    expect(hold.pad.isShot(DEFAULT_PAD)).toBe(false);
+    const buttons = (value: number) => Array.from({ length: 17 }, (_, i) => ({ pressed: i === 7 && value > 0, touched: false, value: i === 7 ? value : 0 }));
+    hold.pad.read({ axes: [0, 0, 0, 0], buttons: buttons(1) });
+    expect(hold.pad.isShot(DEFAULT_PAD)).toBe(true);
+    hold.pad.sample(DEFAULT_PAD);
+    hold.pad.read({ axes: [0, 0, 0, 0], buttons: buttons(1) });
+    expect(hold.pad.isShot(DEFAULT_PAD)).toBe(false); // still held, but that is no new one
   });
 });
 

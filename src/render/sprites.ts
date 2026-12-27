@@ -1,9 +1,9 @@
 // All pictures in the game, as SVG. Everything that flies points right, so one rotation rule
 // fits all of them. The same drawings are used on the board (painted to a canvas) and in menus.
 
-import { ITEM_FLAME, WEAPON } from '../game/constants';
+import { FATE, FATES, ITEM_FLAME, WEAPON, WHEEL_REST, WHEEL_TICKS } from '../game/constants';
 import { FIREBOMB, FRAG, GUNS, KIT, SMOKE } from '../game/plant';
-import type { DeathCause, Dir } from '../game/types';
+import type { DeathCause, Dir, Fate } from '../game/types';
 
 const FRAME = 'viewBox="0 0 32 32" width="32" height="32"';
 const svg = (body: string, defs = '') => `<svg xmlns="http://www.w3.org/2000/svg" ${FRAME}>${defs ? `<defs>${defs}</defs>` : ''}${body}</svg>`;
@@ -333,6 +333,49 @@ export const SPRITES = {
     `<path d="M16 2 C18 9 26 12 26 20 A10 10 0 0 1 6 20 C6 15 9 13.5 10 9.5 C12.5 11 13 13 13 14.5 C15.5 11 16.5 7 16 2 Z" fill="#ea580c" stroke="${INK}" stroke-width="1.4" stroke-linejoin="round"/>
      <path d="M16.4 12.5 C17.4 16.4 21.5 17.6 21.5 22 A5.5 5.5 0 0 1 10.5 22 C10.5 19.4 12.3 18.6 13 16.6 C14.2 17.4 14.6 18.4 14.6 19 C15.9 17.2 16.7 15 16.4 12.5 Z" fill="#fde047"/>`,
   ),
+
+  // What the wheel can bring to somebody with an auto clicker.
+  frozen: svg(
+    [[INK, 5.4], ['#e0f2fe', 2.7]].map(([color, width]) => `<g stroke="${color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" fill="none">${[0, 60, 120].map((turn) => `<path d="M16 3.4 V28.6 M12.2 5.2 L16 9 L19.8 5.2 M12.2 26.8 L16 23 L19.8 26.8" transform="rotate(${turn} 16 16)"/>`).join('')}</g>`).join('') +
+      `<circle cx="16" cy="16" r="2.6" fill="#38bdf8"/>`,
+  ),
+  cage: svg(
+    `<path d="M19 12.6 C19.6 9.8 21.6 9 23 10" stroke="#a16207" stroke-width="2" fill="none" stroke-linecap="round"/>
+     <circle cx="15.6" cy="19" r="7.4" fill="url(#ca)" stroke="${INK}" stroke-width="1.2"/><ellipse cx="13" cy="16" rx="2.2" ry="1.4" fill="#fff" opacity=".45" transform="rotate(-36 13 16)"/>
+     <path d="M5.6 7 V27 M12.5 7 V27 M19.5 7 V27 M26.4 7 V27" stroke="${INK}" stroke-width="3.8"/><path d="M5.6 7 V27 M12.5 7 V27 M19.5 7 V27 M26.4 7 V27" stroke="#cbd5e1" stroke-width="1.7"/>
+     <path d="M3 3.4 H29 V8.2 H3 Z M3 25 H29 V29.8 H3 Z" fill="#94a3b8" stroke="${INK}" stroke-width="1.5" stroke-linejoin="round"/>`,
+    `<radialGradient id="ca" cx=".36" cy=".32" r=".78"><stop offset="0" stop-color="#5b677a"/><stop offset=".5" stop-color="#1f2937"/><stop offset="1" stop-color="#05070b"/></radialGradient>`,
+  ),
+  mixed: svg(
+    `<path d="M2.6 6.4 H16.8 V2.2 L29.2 9.2 L16.8 16.2 V12 H2.6 Z" fill="#fde047" stroke="${INK}" stroke-width="1.6" stroke-linejoin="round"/>
+     <path d="M29.4 20 H15.2 V15.8 L2.8 22.8 L15.2 29.8 V25.6 H29.4 Z" fill="#38bdf8" stroke="${INK}" stroke-width="1.6" stroke-linejoin="round"/>`,
+  ),
+  snail: svg(
+    `<path d="M26 13 L24.4 6.6 M28 13 L29.4 6.8" stroke="${INK}" stroke-width="3" stroke-linecap="round"/><path d="M26 13 L24.4 6.6 M28 13 L29.4 6.8" stroke="#fcd9a4" stroke-width="1.3" stroke-linecap="round"/>
+     <g fill="#fff" stroke="${INK}" stroke-width="1.1"><circle cx="24.2" cy="5.6" r="1.9"/><circle cx="29.4" cy="5.8" r="1.9"/></g>
+     <path d="M1.8 28 H24 Q29.8 28 29.8 21.6 V14.6 Q29.8 11.4 27 11.4 Q24.2 11.4 24.2 14.6 V18.6 Q24.2 21.4 21 21.4 H9.6 Q5 21.4 1.8 28 Z" fill="#fcd9a4" stroke="${INK}" stroke-width="1.5" stroke-linejoin="round"/>
+     <circle cx="13" cy="15" r="9.6" fill="url(#sn)" stroke="${INK}" stroke-width="1.5"/>
+     <path d="M13.4 15.4 A2 2 0 0 1 17 14.6 A4.4 4.4 0 0 1 9 17.6 A6.4 6.4 0 0 1 16.6 9.2" fill="none" stroke="#7c2d12" stroke-width="1.9" stroke-linecap="round"/>`,
+    vertical('sn', [0, '#fb923c'], [1, '#c2410c']),
+  ),
+  hiccups: svg(
+    [[6.4, 7.4, 4], [14.6, 13.6, 5.2], [22.4, 22.4, 7]]
+      .map(([x, y, r]) => `<path d="M${x + r * 0.5} ${y - r * 0.8} q${r * 0.1} ${-r * 0.7} ${r * 0.7} ${-r * 0.6}" stroke="#facc15" stroke-width="1.7" fill="none" stroke-linecap="round"/><circle cx="${x}" cy="${y}" r="${r}" fill="url(#hi)" stroke="${INK}" stroke-width="1.3"/><circle cx="${x - r * 0.35}" cy="${y - r * 0.4}" r="${r * 0.2}" fill="#fff" opacity=".6"/>`)
+      .join(''),
+    `<radialGradient id="hi" cx=".36" cy=".32" r=".78"><stop offset="0" stop-color="#64748b"/><stop offset=".55" stop-color="#1f2937"/><stop offset="1" stop-color="#05070b"/></radialGradient>`,
+  ),
+  jammed: svg(
+    `<path d="M5 10.6 H26 V15.6 H18 L16.8 18.6 H13.4 L11.8 25 H7 L8.6 15.6 H5 Z" fill="url(#ja)" stroke="${INK}" stroke-width="1.4" stroke-linejoin="round"/>
+     <circle cx="16" cy="16" r="12.4" fill="none" stroke="${INK}" stroke-width="5.4"/><path d="M7.4 7.4 L24.6 24.6" stroke="${INK}" stroke-width="5.4"/>
+     <circle cx="16" cy="16" r="12.4" fill="none" stroke="#ef4444" stroke-width="3"/><path d="M7.4 7.4 L24.6 24.6" stroke="#ef4444" stroke-width="3"/>`,
+    vertical('ja', [0, '#e2e8f0'], [1, '#94a3b8']),
+  ),
+  pockets: svg(
+    `<path d="M8 5.4 H24 L26 29.4 H18.2 L16 17 L13.8 29.4 H6 Z" fill="url(#po)" stroke="${INK}" stroke-width="1.5" stroke-linejoin="round"/>
+     <path d="M7.6 2.6 H24.4 V7 H7.6 Z" fill="#92400e" stroke="${INK}" stroke-width="1.4" stroke-linejoin="round"/><rect x="13.8" y="2.8" width="4.4" height="4" fill="#fde047" stroke="${INK}" stroke-width="1"/>
+     <path d="M8.6 10 L2.4 12.4 Q.8 17.6 3.4 21 Q7 21.4 8.8 17.4 Z M23.4 10 L29.6 12.4 Q31.2 17.6 28.6 21 Q25 21.4 23.2 17.4 Z" fill="#f8fafc" stroke="${INK}" stroke-width="1.4" stroke-linejoin="round"/>`,
+    vertical('po', [0, '#60a5fa'], [1, '#2563eb']),
+  ),
 } as const;
 
 export type SpriteName = keyof typeof SPRITES;
@@ -355,6 +398,33 @@ export const iconOf = (cause: Exclude<DeathCause, 'left'>): SpriteName => (cause
 export const spriteUrl = (name: SpriteName) => dataUrl(SPRITES[name]);
 /** The same without the empty space above and below a long gun, so that there is more of it in a wide place. */
 export const wideUrl = (name: SpriteName) => dataUrl(SPRITES[name].replace(FRAME, 'viewBox="0 4.4 32 23.6" width="64" height="47.2"'));
+
+// --- The wheel ----------------------------------------------------------------------
+
+export const fatePicture = (kind: number, isPlant: boolean) => (kind === FATE.strike ? (isPlant ? 'frag' : 'airstrike') : FATES[kind].id) as SpriteName;
+
+/** One for each of FATES, clockwise from the top. */
+export const FIELDS = ['#7dd3fc', '#ef4444', '#c4b5fd', '#94a3b8', '#86efac', '#fb923c', '#fde047', '#f472b6'];
+
+/** Seen from the front, without anything in the middle. What is at the very top is what they get. */
+function wheelSvg(isPlant: boolean) {
+  const at = (turn: number, r: number) => `${(100 + r * Math.sin(2 * Math.PI * turn)).toFixed(2)} ${(100 - r * Math.cos(2 * Math.PI * turn)).toFixed(2)}`;
+  const n = FATES.length;
+  const fields = FATES.map((_, i) => `<path d="M100 100 L${at(i / n, 88)} A88 88 0 0 1 ${at((i + 1) / n, 88)} Z" fill="${FIELDS[i]}" stroke="${INK}" stroke-width="2.4" stroke-linejoin="round"/>`);
+  const pictures = FATES.map((_, i) => `<g transform="rotate(${((i + 0.5) * 360) / n} 100 100)">${SPRITES[fatePicture(i, isPlant)].replace(FRAME, 'x="82" y="15" viewBox="0 0 32 32" width="36" height="36"')}</g>`);
+  const lamps = Array.from({ length: 2 * n }, (_, i) => `<circle cx="${at((i + 0.5) / (2 * n), 93.5).replace(' ', '" cy="')}" r="2.7" fill="${i % 2 ? '#fde047' : '#fffbeb'}"/>`);
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200"><circle cx="100" cy="100" r="98.4" fill="#7f1d1d" stroke="${INK}" stroke-width="3"/>${fields.join('')}${pictures.join('')}${lamps.join('')}<circle cx="100" cy="100" r="22" fill="#7f1d1d" stroke="${INK}" stroke-width="3"/></svg>`;
+}
+
+const WHEELS = [wheelSvg(false), wheelSvg(true)];
+export const wheelOf = (isPlant: boolean) => WHEELS[Number(isPlant)];
+
+/** How far it has turned by now, in turns: fast at first and slower and slower, until the right one is at the top. */
+export function turnOf({ kind, spin }: Pick<Fate, 'kind' | 'spin'>) {
+  const done = 1 - Math.max(0, spin - WHEEL_REST) / (WHEEL_TICKS - WHEEL_REST);
+  const aside = 0.5 + 0.3 * Math.sin(kind * 5 + 1); // hardly ever does a wheel stop right in the middle
+  return (5 - (kind + aside) / FATES.length) * (1 - (1 - done) ** 3);
+}
 
 const ANGLES: Record<Dir, number> = { 0: 90, 1: -90, 2: 90, 3: 180, 4: 0 };
 export const angleOf = (dir: Dir) => ANGLES[dir];

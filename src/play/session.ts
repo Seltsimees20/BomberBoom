@@ -1,10 +1,10 @@
 // What the screens need from a running game, whether this computer hosts it or not.
 
-import { BLAST_TICKS, DT, TPS, VORTEX_PULL } from '../game/constants';
+import { BLAST_TICKS, DT, TPS, VORTEX_PULL, WHEEL_REST } from '../game/constants';
 import type { LiveRules } from '../game/modes';
 import { ROUND_TICKS, siteName, type Job, type Refusal } from '../game/plant';
 import { stepLength, type Arena, type Offer } from '../game/player';
-import { BEFORE_START, type BlastKind, type Board, type Burst, type Dir, type Ending, type GameEvent, type Hill, type Item, type Plant, type Point, type ShotKind, type Soldier, type StrikeKind } from '../game/types';
+import { BEFORE_START, type BlastKind, type Board, type Burst, type Dir, type Ending, type Fate, type GameEvent, type Hill, type Item, type Plant, type Point, type ShotKind, type Soldier, type StrikeKind } from '../game/types';
 
 /** The crosshair of one of the players. */
 export interface Spot extends Point {
@@ -23,6 +23,8 @@ export interface Frame extends Board {
   vortexes: { x: number; y: number; left: number }[];
   blasts: { kind: BlastKind; tiles: number[]; burst?: Burst; age: number }[];
   players: FramePlayer[];
+  /** How many teams there are, 0 when everybody plays for themselves. */
+  teams: number;
   friendlyFire: boolean;
   /** Whether everybody looks at this picture, see Room.party. Then it shows everybody's crosshair. */
   party: boolean;
@@ -58,6 +60,8 @@ export interface FramePlayer {
   /** Nothing can hurt them right now, because they have only just come back. */
   isSafe: boolean;
   soldier: SeenSoldier | null;
+  /** They have used an auto clicker. */
+  fate: Fate | null;
 }
 
 /** What everybody can know about a soldier. */
@@ -130,6 +134,8 @@ export interface HudPlayer {
   soldier: Pick<SeenSoldier, 'health' | 'money' | 'kit'> | null;
   /** What the interact button does here if it is held. */
   job: Job | null;
+  /** What the wheel has brought them. Null for the seconds left: it has not stopped yet. */
+  fate: { kind: number; hasStopped: boolean; left: number | null } | null;
   /** For everything there is to buy: why they cannot, or null if they can. And whether they can give it back. */
   wares: (Refusal | null)[];
   refunds: boolean[];
@@ -163,6 +169,9 @@ export const COUNTDOWN_TICKS = 90;
 
 /** Before a round begins nobody moves. In bomb plant mode they can look around and choose a weapon by then. */
 export const frozen = (btn: number, isPlant: boolean) => (isPlant ? btn & BEFORE_START : 0);
+
+export const showFate = (fate: Fate | null): HudPlayer['fate'] =>
+  fate && { kind: fate.kind, hasStopped: fate.spin <= WHEEL_REST, left: fate.spin > 0 ? null : Math.ceil(fate.left / TPS) };
 
 /** The seconds until somebody is back, if they are waiting for it. */
 export const secondsUntil = (respawnAt: number, tick: number) => Math.max(0, Math.ceil((respawnAt - tick) / TPS));

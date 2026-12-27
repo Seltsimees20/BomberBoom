@@ -532,7 +532,7 @@ export class Bot {
     const enemies = w.tick < level.patience ? [] : this.enemies(w);
     const isScarce = (weapon: number) => (w.isWipeout || w.hill !== null) && BIG_ONES.includes(weapon);
     const has = (weapon: number) =>
-      level.weapons.includes(weapon) && me.loadout.includes(weapon) && isReady(me, weapon) && !(isScarce(weapon) && w.tick < this.rested);
+      level.weapons.includes(weapon) && me.loadout.includes(weapon) && isReady(me, weapon) && !(weapon === WEAPON.gun && me.cool > 0) && !(isScarce(weapon) && w.tick < this.rested);
     const use = (weapon: number, more: number, isBig = false) => {
       const [least, most] = level.pause;
       this.ready = w.tick + (isBig ? TPS : 0) + least + Math.floor(this.random() * (most - least));
@@ -1059,7 +1059,7 @@ export class SoldierBot {
     }
     this.health = me.soldier.health;
 
-    const flash = w.strikes.find((s) => s.kind === StrikeKind.Flash && s.t1 === w.tick && canHurt(w, s.owner, this.slot));
+    const flash = w.strikes.find((s) => s.kind === StrikeKind.Flash && s.t1 === w.tick); // also one from its own side
     if (flash && isClear(w, me, { x: flash.ex, y: flash.ey })) {
       const { near, far } = FLASH_TIME;
       this.blindUntil = w.tick + TPS * (near + (far - near) * Math.min(1, between(me, { x: flash.ex, y: flash.ey }) / FLASH_FAR));
@@ -1425,12 +1425,15 @@ export class SoldierBot {
       }
     }
     if (!this.toss) {
-      const kinds = [FRAG, FIREBOMB, WEAPON.flashbang].filter((kind) => me.ammo[kind] > 0);
       const [rival] = [...this.squad.seen.values()]
         .filter((p) => w.tick - p.tick < 1.5 * TPS && between(me, p) > 4.5 && between(me, p) < THROW_RANGE)
         .filter((p) => !w.friendlyFire || !w.players.some((q) => q.alive && q.team === me.team && between(q, p) < 4))
         .sort((a, b) => between(me, a) - between(me, b));
-      if (kinds.length === 0 || !rival) return false;
+      if (!rival) return false;
+      // A flashbang would blind everybody on its own side who can see that place.
+      const isSeen = w.players.some((q) => q.alive && q.team === me.team && isClear(w, q, rival));
+      const kinds = [FRAG, FIREBOMB, WEAPON.flashbang].filter((kind) => me.ammo[kind] > 0 && !(kind === WEAPON.flashbang && isSeen));
+      if (kinds.length === 0) return false;
       this.toss = { kind: kinds[Math.floor(this.random() * kinds.length)], at: { x: rival.x, y: rival.y }, until: w.tick + 70 };
     }
     const { kind, at } = this.toss;

@@ -3,7 +3,7 @@ import { app, choicesOf } from '../app/app';
 import { DEFAULT_PLANT, settings } from '../app/settings';
 import { useStore } from '../app/store';
 import { audio, voice } from '../audio/audio';
-import { DT, GRID_H, GRID_W, INFINITE, WALK_SPEED, WEAPON, WEAPONS, isAimed } from '../game/constants';
+import { DT, FATES, GRID_H, GRID_W, INFINITE, WALK_SPEED, WEAPON, WEAPONS, fateOn, isAimed } from '../game/constants';
 import { kamikazeTiles, mapName } from '../game/engine';
 import { C4_TICKS, GRENADES, GRENADE_SLOT, armName, isGun, paceWith } from '../game/plant';
 import { blocksLeft, isReady } from '../game/player';
@@ -17,7 +17,7 @@ import type { Room } from '../play/messages';
 import type { Frame, Hud, HudHill, HudPlayer, Session, Spot } from '../play/session';
 import { Camera, isUnseen, sight, sightAlong, toBoard } from '../play/sight';
 import { Renderer } from '../render/renderer';
-import { ICONS, iconOf } from '../render/sprites';
+import { ICONS, dataUrl, iconOf, turnOf, wheelOf } from '../render/sprites';
 import { C4Picture, Cover, Hints, PlantBar, PlantFeed, PlantNews, PlantOverlay, Radar, canShop, dollars } from './Plant';
 import { FireButtons, LookPad, WalkPad, isTouch } from './TouchPad';
 import { Glyph, type GlyphName } from './Glyph';
@@ -25,7 +25,7 @@ import { VoiceButton } from './Players';
 import { padButton, padStick, takeName, useDevices } from './devices';
 import { COLUMN, GAP, PAD, THUMB, useLayout, type Arrangement } from './layout';
 import { canFullscreen, toggleFullscreen } from './screen';
-import { Button, Face, Icon, Unlimited } from './parts';
+import { Button, Face, FateNews, FatePicture, Icon, Unlimited } from './parts';
 
 /** How long the last explosion stays in view before the result covers it. */
 const RESULT_DELAY = 1100;
@@ -383,6 +383,7 @@ function Board({ session, hud, tile, hasRadar }: { session: Session; hud: Hud; t
       const frame = withCrosshairs(picture, session.hud().players, pointer.place());
       if (session.party) session.share(ownCrosshairs(frame));
       renderer.current!.beat = beep(frame, now);
+      renderer.current!.ownWheel = ownScreenOf(frame.players, session)?.slot ?? null;
       renderer.current!.draw(frame, now, view);
       steps(frame);
       setWatched(camera.watching(picture)?.name ?? null);
@@ -405,6 +406,7 @@ function Board({ session, hud, tile, hasRadar }: { session: Session; hud: Hud; t
         aria-label="Game board"
         {...pointer.events}
       />
+      <Fates session={session} players={hud.players} tile={tile} />
       {hud.plant ? (
         <>
           {hasRadar && !isWide && <Radar session={session} className="pointer-events-none !absolute top-[.6em] left-[.6em] w-[24%] opacity-85" />}
@@ -529,74 +531,116 @@ function WipeoutScore({ hud, tile }: { hud: Hud; tile: number }) {
   );
 }
 
-/** Whether they may not know how far the other team is. Whoever shares their screen with that team sees everything. */
-function hasSecrets({ players, winner }: Hud, room: Room | null, party: boolean) {
-  const [team, ...others] = new Set(players.filter((p) => p.mine).map((p) => p.team));
-  return room?.hill?.isSecret === true && !party && winner === null && team !== undefined && others.length === 0 ? team : null;
+/** Whose timers they may not see, if the host has made them secret. Nothing is hidden from whoever only watches. */
+function secretsOf({ players, winner, hill }: Hud, room: Room | null, party: boolean) {
+  const own = players.filter((p) => p.mine).map((p) => p.team);
+  if (!room?.hill?.isSecret || !hill || party || winner !== null || own.length === 0) return [];
+  return [...hill.held.keys()].filter((side) => !own.includes(side));
 }
 
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 
-/** How long this team still has to be there. */
-export function HillTimer({ hill, team, isSecret = false }: { hill: HudHill; team: number; isSecret?: boolean }) {
-  const { name, colors: [color] } = TEAMS[team];
-  const isThere = hill.there.includes(team);
-  const text = isSecret ? '?' : clock(secondsLeft(hill, team));
+interface Timer {
+  hill: HudHill;
+  /** Whose it is: a team, or without teams a player. */
+  side: number;
+  name: string;
+  color: string;
+  isSecret?: boolean;
+  /** It fills up from the right. */
+  isRight?: boolean;
+  width?: number;
+  /** All of it has their colour, because there is nothing else to tell whose it is. */
+  isTinted?: boolean;
+}
+
+/** How long they still have to be there. */
+export function HillTimer({ hill, side, name, color, isSecret = false, isRight = false, width = 8.5, isTinted = false }: Timer) {
+  const isThere = hill.there.includes(side);
+  const text = isSecret ? '?' : clock(secondsLeft(hill, side));
   return (
     <span
       role="timer"
-      aria-label={`${name} team: ${isSecret ? 'secret' : `${text} left`}${isThere ? ', on the hill' : ''}`}
-      className={`relative grid h-[2em] w-[8.5em] place-items-center overflow-hidden border-[.15em] bg-gray-900 leading-none ${isThere ? 'border-white' : 'border-gray-600'}`}
+      aria-label={`${name}: ${isSecret ? 'secret' : `${text} left`}${isThere ? ', on the hill' : ''}`}
+      className={`relative grid h-[2em] shrink-0 place-items-center overflow-hidden border-[.15em] bg-gray-900 leading-none ${isThere ? 'border-white' : 'border-gray-600'}`}
+      style={{ width: `${width}em` }}
     >
-      {!isSecret && <span className={`absolute inset-y-0 ${team > 0 ? 'right-0' : 'left-0'}`} style={{ width: `${Math.min(100, (hill.held[team] / hill.goal) * 100)}%`, background: color }} />}
-      <span className="relative text-[1.15em] text-white [text-shadow:0_0_.3em_#000,0_0_.3em_#000]">{text}</span>
+      {isTinted && <span className="absolute inset-0 opacity-40" style={{ background: color }} />}
+      {!isSecret && <span className={`absolute inset-y-0 ${isRight ? 'right-0' : 'left-0'}`} style={{ width: `${Math.min(100, (hill.held[side] / hill.goal) * 100)}%`, background: color }} />}
+      <span className={`relative text-white [text-shadow:0_0_.3em_#000,0_0_.3em_#000] ${width < 5 ? '' : 'text-[1.15em]'}`}>{text}</span>
     </span>
   );
 }
 
-const secondsLeft = ({ goal, held }: HudHill, team: number) => Math.max(0, Math.ceil(goal - held[team] - 1e-6));
+const secondsLeft = ({ goal, held }: HudHill, side: number) => Math.max(0, Math.ceil(goal - held[side] - 1e-6));
 
-/** King of the hill, in the same place: who is there in both teams, and how long each of them still has to be there. */
+/** Everybody who has a timer: the teams, or without teams the players. */
+const sidesOf = ({ teams, players }: Hud) =>
+  (teams ? TEAMS.slice(0, teams).map(({ name, colors: [color] }) => ({ name: `${name} team`, color })) : players)
+    .map(({ name, color }, side) => ({ side, name, color, members: players.filter((p) => p.team === side) }))
+    .filter(({ members }) => members.length > 0);
+
+/** King of the hill, in the same place: who is there on every side, and how long each of them still has to be there. */
 function HillScore({ hud, hill, tile, party }: { hud: Hud; hill: HudHill; tile: number; party: boolean }) {
   const { room } = useStore(app.state);
-  const own = hasSecrets(hud, room, party);
+  const secrets = secretsOf(hud, room, party);
   // The last seconds can be heard, but not those that are a secret.
   const [holder, ...others] = hill.there;
-  const left = holder !== undefined && others.length === 0 && (own === null || own === holder) ? secondsLeft(hill, holder) : 0;
+  const left = holder !== undefined && others.length === 0 && !secrets.includes(holder) ? secondsLeft(hill, holder) : 0;
   const urgent = left <= 5 ? left : 0;
   useEffect(() => {
     if (urgent > 0 && hud.winner === null) audio.play('beep', 0.8);
   }, [urgent, hud.winner]);
+
+  const sides = sidesOf(hud);
+  const winsOf = (side: number) => (hud.teams ? room?.teamWins[side] : room?.seats.find((seat) => seat.id === room.lineup[side])?.wins) ?? 0;
+  const fontSize = Math.max(7, tile * 0.32);
+  // Up to eight timers next to each other, also on a phone. What there is no space for goes: first the faces, then the
+  // rounds won, and then the timers get as narrow as they can be. All of these are in em.
+  const space = (30 * tile) / fontSize;
+  const isPair = sides.length <= 2;
+  const gap = isPair ? 0.6 : 0.35;
+  const digits = Math.max(...sides.map(({ side }) => (winsOf(side) > 0 ? String(winsOf(side)).length : 0)));
+  const need = (hasFaces: boolean, hasWins: boolean) =>
+    sides.length * (5.6 + 0.7 + 0.5 + (hasWins && digits > 0 ? gap + 1.1 * digits : 0)) + (hasFaces ? 2.4 * hud.players.length : 0);
+  const hasFaces = isPair || need(true, true) <= space;
+  const hasWins = isPair || need(false, true) <= space;
+  const width = isPair ? 8.5 : need(hasFaces, hasWins) <= space ? 5.6 : 4.6;
   return (
     <ul
       aria-label="The hill"
-      className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-center gap-x-[.9em] overflow-hidden leading-none whitespace-nowrap"
-      style={{ height: tile, fontSize: Math.max(7, tile * 0.32) }}
+      className={`pointer-events-none absolute inset-x-0 top-0 flex items-center justify-center overflow-hidden leading-none whitespace-nowrap ${isPair ? 'gap-x-[.9em]' : 'gap-x-[.5em]'}`}
+      style={{ height: tile, fontSize }}
     >
-      {TEAMS.slice(0, hud.teams).map(({ colors: [color] }, team) => (
-        <li
-          key={team}
-          className={`flex h-full items-center gap-[.6em] bg-gray-950/85 px-[.7em] ${team > 0 ? 'flex-row-reverse' : ''}`}
-          style={{ boxShadow: `inset 0 -.25em 0 ${color}` }}
-        >
-          <span className={`flex gap-[.3em] ${team > 0 ? 'flex-row-reverse' : ''}`}>
-            {hud.players
-              .filter((p) => p.team === team)
-              .map((p) => (
-                <span key={p.slot} title={p.name} className="relative grid size-[2.1em] place-items-center">
-                  <Face color={p.color} className={`size-full ${p.alive ? '' : 'opacity-30 grayscale'}`} />
-                  {p.back !== null && <span className="absolute text-[.95em] text-white">{p.back}</span>}
-                </span>
-              ))}
-          </span>
-          <HillTimer hill={hill} team={team} isSecret={own !== null && own !== team} />
-          {(room?.teamWins[team] ?? 0) > 0 && (
-            <span title="Rounds won" className="text-[1.1em] text-yellow-300">
-              {room?.teamWins[team]}
-            </span>
-          )}
-        </li>
-      ))}
+      {sides.map(({ side, name, color, members }, n) => {
+        // Of two, each one starts at its own end.
+        const isRight = isPair && n > 0;
+        const isOut = members.every((p) => !p.alive);
+        return (
+          <li
+            key={side}
+            className={`flex h-full items-center bg-gray-950/85 ${isPair ? 'px-[.7em]' : hasFaces ? 'px-[.35em]' : 'px-[.15em]'} ${isRight ? 'flex-row-reverse' : ''} ${!hasFaces && isOut ? 'opacity-45' : ''}`}
+            style={{ boxShadow: `inset 0 -.25em 0 ${color}`, gap: `${gap}em` }}
+          >
+            {hasFaces && (
+              <span className={`flex gap-[.3em] ${isRight ? 'flex-row-reverse' : ''}`}>
+                {members.map((p) => (
+                  <span key={p.slot} title={p.name} className="relative grid size-[2.1em] place-items-center">
+                    <Face color={p.color} className={`size-full ${p.alive ? '' : 'opacity-30 grayscale'}`} />
+                    {p.back !== null && <span className="absolute text-[.95em] text-white">{p.back}</span>}
+                  </span>
+                ))}
+              </span>
+            )}
+            <HillTimer hill={hill} side={side} name={name} color={color} isSecret={secrets.includes(side)} isRight={isRight} width={width} isTinted={!hasFaces} />
+            {hasWins && winsOf(side) > 0 && (
+              <span title="Rounds won" className="text-[1.1em] text-yellow-300">
+                {winsOf(side)}
+              </span>
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -616,6 +660,102 @@ function Comeback({ hud: { players, isWipeout, hill, winner }, tile }: { hud: Hu
         </li>
       ))}
     </ul>
+  );
+}
+
+/** The player who has this screen all to themselves, if there is one. */
+function ownScreenOf<T extends { mine: boolean }>(players: T[], session: Session) {
+  const [own, ...others] = players.filter((p) => p.mine);
+  return others.length === 0 && !(session.party && session instanceof HostSession) ? own : undefined;
+}
+
+/** What the wheel has brought our own players, and for how long. */
+function Fates({ session, players, tile }: { session: Session; players: HudPlayer[]; tile: number }) {
+  const own = ownScreenOf(players, session);
+  if (own?.fate && own.fate.left === null) return <BigWheel key={session.round} session={session} player={own} fate={own.fate} />;
+  const caught = players.flatMap((p) => (p.mine && p.fate ? [{ p, fate: p.fate }] : []));
+  if (caught.length === 0) return null;
+  return (
+    <ul role="alert" className="pointer-events-none absolute inset-x-0 top-[9%] z-10 grid justify-items-center gap-[.4em] leading-[1.5]" style={{ fontSize: Math.max(8, tile * 0.34) }}>
+      {caught.map(({ p, fate }) => {
+        const { name, about } = fateOn(fate.kind, session.isPlant);
+        return (
+          <li key={p.slot} className={`flex max-w-[94%] items-center gap-[.8em] border-[.17em] px-[.9em] py-[.45em] ${fate.hasStopped ? 'bg-gray-950/90' : 'flashing'}`} style={{ borderColor: p.color }}>
+            {fate.hasStopped ? (
+              <>
+                <FatePicture kind={fate.kind} isPlant={session.isPlant} className="size-[2.7em]" />
+                <span>
+                  <span className="text-yellow-300">{own ? name : `${p.name}: ${name}`}</span>
+                  <span className="block text-[.8em] text-white">{about}</span>
+                </span>
+                {fate.left !== null && <span className="text-[1.5em] text-white">{fate.left}</span>}
+              </>
+            ) : (
+              <span className="text-white">{`Nice try, ${p.name}!`}</span>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** For whoever lets a program click for them: the screen flashes, and the wheel decides what they get. */
+function BigWheel({ session, player: { slot, color }, fate }: { session: Session; player: HudPlayer; fate: NonNullable<HudPlayer['fate']> }) {
+  const turning = useRef<HTMLDivElement>(null);
+  const { isPlant } = session;
+  const { name, about } = fateOn(fate.kind, isPlant);
+  useEffect(() => {
+    let id = 0;
+    let field = 0;
+    let clicked = -Infinity;
+    const loop = (now: number) => {
+      id = requestAnimationFrame(loop);
+      const spun = session.frame(performance.now()).players[slot]?.fate;
+      if (!spun || !turning.current) return;
+      const turn = turnOf(spun);
+      turning.current.style.transform = `rotate(${turn}turn)`;
+      // It clicks with every line that passes the top, but at first they are too fast for that.
+      const passed = Math.floor(turn * FATES.length);
+      if (passed === field || now - clicked < 45) return;
+      field = passed;
+      clicked = now;
+      audio.play('uiClick', 0.7);
+    };
+    id = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(id);
+  }, [session, slot]);
+  useEffect(() => {
+    if (fate.hasStopped) audio.play('gameOver');
+  }, [fate.hasStopped]);
+  return (
+    <div role="alert" className="flashing pointer-events-none fixed inset-0 z-40 grid place-content-center justify-items-center p-2 text-center leading-[1.4]" style={{ fontSize: 'min(3.1dvh, 4.4vw)' }}>
+      <p className="mb-[.55em] text-[2.3em] text-white [text-shadow:.09em_.09em_0_#0b0f17]">Nice try!</p>
+      <div className="relative size-[20em]">
+        <div ref={turning} className="absolute inset-0">
+          <img src={dataUrl(wheelOf(isPlant))} alt="" draggable={false} className="size-full" />
+          {FATES.map((_, i) => (
+            <span key={i} className="absolute inset-0" style={{ transform: `rotate(${(i + 0.5) / FATES.length}turn)` }}>
+              <span className="absolute inset-x-0 top-[27%] text-[.36em] leading-[1.25] whitespace-pre-line text-gray-950">{fateOn(i, isPlant).name.replace(' ', '\n')}</span>
+            </span>
+          ))}
+        </div>
+        <Face color={color} className="absolute inset-0 m-auto size-[3.4em]" />
+        <svg viewBox="0 0 24 27" className="absolute -top-[1.1em] left-1/2 w-[2.1em] -translate-x-1/2">
+          <path d="M2.5 2.5 H21.5 L12 24 Z" fill="#fde047" stroke="#0b0f17" strokeWidth="3" strokeLinejoin="round" />
+        </svg>
+      </div>
+      <div className="mt-[.7em] grid h-[4.4em] content-start justify-items-center gap-[.35em]">
+        {fate.hasStopped ? (
+          <>
+            <span className="text-[1.6em] text-yellow-300 [text-shadow:.12em_.12em_0_#0b0f17]">{name}</span>
+            <span className="text-[max(.72em,9px)] text-white [text-shadow:.15em_.15em_0_#0b0f17]">{about}</span>
+          </>
+        ) : (
+          <span className="text-[max(.8em,9px)] text-white [text-shadow:.15em_.15em_0_#0b0f17]">No auto clickers here. What do you get for it?</span>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -1024,7 +1164,9 @@ function KillFeed({ players, tile }: { players: HudPlayer[]; tile: number }) {
     >
       {kills.toReversed().map((k) => (
         <li key={k.id} className="flex h-full items-center gap-[.8em] bg-gray-950/85 px-[.8em]">
-          {k.cause === 'left' ? (
+          {k.fate !== undefined ? (
+            <FateNews name={name(k.victim)} kind={k.fate} isPlant={false} />
+          ) : k.cause === 'left' ? (
             <>{name(k.victim)} left</>
           ) : k.by === k.victim || k.by < 0 ? (
             <>{name(k.victim)} blew up</>
@@ -1070,13 +1212,6 @@ function Overlay({ session, hud, tile }: { session: Session; hud: Hud; tile: num
         <h2 className="text-2xl leading-10 md:text-[32px]" style={{ color: color ?? '#f87171' }}>
           {winner ? `${winner.name}${hud.teams ? ' team' : ''} wins!` : "It's a draw!"}
         </h2>
-        {hud.hill && (
-          <p className="flex flex-wrap justify-center gap-x-8 gap-y-2 text-xs">
-            {TEAMS.slice(0, hud.teams).map(({ name, colors: [own] }, team) => (
-              <span key={name} style={{ color: own }}>{`${name}: ${clock(Math.floor(hud.hill!.held[team]))} on the hill`}</span>
-            ))}
-          </p>
-        )}
         <FinalScore hud={hud} host={host} />
         {host ? (
           <div className="grid w-64 gap-3 short:w-[420px] short:grid-cols-2">
@@ -1211,18 +1346,30 @@ function Overlay({ session, hud, tile }: { session: Session; hud: Hud; tile: num
 }
 
 function FinalScore({ hud, host }: { hud: Hud; host: boolean }) {
-  const score = useScore(hud).sort((a, b) => b.wins - a.wins);
+  const { hill } = hud;
+  const score = useScore(hud).sort((a, b) => b.wins - a.wins || (hill ? hill.held[b.id] - hill.held[a.id] : 0));
   if (score.length < 2) return null;
   return (
     <div className="grid justify-items-center gap-4">
       <table className="text-left text-xs">
-        <caption className="pb-3 text-[10px] text-gray-400">Rounds won</caption>
+        {hill ? (
+          <thead className="text-[10px] text-gray-400">
+            <tr>
+              <td />
+              <th scope="col" className="pb-3 text-right font-normal">On the hill</th>
+              <th scope="col" className="pb-3 pl-6 text-right font-normal">Rounds won</th>
+            </tr>
+          </thead>
+        ) : (
+          <caption className="pb-3 text-[10px] text-gray-400">Rounds won</caption>
+        )}
         <tbody>
           {score.map((s) => (
             <tr key={s.id}>
-              <td className="py-1 pr-8" style={{ color: s.color }}>
+              <td className="py-1 pr-4 whitespace-nowrap sm:pr-8" style={{ color: s.color }}>
                 {`${s.name}${hud.teams ? ' team' : ''}`}
               </td>
+              {hill && <td className="py-1 text-right text-white">{clock(Math.floor(hill.held[s.id]))}</td>}
               <td className="py-1 text-right text-white">{s.wins}</td>
             </tr>
           ))}

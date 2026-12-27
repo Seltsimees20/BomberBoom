@@ -2,14 +2,14 @@
 
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { app } from '../app/app';
+import { app, teamCountsOf } from '../app/app';
 import { VOICE_RULES, settings } from '../app/settings';
 import { useStore } from '../app/store';
 import { voice, type Mic } from '../audio/audio';
 import { LEVELS } from '../game/bots';
 import { MAX_LOCAL, MAX_PLAYERS } from '../game/constants';
 import { SIDES, lineUpSides } from '../game/plant';
-import { TEAMS, TEAM_COUNTS, lineUp, teamSize } from '../game/teams';
+import { TEAMS, lineUp, teamSize } from '../game/teams';
 import type { Hand } from '../input/hands';
 import { keyName } from '../input/keyboard';
 import type { Room, Seat, VoiceRule } from '../play/messages';
@@ -160,7 +160,7 @@ export function Players({ room, me }: { room: Room; me: number }) {
       {(game === 'wipeout' || game === 'hill') && (
         <p className="mb-3 text-[10px] leading-4 text-gray-300">
           {game === 'hill'
-            ? 'A timer runs for the team that is on the hill. If both are there, it stands still.'
+            ? `${teams > 0 ? 'Every team has a timer. It runs while only that team is' : 'Everybody has a timer. It runs while only you are'} on the hill.`
             : `Whoever dies comes back on a teammate after ${teams === 4 ? '5 seconds' : '5 to 10 seconds'}. When a whole team is dead at once, it is out.`}
         </p>
       )}
@@ -371,7 +371,7 @@ function TeamPicker({ room, host }: { room: Room; host: boolean }) {
     <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
       <div role="radiogroup" aria-label="Teams" className="flex items-center gap-1.5">
         <span className="mr-2 text-xs text-yellow-300">Teams</span>
-        {TEAM_COUNTS.filter((teams) => (room.game === 'hill' ? teams === 2 : teams > 0 || room.game === 'last')).map((teams) => (
+        {teamCountsOf(room.game).map((teams) => (
           <button
             key={teams}
             type="button"

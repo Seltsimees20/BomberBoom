@@ -2,13 +2,14 @@ import { describe, expect, it, afterEach, beforeEach, vi } from 'vitest';
 import { Crier, RoomList, guessPing, type OpenRoom, type Place, type Shout } from '../src/app/search';
 import { Gate, WORKLET } from '../src/audio/audio';
 import { Bot, recruit } from '../src/game/bots';
-import { DEFAULT_ORDER, ITEM_FLAME, TPS, WEAPON, WEAPONS, MAX_PLAYERS } from '../src/game/constants';
+import { DEFAULT_ORDER, FATE, FATES, ITEM_FLAME, TPS, WEAPON, WEAPONS, MAX_PLAYERS } from '../src/game/constants';
 import { MAPS } from '../src/game/maps';
 import { MODES, type LiveRules } from '../src/game/modes';
 import {
   BURST_PISTOL, COUNTER, GRENADES, GUNS, KIT, MAIN_SLOT, MOST, PISTOLS, PISTOL_SLOT, REVOLVER, RIFLE, SHOTGUN, SNIPER, TERRORISTS, WARES,
   richOutfit, slotOf as armSlotOf,
 } from '../src/game/plant';
+import { punish } from '../src/game/engine';
 import { trade } from '../src/game/shop';
 import { BIG_MAPS, Zone, zoneAt } from '../src/game/sites';
 import {
@@ -240,7 +241,7 @@ describe('packets', () => {
     w.tick = -17;
     w.players[5].loadout = [12, null, 0, 5, null];
     w.players[5].chosen = [12, 1, 0, 3, 2];
-    Object.assign(w.players[5], { x: 12.34567, y: 3.3333, tx: 13, ty: 3, moving: true, dir: 4, aiming: true, ax: 29, ay: 17, weapon: 9, turnWait: 6 });
+    Object.assign(w.players[5], { x: 12.34567, y: 3.3333, tx: 13, ty: 3, moving: true, dir: 4, aiming: true, ax: 29, ay: 17, weapon: 9, turnWait: 6, cool: 30, wish: 9, fate: { kind: 7, spin: 180, left: 480 } });
     w.players[2].alive = false;
     w.bombs.push({ id: 99999, x: 4.25, y: 6.5, range: 1, owner: 0, fuse: 9, hot: false, adrift: true });
     w.players[2].freeLook = true;
@@ -254,8 +255,8 @@ describe('packets', () => {
     expect([s.round, s.tick, s.ack, s.sent]).toEqual([3, -17, 5, 77]);
     expect(s.players).toHaveLength(8);
     expect(s.players[5].x).toBeCloseTo(12.34567, 2);
-    const { slot, x, y, tx, ty, weapon, ammo, loadout, chosen, aiming, ax, ay, moving, dir, turnWait } = w.players[5];
-    expect(s.own[0]).toMatchObject({ slot, x, y, tx, ty, weapon, ammo, loadout, chosen, aiming, ax, ay, moving, dir, turnWait, alive: true });
+    const { slot, x, y, tx, ty, weapon, ammo, loadout, chosen, aiming, ax, ay, moving, dir, turnWait, cool, wish, fate } = w.players[5];
+    expect(s.own[0]).toMatchObject({ slot, x, y, tx, ty, weapon, ammo, loadout, chosen, aiming, ax, ay, moving, dir, turnWait, cool, wish, fate, alive: true });
     expect([s.own[1].loadout, s.own[1].chosen]).toEqual([EVERYTHING, w.players[2].chosen]);
     expect(s.own[1].alive).toBe(false);
     expect(s.bombs.get(99999)).toEqual({ x: 4.25, y: 6.5 });
@@ -869,6 +870,111 @@ describe('Team wipeout online', () => {
   });
 });
 
+describe('the wheel for auto clickers online', () => {
+  const fates = (table: Table, slot: number) => [table.host, ...table.guests].map((screen) => screen.hud().players[slot].fate);
+
+  it.each(Object.entries(NETWORKS).flatMap(([name, net]) => FATES.map((fate, kind) => [fate.name, name, kind, net] as const)))('%s: the same on every screen, %s', (_, name, kind, net) => {
+    const isAwful = net.loss > 0.05;
+    let isQuiet = false;
+    const table = new Table(4, net, (slot) => {
+      const read = player(slot * 31 + kind, kind === FATE.cage ? 0 : 0.02);
+      return () => (isQuiet ? 0 : read());
+    }, { map: 'Open Arena', seed: 3 + kind, order: PEACEFUL, slots: 6 });
+    const { world: w } = table.host;
+    table.play(2.5);
+    const guest = table.guests.find((g) => (g as any).isMine(2)) as any;
+    for (const p of w.players) Object.assign(p, { safeUntil: w.tick + 10_000 }); // from the others
+    if (kind === FATE.cage) w.players[2].safeUntil = 0;
+    for (const g of table.guests as any[]) g.safe = w.players.map((p) => p.safeUntil);
+    // The one with the auto clicker is a guest, and the host decides.
+    const publish = vi.spyOn(table.host as any, 'publish');
+    (table.host as any).publish(punish(w, 2, kind));
+    expect(publish).toHaveBeenCalledTimes(1);
+    table.play(1);
+    // Everybody sees that it turns, and for whom.
+    for (const [screen, fate] of fates(table, 2).entries()) expect(fate, `${name}, screen ${screen}`).toEqual({ kind, hasStopped: false, left: null });
+    for (const slot of [0, 1, 3]) expect(fates(table, slot)).toEqual([null, null, null, null]);
+    const at = { x: w.players[2].x, y: w.players[2].y };
+    const mine = guest.own[0].player;
+    expect(Math.abs(mine.fate.spin - (w.players[2].fate!.spin - (isAwful ? 25 : 8)))).toBeLessThan(isAwful ? 30 : 12);
+    table.play(1.7);
+    expect([w.players[2].x, w.players[2].y]).toEqual([at.x, at.y]);
+    expect([mine.x, mine.y]).toEqual([at.x, at.y]);
+    for (const fate of fates(table, 2)) expect(fate?.hasStopped).toBe(true);
+    // And then what it has brought them.
+    table.corrections = [];
+    table.play(FATES[kind].ticks / TPS + 2);
+    expect(fates(table, 2)).toEqual([null, null, null, null]);
+    expect(w.players[2].alive).toBe(kind !== FATE.cage);
+    isQuiet = true;
+    table.play(6); // until everything that was on its way is over
+    for (const guest of table.guests) {
+      expect((guest as any).alive).toEqual(w.players.map((p) => p.alive));
+      expect([...(guest as any).tiles]).toEqual([...w.tiles]);
+      expect(things((guest as any).items)).toEqual(things(w.items));
+    }
+    // What they do themselves happens at once on their own screen, and the host agrees with it.
+    const wrong = table.corrections.filter((distance) => distance > 0.02).length / table.corrections.length;
+    expect(wrong).toBeLessThan(isAwful ? 0.1 : 0.02);
+    const count = (events: GameEvent[], type: GameEvent[0]) => events.filter((e) => e[0] === type).length;
+    for (const events of table.guestEvents) for (const type of ['fate', 'die', 'strike', 'bomb', 'item'] as const) expect(count(events, type), type).toBe(count(table.hostEvents, type));
+    expect(count(table.hostEvents, 'fate')).toBe(1);
+  });
+
+  it('a computer can only tell on its own players', () => {
+    const table = new Table(3, NETWORKS['same city'], () => () => 0, { map: 'Empty Box' });
+    table.host.punish(1, 0);
+    table.host.punish(2, 1); // there is no second one
+    table.host.punish(9, 0);
+    expect(table.host.world.players.map((p) => p.fate !== null)).toEqual([false, false, false]); // it has not even begun
+    table.play(2);
+    table.host.punish(1, 0);
+    table.host.punish(2, 1);
+    table.host.punish(9, 0);
+    expect(table.host.world.players.map((p) => p.fate !== null)).toEqual([false, true, false]);
+    table.host.punish(0, 0);
+    expect(table.host.world.players.map((p) => p.fate !== null)).toEqual([true, true, false]);
+  });
+
+  it('whoever comes in to watch sees it too, and what is still to come', () => {
+    const table = new Table(3, NETWORKS['same city'], () => () => 0, { map: 'Empty Box' });
+    table.play(2);
+    (table.host as any).publish(punish(table.host.world, 1, FATE.snail));
+    table.play(1);
+    table.join(9, () => 0, []);
+    table.play(0.5);
+    const watcher = table.guests.at(-1)!;
+    expect(watcher.hud().players[1].fate).toEqual({ kind: FATE.snail, hasStopped: false, left: null });
+    const [seen, real] = [watcher.frame(table.now).players[1].fate!, table.host.frame(table.now).players[1].fate!];
+    expect(Math.abs(seen.spin - real.spin)).toBeLessThan(12);
+    table.play(3);
+    table.join(10, () => 0, []); // and somebody else when the wheel is long gone
+    table.play(0.5);
+    for (const screen of [table.host, ...table.guests]) expect(screen.hud().players[1].fate).toMatchObject({ kind: FATE.snail, hasStopped: true });
+    const left = [table.host, ...table.guests].map((screen) => screen.hud().players[1].fate!.left!);
+    expect(Math.max(...left) - Math.min(...left)).toBeLessThanOrEqual(1);
+  });
+
+  it('works the same on the big maps', () => {
+    for (const kind of FATES.keys()) {
+      const table = new Table(4, NETWORKS['across Europe on wifi'], (slot) => soldier(slot * 7 + kind, 0), { big: 1, teams: 2, seed: 4 });
+      const { world: w } = table.host;
+      w.tick = -10;
+      table.play(1.5);
+      (table.host as any).publish(punish(w, 2, kind));
+      table.play(1.5);
+      expect(fates(table, 2)).toEqual(Array(4).fill({ kind, hasStopped: false, left: null }));
+      table.play(2 + FATES[kind].ticks / TPS + 2);
+      expect(fates(table, 2)).toEqual([null, null, null, null]);
+      for (const guest of table.guests) expect((guest as any).alive, FATES[kind].name).toEqual(w.players.map((p) => p.alive));
+      if (kind === FATE.cage) expect(w.players[2].alive).toBe(false);
+      for (const slot of [0, 1, 3]) expect(w.players[slot].alive).toBe(true);
+      const mine = (table.guests.find((g) => (g as any).isMine(2)) as any).own[0].player;
+      expect(mine.loadout).toEqual(w.players[2].loadout);
+    }
+  });
+});
+
 describe('King of the hill online', () => {
   const ORDER = DEFAULT_ORDER.filter((weapon) => weapon !== WEAPON.kamikaze);
   const stand = (w: World, slot: number, dx = 0) => {
@@ -906,6 +1012,30 @@ describe('King of the hill online', () => {
     const count = (events: GameEvent[], type: GameEvent[0]) => events.filter((e) => e[0] === type).length;
     for (const events of table.guestEvents) for (const type of ['die', 'spawn', 'hill', 'end'] as const) expect(count(events, type), type).toBe(count(table.hostEvents, type));
     expect(count(table.hostEvents, 'end')).toBe(1);
+  });
+
+  it.each([[0, 'Roundabout'], [4, 'Fort']] as const)('with %i teams everybody has the same timers too', (teams, map) => {
+    const net = NETWORKS['across Europe on wifi'];
+    const table = new Table(8, net, (slot) => player(slot * 11 + teams, 0.01), { map, seed: 5, teams, hill: { goal: 8 * TPS, back: 3 * TPS }, order: ORDER, slots: 6, bots: [1, 1, 1, 1, 1] });
+    const { world: w } = table.host;
+    let most = 0;
+    for (let s = 0; s < 400 && w.winner === null; s++) {
+      table.play(1);
+      const [real, ...seen] = hills(table);
+      expect(real.held).toHaveLength(teams || 8);
+      for (const { held } of w.winner === null ? seen : []) most = Math.max(most, ...held.map((time, side) => Math.abs(time - real.held[side])));
+    }
+    expect(w.winner).not.toBe(null);
+    expect(most).toBeLessThan(0.4);
+    table.play(2);
+    const [real, ...seen] = hills(table);
+    expect(real.held[w.winner!]).toBe(8);
+    for (const [i, g] of table.guests.entries()) {
+      expect(g.hud().winner).toBe(w.winner);
+      expect(seen[i]).toEqual(real);
+      expect(g.frame(table.now).teams).toBe(teams);
+    }
+    expect(w.players.filter((p) => p.team === w.winner).length).toBe(teams ? 2 : 1);
   });
 
   it('who comes in to watch sees both timers, whoever is out, and when they are back', () => {

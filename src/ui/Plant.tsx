@@ -18,7 +18,7 @@ import { ICONS, SPRITES, dataUrl, iconOf, spriteUrl, wideUrl } from '../render/s
 import { takeName, useDevices } from './devices';
 import { isTouch } from './TouchPad';
 import { useWindowScale } from './screen';
-import { Button, Face, Icon, Panel, Speed, Switch } from './parts';
+import { Button, Face, FateNews, Icon, Panel, Speed, Switch } from './parts';
 
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 /** Whether there is anything left for somebody to buy at this moment, even if they have no money for it. */
@@ -351,7 +351,9 @@ export function PlantFeed({ players, tile }: { players: HudPlayer[]; tile: numbe
     <ul className="pointer-events-none absolute top-[.6em] right-[.6em] grid justify-items-end gap-[.35em] leading-none whitespace-nowrap" style={{ fontSize: Math.max(7, tile * 0.26) }}>
       {kills.toReversed().map((k) => (
         <li key={k.id} className="flex items-center gap-[.7em] bg-gray-950/85 px-[.7em] py-[.45em]">
-          {k.cause === 'left' ? (
+          {k.fate !== undefined ? (
+            <FateNews name={name(k.victim)} kind={k.fate} isPlant />
+          ) : k.cause === 'left' ? (
             <>{name(k.victim)} left</>
           ) : (
             <>

@@ -17,6 +17,8 @@ interface MapDef {
   name: string;
   layout: Layout;
   spawns?: Point[];
+  /** Where two teams start instead, if that is somewhere else. */
+  sides?: Point[];
   /** Where the hill is. The maps that have one are only for King of the hill, and all the others are not. */
   hill?: Area;
 }
@@ -43,23 +45,34 @@ const SPAWNS: Point[] = [
 
 /**
  * King of the hill has maps with roads: nobody has to break a block to get anywhere. The pictures show the left half. The
- * right half is the same, either as in a mirror or turned around, so that both teams have it equally hard.
+ * right half is the same, either as in a mirror or turned around, so that everybody has it equally hard.
  *
- * # wall, b blocks, . road, h the hill, 1 where the first team starts
+ * # wall, b blocks, . road, h the hill, 1 where the first of two teams starts
+ * 2 3 with four teams or none: two starts in every corner. First everybody gets a corner of their own.
  */
 function hillMap(name: string, isTurned: boolean, picture: string): MapDef {
   const rows = picture.trim().split(/\s+/);
   const at = (x: number, y: number) => (x < midX ? rows[y][x] : rows[isTurned ? H - 1 - y : y][W - 1 - x]);
   const all = Array.from({ length: CELLS }, (_, i) => ({ x: i % W, y: Math.floor(i / W) }));
   const hill = all.filter(({ x, y }) => at(x, y) === 'h');
-  const starts = all.filter(({ x, y }) => at(x, y) === '1');
-  const first = starts.filter(({ x }) => x < midX);
-  const second = first.map(({ x, y }) => ({ x: W - 1 - x, y: isTurned ? H - 1 - y : y }));
+  /** From top to bottom, on the left and on the right. */
+  const starts = (sign: string) => {
+    const left = all.filter(({ x, y }) => x < midX && at(x, y) === sign);
+    return [left, left.map(({ x, y }) => ({ x: W - 1 - x, y: isTurned ? H - 1 - y : y }))];
+  };
+  const [first, second] = starts('1');
+  const corners = ['2', '3'].map((sign) => {
+    const [[top, bottom], right] = starts(sign);
+    const [above, below] = isTurned ? [right[1], right[0]] : right;
+    return { top, bottom, above, below };
+  });
   return {
     name,
     layout: (x, y) => ({ '#': '#', b: 'B' })[at(x, y)] ?? ' ',
-    // In the order in which two teams get them, see STARTS in teams.ts. The first ones are close to the middle.
-    spawns: [first[1], second[2], first[2], second[1], first[3], second[3], first[0], second[0]],
+    // In the order in which teams get them, see STARTS in teams.ts.
+    spawns: corners.flatMap(({ top, bottom, above, below }, n) => (n === 0 ? [top, below, bottom, above] : [top, above, bottom, below])),
+    // The first ones are close to the middle.
+    sides: [first[1], second[2], first[2], second[1], first[3], second[3], first[0], second[0]],
     hill: { left: hill[0].x, top: hill[0].y, right: hill.at(-1)!.x, bottom: hill.at(-1)!.y },
   };
 }
@@ -70,22 +83,22 @@ const HILLS = [
     false,
     `
     ###############
-    #bbbbbbbbbbbbbb
-    #..............
+    #bb..bbbbbbbbbb
+    #..2...........
     #..............
     #..bb..bb#bb...
-    #..bb..bb#bb...
+    #3.bb..bb#bb...
     #1.bb..bbbb.hhh
     #1.bb..b#b..hhh
     #...........hhh
     #...........hhh
     #1.bb..b#b..hhh
     #1.bb..bbbb.hhh
-    #..bb..bb#bb...
+    #3.bb..bb#bb...
     #..bb..bb#bb...
     #..............
-    #..............
-    #bbbbbbbbbbbbbb
+    #..2...........
+    #bb..bbbbbbbbbb
     ###############`,
   ),
   hillMap(
@@ -96,16 +109,16 @@ const HILLS = [
     #..bbbbb.......
     #..bbbb........
     #..bbb...##..bb
-    #..bb...#bb..bb
-    #1.....#bb.....
+    #..bb.2.#bb..bb
+    #13....#bb.....
     #1....bbb......
     #..b..b#...hhhh
     #..b.......hhhh
     #..b.......hhhh
     #..b..b#...hhhh
     #1....bbb......
-    #1.....#bb.....
-    #..bb...#bb..bb
+    #13....#bb.....
+    #..bb.2.#bb..bb
     #..bbb...##..bb
     #..bbbb........
     #..bbbbb.......
@@ -116,22 +129,22 @@ const HILLS = [
     false,
     `
     ###############
-    #..............
+    #....2.........
     #..............
     #..##b..b##..b#
     #..b#b..b#b..bb
-    #..bb#..#bb..bb
+    #3.bb#..#bb..bb
     #1..........hhh
     #1..........hhh
     #..#bb..bb..hhh
     #..bb#..#b..hhh
     #1..........hhh
     #1..........hhh
-    #..bb#..#bb..bb
+    #3.bb#..#bb..bb
     #..b#b..b#b..bb
     #..##b..b##..b#
     #..............
-    #..............
+    #....2.........
     ###############`,
   ),
   hillMap(
@@ -139,22 +152,22 @@ const HILLS = [
     false,
     `
     ###############
-    #......bb#.....
+    #...2..bb#.....
     #......bb#.....
     #..bb........bb
     #..bb........bb
-    #..bb..bb#...bb
+    #3.bb..bb#...bb
     #1.....bb#b....
     #1.....##b.hhhh
     #...b......hhhh
     #...b......hhhh
     #1.....##b.hhhh
     #1.....bb#b....
-    #..bb..bb#...bb
+    #3.bb..bb#...bb
     #..bb........bb
     #..bb........bb
     #......bb#.....
-    #......bb#.....
+    #...2..bb#.....
     ###############`,
   ),
   hillMap(
@@ -162,22 +175,22 @@ const HILLS = [
     true,
     `
     ###############
-    #.........bbbbb
+    #...2.....bbbbb
     #.........bbbbb
     #..bbb#bb..b#bb
     #..b#bbbb..bbbb
-    #..bbb..bb.....
+    #3.bbb..bb.....
     #1......##.....
     #1......b#..hhh
     #...........hhh
     #...........hhh
     #1..b#..bb..hhh
     #1..bb..bb.....
-    #..bbb..#b.....
+    #3.bbb..#b.....
     #..b#b..bbb..bb
     #..bbb.......b#
     #............bb
-    #........bb..bb
+    #...2....bb..bb
     ###############`,
   ),
   hillMap(
@@ -185,22 +198,22 @@ const HILLS = [
     false,
     `
     ###############
-    #..............
+    #......2.......
     #..............
     #..bb..bb..bb..
     #..bb..bb..bb..
-    #.......######.
+    #3......######.
     #1......#......
     #1.b#b..#..hhhh
     #..........hhhh
     #..........hhhh
     #1.b#b..#..hhhh
     #1......#......
-    #.......######.
+    #3......######.
     #..bb..bb..bb..
     #..bb..bb..bb..
     #..............
-    #..............
+    #......2.......
     ###############`,
   ),
 ];
@@ -285,7 +298,7 @@ export function isInside({ left, top, right, bottom }: Area, { x, y }: Point) {
   return gx >= left && gx <= right && gy >= top && gy <= bottom;
 }
 
-export const spawnsFor = (map: number): Point[] => MAPS[map].spawns ?? SPAWNS;
+export const spawnsFor = (map: number, teams = 0): Point[] => (teams === 2 && MAPS[map].sides) || (MAPS[map].spawns ?? SPAWNS);
 
 /** Clears the start tile and the four around it, so nobody is walled in. */
 export function clearSpawn(board: Board, at: Point, changed?: (i: number) => void) {

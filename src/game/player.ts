@@ -7,10 +7,15 @@
 import {
   AIM_AHEAD,
   DT,
+  FATE,
+  FATES,
+  GUN_EARLY,
+  GUN_PAUSE,
   IMPLOSION_ARM_TICKS,
   INFINITE,
   ITEM_FLAME,
   PICKUP_DISTANCE,
+  SNAIL_PACE,
   STRIKE_MISSILE_SPEED,
   TURN_DELAY,
   VORTEX_PULL,
@@ -35,6 +40,7 @@ import {
   ShotKind,
   StrikeKind,
   WALL,
+  btnElse,
   columnOf,
   inGrid,
   isBorder,
@@ -85,6 +91,8 @@ export interface Actions {
   take(): void;
   /** Bomb plant mode: they have held the button for long enough. */
   work(job: Job): void;
+  /** Something that the wheel has brought them, see FATES. */
+  punish(kind: number): void;
 }
 
 export const bombOn = <B extends { x: number; y: number }>(bombs: B[], gx: number, gy: number) =>
@@ -369,6 +377,67 @@ function fire(arena: Arena, p: Player, view: number, act: Actions) {
   if (p.ammo[p.weapon] < INFINITE) p.ammo[p.weapon]--;
 }
 
+/** The fire button. Between two bullets the gun needs a moment, however fast somebody clicks. */
+function pullTrigger(arena: Arena, p: Player, isPressed: boolean, view: number, act: Actions) {
+  if (p.weapon !== WEAPON.gun) {
+    p.wish = 0;
+    if (isPressed) fire(arena, p, view, act);
+    return;
+  }
+  if (isPressed) p.wish = GUN_EARLY;
+  if (p.cool > 0 || p.wish === 0) return;
+  p.wish = 0;
+  if (isReady(p, p.weapon)) p.cool = GUN_PAUSE;
+  fire(arena, p, view, act);
+}
+
+// --- Punishments -------------------------------------------------------------
+
+/** What the wheel does to what somebody wants to do. */
+export interface Curse {
+  /** They cannot do anything at all. */
+  isStuck: boolean;
+  isMixed: boolean;
+  isJammed: boolean;
+  /** As times the usual speed. */
+  pace: number;
+}
+
+const FREE: Curse = { isStuck: false, isMixed: false, isJammed: false, pace: 1 };
+const STUCK = { ...FREE, isStuck: true };
+const CURSES: Record<number, Curse | undefined> = {
+  [FATE.frozen]: STUCK,
+  [FATE.cage]: STUCK,
+  [FATE.mixed]: { ...FREE, isMixed: true },
+  [FATE.snail]: { ...FREE, pace: SNAIL_PACE },
+  [FATE.jammed]: { ...FREE, isJammed: true },
+};
+
+/** One tick of the wheel, or of what it has brought them. */
+export function sufferFate(p: Player, act: Actions): Curse {
+  const { fate } = p;
+  if (!fate) return FREE;
+  if (fate.spin > 0) {
+    fate.spin--;
+    return STUCK;
+  }
+  const { ticks, every = Infinity } = FATES[fate.kind];
+  const gone = ticks - fate.left;
+  if (gone === 0 || gone % every === 0) act.punish(fate.kind);
+  if (--fate.left <= 0) p.fate = null;
+  return CURSES[fate.kind] ?? FREE;
+}
+
+const turnedAround = (dir: number) => (dir ? ((dir - 1) ^ 1) + 1 : 0) as Dir;
+
+/** Their input, as far as they still have a say. */
+function bent(btn: number, { isStuck, isMixed, isJammed }: Curse) {
+  if (isStuck) return btn & BTN_FREE;
+  if (isJammed) return btn & ~(BTN_FIRE | BTN_SECOND);
+  if (!isMixed) return btn;
+  return (btn & ~(7 | (7 << 11))) | turnedAround(btn & 7) | btnElse(turnedAround((btn >> 11) & 7));
+}
+
 /** `change` is 1 for the next weapon, 2 for the previous, and from 3 up a slot. */
 function switchWeapon(p: Player, change: number, act: Actions) {
   const carried = p.loadout.filter((weapon) => weapon !== null);
@@ -478,7 +547,9 @@ export function takeItem(p: Player, { kind, n }: Pick<Item, 'kind' | 'n'>): Pick
   return left > 0 ? { kind: old, n: left } : null;
 }
 
-export function stepPlayer(arena: Arena, p: Player, btn: number, view: number, act: Actions) {
+export function stepPlayer(arena: Arena, p: Player, input: number, view: number, act: Actions) {
+  const curse = sufferFate(p, act);
+  const btn = bent(input, curse);
   // Somebody can put down the controller and go on with the keys. Silence says nothing about it.
   const freeLook = (btn & BTN_FREE) !== 0;
   if (btn && freeLook !== p.freeLook) {
@@ -489,13 +560,17 @@ export function stepPlayer(arena: Arena, p: Player, btn: number, view: number, a
   if (change) switchWeapon(p, change, act);
   if (btn & BTN_TAKE) act.take();
   if (btn & BTN_SECOND) act.detonate(); // whatever weapon is in hand
-  if (btn & BTN_FIRE && !p.freeLook) fire(arena, p, view, act);
+  if (p.cool > 0) p.cool--;
+  if (p.wish > 0) p.wish--;
+  if (curse.isStuck || curse.isJammed) p.wish = 0;
+  const isPressed = (btn & BTN_FIRE) !== 0;
+  if (!p.freeLook) pullTrigger(arena, p, isPressed, view, act);
 
   const pull = vortexPull(arena, p.x, p.y, view);
   if (pull) dragPlayer(arena, p, pull);
 
   const dir = (btn & 7) as Dir;
-  const reach = stepLength(arena.rules, (btn & BTN_PACE) !== 0);
+  const reach = stepLength(arena.rules, (btn & BTN_PACE) !== 0) * curse.pace;
   if (!p.freeLook) {
     if (p.aiming && btn & BTN_STEP) moveCrosshair(arena, p, dir);
     walk(arena, p, p.aiming ? 0 : dir, pull !== null, view, reach); // while aiming: only finish the current step
@@ -523,5 +598,5 @@ export function stepPlayer(arena: Arena, p: Player, btn: number, view: number, a
   // Only looking turns this player, walking does not. Nor does moving a crosshair with the keys.
   if (look && (isMouse || !p.aiming)) p.dir = look;
   if (isAhead && way) p.dir = way; // unless they want it that way
-  if (btn & BTN_FIRE) fire(arena, p, view, act); // last, so that turning and firing at once works
+  pullTrigger(arena, p, isPressed, view, act); // last, so that turning and firing at once works
 }

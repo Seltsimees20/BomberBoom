@@ -5,7 +5,7 @@
 // Everything that is different from the usual game is in here, and the engine asks for it.
 
 import { BULLET_SPEED, FLASHBANG_SPEED, ITEM_FLAME, PICKUP_DISTANCE, ROCKET_SPEED, STRIKE_LAUNCH_TICKS, TPS, WEAPON, WEAPONS } from './constants';
-import { isOpen, stepLength, strikePosition, type Actions, type Arena, type Floor, type Offer } from './player';
+import { isOpen, stepLength, strikePosition, sufferFate, type Actions, type Arena, type Floor, type Offer } from './player';
 import { BIG_MAPS, Zone, zoneAt } from './sites';
 import { canHurt } from './teams';
 import {
@@ -352,6 +352,7 @@ export const ticksFor = (job: Job, kit: boolean) => (job === 'plant' ? PLANT_TIC
 export function stepSoldier(arena: Arena, p: Player, btn: number, view: number, act: Actions) {
   const s = p.soldier;
   if (!s) return;
+  const curse = sufferFate(p, act);
   const orders = readOrders(btn);
   if (s.wait > 0) s.wait--;
   if (s.cool > 0) s.cool--;
@@ -367,7 +368,8 @@ export function stepSoldier(arena: Arena, p: Player, btn: number, view: number, 
     return letGo();
   }
 
-  const { move, fire, second, use, pace, change, aim, reach } = orders;
+  const { move, fire, second, pace, change, aim, reach } = orders;
+  const use = orders.use && !curse.isStuck;
   s.aim = aim;
   s.reach = Math.min(THROW_RANGE, reach);
   if (fire && !s.firing) s.wish = PATIENCE;
@@ -387,12 +389,12 @@ export function stepSoldier(arena: Arena, p: Player, btn: number, view: number, 
   else if (s.work % KEY_TICKS === 1) act.sfx('keypad');
   if (isNew && !job) act.take();
 
-  const isBusy = s.work > 0;
-  if (isBusy) cutShort(p);
+  const isBusy = s.work > 0 || curse.isStuck;
+  if (isBusy || curse.isJammed) cutShort(p);
   if (change && !isBusy) switchArm(p, change, act);
-  if (second && !isBusy) act.detonate(); // whatever weapon is in hand
+  if (second && !isBusy && !curse.isJammed) act.detonate(); // whatever weapon is in hand
   if (move !== null && !isBusy) {
-    slide(arena, p, move, stepLength(arena.rules, pace) * paceWith(p.weapon), view);
+    slide(arena, p, curse.isMixed ? move + Math.PI : move, stepLength(arena.rules, pace) * paceWith(p.weapon) * curse.pace, view);
     p.moving = true;
   }
   p.tx = p.x;
@@ -404,7 +406,7 @@ export function stepSoldier(arena: Arena, p: Player, btn: number, view: number, 
   // Last, so that they can turn and fire at once.
   const isReady = s.wait === 0 && (s.cool === 0 || slotOf(p.weapon) !== MAIN_SLOT);
   const goesOn = partOf(p.weapon, p.ammo[p.weapon]) > 0 || (fire && GUNS[p.weapon]?.isAutomatic);
-  if (!isBusy && isReady && (s.wish > 0 || goesOn)) shoot(arena, p, s, act);
+  if (!isBusy && !curse.isJammed && isReady && (s.wish > 0 || goesOn)) shoot(arena, p, s, act);
 }
 
 /** Whoever does something else in the middle of a burst does not get to fire the rest of it. */
@@ -743,6 +745,14 @@ export function belongings(p: Player): [kind: number, n: number][] {
   return [...guns, ...single, ...(p.soldier!.kit ? [[KIT, 1] as [number, number]] : [])];
 }
 
+/** They lose all of that. What everybody always has stays, and so does the C4. */
+export function emptyPockets(p: Player) {
+  Object.assign(p.soldier!, { pistol: WEAPON.gun, kit: false, bought: [] });
+  p.ammo = p.ammo.map((n, kind) => (kind === WEAPON.bomb || kind === WEAPON.gun ? n : 0));
+  p.loadout = [WEAPON.bomb, null, WEAPON.gun, null, null];
+  tidy(p);
+}
+
 // --- Money ---------------------------------------------------------------------------
 
 export const START_MONEY = 800;
@@ -805,7 +815,7 @@ export const COLUMNS: { name: string; wares: Ware[] }[] = [
   {
     name: 'Grenades',
     wares: [
-      { item: WEAPON.flashbang, price: 200, about: 'Goes off half a second after it lands, and blinds everybody who can see it.' },
+      { item: WEAPON.flashbang, price: 200, about: 'Goes off half a second after it lands, and blinds everybody who can see it. Your own side too.' },
       { item: SMOKE, price: 300, about: 'Half a second after it lands, nobody sees what is in 7 x 7 tiles any more, for 15 seconds.' },
       { item: FRAG, price: 300, about: 'Goes off half a second after it lands. 5 x 5 tiles.' },
       { item: FIREBOMB, price: 500, about: 'Half a second after it lands 5 x 5 tiles burn, for 7 seconds. Whoever stands in there loses 40 every second. Smoke puts it out.' },
