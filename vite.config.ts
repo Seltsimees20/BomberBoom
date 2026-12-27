@@ -8,5 +8,6 @@ export default defineConfig({
   base: './',
   // All of the game is one file, so that it also starts without internet.
   build: { target: 'es2022', chunkSizeWarningLimit: 1500 },
-  test: { include: ['tests/**/*.test.ts'], environment: 'node', testTimeout: 60_000 },
+  // Only these three: a repository may still have the ones from when there were more of them.
+  test: { include: ['tests/{engine,net,plant}.test.ts'], environment: 'node', testTimeout: 60_000 },
 });

@@ -1,82 +1,46 @@
+import { describe, expect, it, afterEach, vi } from 'vitest';
+import {
+  changePadMap, changePads, padMapOf, settings, withButton, DEFAULT_CONTROLS, allSlots, isOrder, keyAt, readControls, readSettings, rebind,
+} from '../src/app/settings';
+import { OWN_SHOTS, addressesOf, soundOf } from '../src/audio/audio';
+import { GUNSHOTS, gunshot } from '../src/audio/effects';
+import { SONGS, edgesOf, songOf } from '../src/audio/music';
+import type { SfxName } from '../src/audio/names';
+import { recruit } from '../src/game/bots';
+import {
+  BOMB_FUSE, BULLET_SPEED, CHAIN_DELAY, FLASHBANG_SPEED, ROCKET_SPEED, TPS, WEAPON, GRID_H, GRID_W, WEAPONS, DEFAULT_ORDER, INFINITE,
+} from '../src/game/constants';
+import { buyItem, changeRules, createWorld, crossTiles, removePlayer, sellItem, squareTiles, stepWorld } from '../src/game/engine';
+import { MAPS } from '../src/game/maps';
+import { MODES, HILL_MAPS } from '../src/game/modes';
+import {
+  AUTO_PISTOL, AUTO_SNIPER, BURN, BURST_PISTOL, COLUMNS, COUNTER, DEFUSE_TICKS, C4_TICKS, DUALS, FADE_TICKS, FIREBOMB, FIRE_TICKS, FRAG,
+  FREEZE_TICKS, GRENADES, GRENADE_SLOT, GUNS, KIT, KIT_TICKS, LIGHT_RIFLE, MACHINE_GUN, MAIN_SLOT, MARKET_TICKS, MAX_MONEY, MOST, PISTOLS,
+  PISTOL_SLOT, PLANT_TICKS, QUIET_RIFLE, QUIET_SMG, REVOLVER, RIFLE, ROUND_TICKS, SCOUT, SHOTGUN, SMG, SMOKE, SMOKE_TICKS, SNIPER, SPEED,
+  START_MONEY, TERRORISTS, THROW_RANGE, WARES, addRecord, bareOutfit, burstTiles, castRay, countRound, freshOutfit, gunOffer, halfOf, jobOf,
+  newMatch, nextRound, outfitOf, outfitsAfter, refusal, richOutfit, siteName, slotOf, wages, type Match, type Outfit,
+} from '../src/game/plant';
+import { BIG_MAPS, Zone, zoneAt } from '../src/game/sites';
+import {
+  BEFORE_START, FLOOR, ShotKind, StrikeKind, WALL, brick, columnOf, isBorder, isBrick, packOrders, readOrders, rowOf, tileAt, isFort,
+  BTN_FIRE, BTN_FREE, BTN_NEXT, BTN_PACE, BTN_PREV, BTN_SECOND, BTN_STEP, BTN_TAKE, DX, DY, btnElse, btnLook, btnTile, mergeInput,
+  BTN_LOOK_AHEAD, btnWeapon, type GameEvent, type Orders, type Player, type World,
+} from '../src/game/types';
+import { DEFAULT_PAD, Pad, Pads, buttonName, padLabel, padName, stickName, PAD_ACTIONS, type PadMap } from '../src/input/gamepad';
+import { Hands, atKeyboard, describePad, findWishes, type ChosenPad } from '../src/input/hands';
+import { Keyboard, keyName } from '../src/input/keyboard';
+import { addressOf, isValidName } from '../src/net/mailbox';
+import { Film, SCENES, type SceneName } from '../src/play/scenes';
+import type { FramePlayer } from '../src/play/session';
+import { clarityOf } from '../src/play/sight';
+import { arrange, type Situation } from '../src/ui/layout';
+import { of, DOWN, LEFT, RIGHT, UP, place, run as playOn, world } from './helpers';
+
+// --- Bomb plant ----------------------------------------------------------------------------------
+
 // Bomb plant mode: the big maps, moving and shooting in every direction, planting and defusing, money, and
 // how rounds and matches end.
 
-import { describe, expect, it } from 'vitest';
-import { recruit } from '../src/game/bots';
-import { BOMB_FUSE, BULLET_SPEED, CHAIN_DELAY, FLASHBANG_SPEED, ROCKET_SPEED, TPS, WEAPON } from '../src/game/constants';
-import { buyItem, changeRules, createWorld, crossTiles, removePlayer, sellItem, squareTiles, stepWorld } from '../src/game/engine';
-import { MODES } from '../src/game/modes';
-import {
-  AUTO_PISTOL,
-  AUTO_SNIPER,
-  BURN,
-  BURST_PISTOL,
-  COLUMNS,
-  COUNTER,
-  DEFUSE_TICKS,
-  C4_TICKS,
-  DUALS,
-  FADE_TICKS,
-  FIREBOMB,
-  FIRE_TICKS,
-  FRAG,
-  FREEZE_TICKS,
-  GRENADES,
-  GRENADE_SLOT,
-  GUNS,
-  KIT,
-  KIT_TICKS,
-  LIGHT_RIFLE,
-  MACHINE_GUN,
-  MAIN_SLOT,
-  MARKET_TICKS,
-  MAX_MONEY,
-  MOST,
-  PISTOLS,
-  PISTOL_SLOT,
-  PLANT_TICKS,
-  QUIET_RIFLE,
-  QUIET_SMG,
-  REVOLVER,
-  RIFLE,
-  ROUND_TICKS,
-  SCOUT,
-  SHOTGUN,
-  SMG,
-  SMOKE,
-  SMOKE_TICKS,
-  SNIPER,
-  SPEED,
-  START_MONEY,
-  TERRORISTS,
-  THROW_RANGE,
-  WARES,
-  addRecord,
-  bareOutfit,
-  burstTiles,
-  castRay,
-  countRound,
-  freshOutfit,
-  gunOffer,
-  halfOf,
-  jobOf,
-  newMatch,
-  nextRound,
-  outfitOf,
-  outfitsAfter,
-  refusal,
-  richOutfit,
-  siteName,
-  slotOf,
-  wages,
-  type Match,
-  type Outfit,
-} from '../src/game/plant';
-import { BIG_MAPS, Zone, zoneAt } from '../src/game/sites';
-import { BEFORE_START, FLOOR, ShotKind, StrikeKind, WALL, brick, columnOf, isBorder, isBrick, packOrders, readOrders, rowOf, tileAt, type GameEvent, type Orders, type Player, type World } from '../src/game/types';
-import type { FramePlayer } from '../src/play/session';
-import { clarityOf } from '../src/play/sight';
-import { of } from './helpers';
 
 const EAST = 0;
 const SOUTH = Math.PI / 2;
@@ -1694,5 +1658,1538 @@ describe('bots', () => {
     expect(carriers([])).toEqual(new Set([0, 1, 2, 4]));
     expect(carriers([{ slot: 0 }, { slot: 2 }])).toEqual(new Set([1, 4]));
     expect(carriers([{ slot: 0 }, { slot: 1 }, { slot: 2 }, { slot: 4 }])).toEqual(new Set([0, 1, 2, 4]));
+  });
+});
+
+// --- The tutorial films, and how the game fills the screen ---------------------------------------
+
+// What the screens show: the game in windows of any size, and the films in the tutorial.
+
+
+const on = (width: number, height: number, more: Partial<Situation> = {}) =>
+  arrange({ width, height, locals: 1, rivals: 3, cells: 7, touch: false, density: 1, ...more });
+const share = (s: { tile: number }, width: number, height: number) => (s.tile ** 2 * GRID_W * GRID_H) / (width * height);
+
+describe('fitting the game to the screen', () => {
+  it.each([
+    [1280, 640], [1366, 650], [1440, 780], [1512, 860], [1728, 1000], [1920, 970], [2560, 1300], [3440, 1300], [1024, 700],
+  ])('fills most of a %i x %i window', (width, height) => {
+    const layout = on(width, height);
+    // As good as it gets: the board touches the top and bottom, or leaves just the width of a column.
+    const tallest = (height - 24) / GRID_H;
+    expect(layout.tile).toBeGreaterThan(Math.min(tallest - 1.01, (width - 24 - 150 * layout.scale) / GRID_W - 1.01));
+    expect(layout.tile * GRID_H + 24).toBeLessThanOrEqual(height);
+    expect(layout.tile * GRID_W + 24).toBeLessThanOrEqual(width);
+  });
+
+  it('is far better than leaving the sides empty', () => {
+    expect(share(on(1512, 860), 1512, 860)).toBeGreaterThan(0.8);
+    expect(share(on(1920, 970), 1920, 970)).toBeGreaterThan(0.75);
+  });
+
+  it('has room for four players at one keyboard, and for seven others', () => {
+    for (const [locals, rivals] of [[4, 0], [4, 4], [3, 5], [2, 6], [1, 7], [0, 8]]) {
+      expect(on(1512, 860, { locals, rivals }).tile, `${locals} + ${rivals}`).toBeGreaterThan(34);
+    }
+  });
+
+  it('has room for every number of slots, for one player or four', () => {
+    for (let cells = 2; cells <= 14; cells++) {
+      for (const [width, height] of [[1280, 640], [1512, 860], [1920, 970]]) {
+        const usual = on(width, height).tile;
+        expect(on(width, height, { cells }).tile, `${cells} cells in ${width} x ${height}`).toBeGreaterThan(usual * 0.95);
+        const four = { locals: 4, rivals: 4 };
+        expect(on(width, height, { cells, ...four }).tile).toBeGreaterThan(on(width, height, four).tile * 0.95);
+      }
+      // On a phone they take a second row when there are many, and the board stays as wide as the screen.
+      const upright = on(390, 664, { touch: true, density: 3, cells });
+      expect([upright.rows, upright.kind]).toEqual([cells > 10 ? 2 : 1, 'stack']);
+      expect(upright.tile * GRID_W).toBeGreaterThan(355);
+      expect(on(360, 600, { touch: true, density: 2, cells }).tile * GRID_W).toBeGreaterThan(320);
+    }
+  });
+
+  it('puts the thumbs beside the board on a phone held sideways, and below it when upright', () => {
+    const sideways = on(844, 340, { touch: true, density: 3 });
+    expect(sideways.kind).toBe('thumbs');
+    expect(share(sideways, 844, 340)).toBeGreaterThan(0.4);
+    const upright = on(390, 664, { touch: true, density: 3 });
+    expect(upright.kind).toBe('stack');
+    expect(upright.tile * GRID_W).toBeGreaterThan(355);
+    // Somebody with a controller plays along on the tablet: there has to be space for the weapons of both.
+    expect(on(1180, 820, { touch: true, density: 2, locals: 2 }).kind).toBe('stack');
+    // With a controller nobody needs the thumbs, and the board is bigger.
+    expect(on(844, 340, { density: 3 }).tile).toBeGreaterThan(sideways.tile);
+    expect(on(390, 664, { density: 3 }).tile).toBeGreaterThanOrEqual(upright.tile);
+  });
+
+  it('makes tiles a whole number of screen pixels, so that edges stay sharp', () => {
+    for (const density of [1, 1.25, 1.5, 2, 3]) {
+      const { tile } = on(1300, 777, { density });
+      expect(tile * density).toBeCloseTo(Math.round(tile * density), 6);
+    }
+  });
+});
+
+describe('the films in the tutorial', () => {
+  /** From the beginning to the end, in one go. */
+  const show = (name: SceneName) => {
+    const events: GameEvent[] = [];
+    const captions = new Set<string>();
+    const film = new Film(SCENES[name], (e) => events.push(e));
+    const { world: w } = film.session;
+    const before = { tiles: w.tiles.slice(), tick: w.tick };
+    let now = 0;
+    for (; !film.isOver && now < 60_000; now += 1000 / TPS) {
+      film.advance(now);
+      captions.add(film.caption.text);
+      // Whatever they show is in the picture.
+      const { x, y, width } = film.view;
+      const [me] = w.players;
+      if (!SCENES[name].plant && me.alive) expect([me.x >= x, me.y >= y, me.x < x + width, me.y < y + film.height], name).toEqual([true, true, true, true]);
+    }
+    const left = (test: (tile: number) => boolean, tiles = w.tiles) => tiles.filter(test).length;
+    return {
+      events, w, seconds: now / 1000, captions,
+      broken: left(isBrick, before.tiles) - left(isBrick),
+      walls: left((tile) => tile === WALL, before.tiles) - left((tile) => tile === WALL),
+      built: left(isBrick) - left(isBrick, before.tiles),
+      forts: left(isFort),
+      deaths: of(events, 'die').map((e) => [e[1], e[3]]),
+    };
+  };
+  const NAMES = Object.keys(SCENES) as SceneName[];
+
+  it.each(NAMES)('%s: comes to an end, says something from the start, and is the same every time', (name) => {
+    const { seconds, captions, w } = show(name);
+    expect(seconds).toBeGreaterThan(5);
+    expect(seconds).toBeLessThan(SCENES[name].cast.some(({ bot }) => bot !== undefined) ? 50 : 20);
+    expect([...captions].every((text) => text.length > 0 && text.length < 75), [...captions].join(' | ')).toBe(true);
+    const again = show(name);
+    expect([again.w.tick, JSON.stringify(again.w.players)]).toEqual([w.tick, JSON.stringify(w.players)]);
+  });
+
+  it('there is one for every weapon', () => {
+    for (const { id } of WEAPONS) expect(NAMES).toContain(id);
+  });
+
+  it('nobody dies who should not, and everybody who should', () => {
+    const deaths = Object.fromEntries(NAMES.filter((name) => name !== 'last').map((name) => [name, show(name).deaths]).filter(([, list]) => list.length > 0));
+    expect(deaths).toEqual({
+      hit: [[1, 'gun']],
+      wipeout: [[0, 'gun'], [2, 'gun'], [3, 'gun']],
+      hill: [[0, 'gun'], [1, 'gun']],
+      defusing: [[1, 'rifle']],
+      gun: [[1, 'bomb']],
+      rocket: [[1, 'rocket']],
+      airstrike: [[1, 'air']],
+      implosion: [[1, 'rocket'], [2, 'rocket']],
+      kamikaze: [[0, 'kamikaze'], [1, 'kamikaze'], [2, 'kamikaze']],
+      satchel: [[1, 'satchel']],
+    });
+  });
+
+  it('the basics: blocks drop bigger blasts, and bombs set each other off', () => {
+    const bomb = show('bomb');
+    expect([bomb.broken, bomb.w.players[0].flame]).toEqual([3, 3]);
+    const chain = show('chain');
+    const blasts = of(chain.events, 'blast');
+    expect(blasts).toHaveLength(3);
+    expect(of(chain.events, 'hot')).toHaveLength(2);
+    const { loadout, ammo } = show('swap').w.players[0];
+    expect([loadout.includes(WEAPON.rocket), loadout.includes(WEAPON.blocklayer), ammo[WEAPON.gun]]).toEqual([true, false, 50]);
+  });
+
+  it('every weapon does what it says', () => {
+    expect(show('gun').broken).toBeGreaterThanOrEqual(1);
+    expect(show('rocket').broken).toBeGreaterThan(15);
+    expect(show('blockbuster').broken).toBe(20);
+    expect(show('blocklayer').built).toBeGreaterThan(9);
+    expect(of(show('carpet').events, 'bomb').length).toBeGreaterThan(9);
+    expect(show('airstrike').walls).toBe(5);
+    expect(show('fortify').forts).toBe(72);
+    expect(of(show('teleport').events, 'warp').map((e) => e.slice(1))).toEqual([[0, 1, 8, 12, 3]]);
+    expect(of(show('implosion').events, 'vortex')).toHaveLength(1);
+    expect(show('kamikaze').w.winner).toBe(0);
+    expect(of(show('flashbang').events, 'flash')).toHaveLength(1);
+  });
+
+  it('every game goes the way the tutorial explains it', () => {
+    expect(show('last').w.winner).not.toBeNull();
+    const wipeout = show('wipeout');
+    expect([of(wipeout.events, 'spawn').map((e) => e[1]), wipeout.w.winner]).toEqual([[0], 0]);
+    const hill = show('hill');
+    expect([of(hill.events, 'spawn').map((e) => e[1]), hill.w.winner, hill.w.hill!.held[0] / TPS]).toEqual([[0, 1], 0, 8]);
+    const planting = show('planting');
+    expect([of(planting.events, 'planted').length, of(planting.events, 'end')]).toEqual([1, [['end', 0, 'exploded']]]);
+    const defusing = show('defusing');
+    expect([of(defusing.events, 'defused').length, of(defusing.events, 'end')]).toEqual([1, [['end', 1, 'defused']]]);
+  });
+});
+
+// --- Controllers ---------------------------------------------------------------------------------
+
+/** A controller in somebody's hands. */
+class Hold {
+  pad = new Pad(0, 'Xbox Wireless Controller (STANDARD GAMEPAD)', true);
+  axes = [0, 0, 0, 0];
+  down = new Map<number, number>();
+  map: PadMap = DEFAULT_PAD;
+  speed = 1;
+
+  /** One tick with the sticks and buttons like this. */
+  tick() {
+    const buttons = Array.from({ length: 17 }, (_, i) => ({ pressed: this.down.get(i) === 1, touched: false, value: this.down.get(i) ?? 0 }));
+    this.pad.read({ axes: this.axes, buttons });
+    return this.pad.sample(this.map, this.speed);
+  }
+  /** Without what is always there. */
+  next() {
+    const btn = this.tick();
+    expect(btn & BTN_FREE).toBe(BTN_FREE);
+    return btn & ~BTN_FREE;
+  }
+  walk(x: number, y: number) {
+    this.axes = [x, y, this.axes[2], this.axes[3]];
+    return this.next() & (7 | (7 << 11));
+  }
+  aim(x: number, y: number) {
+    this.axes = [this.axes[0], this.axes[1], x, y];
+    return (this.next() >> 8) & 7;
+  }
+  /** How far a crosshair gets in so many ticks. */
+  travel(ticks: number) {
+    let [x, y] = [0, 0];
+    for (let t = 0; t < ticks; t++) {
+      const btn = this.next();
+      for (const d of [btn & BTN_STEP ? (btn >> 8) & 7 : 0, (btn >>> 26) & 7]) {
+        x += DX[d];
+        y += DY[d];
+      }
+    }
+    return [x, y];
+  }
+}
+
+describe('a controller in bomb plant mode', () => {
+  const read = (hold: Hold) => {
+    hold.tick(); // so that the pad has seen it
+    return hold.pad.sampleSoldier(DEFAULT_PAD);
+  };
+
+  it('moves and aims in any direction, and says how far the right stick leans', () => {
+    const hold = new Hold();
+    expect(read(hold)).toMatchObject({ move: null, look: null, fire: false, use: false, change: 0 });
+    hold.axes = [0.6, -0.5, -0.3, 0.8];
+    const { move, look, lean } = read(hold);
+    expect([move, look]).toEqual([expect.closeTo(Math.atan2(-0.5, 0.6)), expect.closeTo(Math.atan2(0.8, -0.3))]);
+    expect(lean).toBeGreaterThan(0.7);
+    hold.axes = [0, 0, 1, 0];
+    expect(read(hold)).toMatchObject({ move: null, look: 0, lean: 1 });
+    hold.axes = [0, 0, 0.4, 0];
+    expect(read(hold).lean).toBeLessThan(0.3);
+  });
+
+  it('holds the trigger and the interact button', () => {
+    const hold = new Hold();
+    const [fire] = DEFAULT_PAD.buttons.fire;
+    const [take] = DEFAULT_PAD.buttons.take;
+    hold.down.set(fire, 1).set(take, 1);
+    const held = [1, 2, 3].map(() => {
+      const { fire: isFiring, use } = hold.pad.sampleSoldier(DEFAULT_PAD);
+      hold.pad.read({ axes: hold.axes, buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: hold.down.get(i) === 1, touched: false, value: hold.down.get(i) ?? 0 })) });
+      return isFiring && use;
+    });
+    expect(held.slice(1)).toEqual([true, true]);
+    hold.down.clear();
+    read(hold);
+    expect(read(hold)).toMatchObject({ fire: false, use: false });
+  });
+});
+
+describe('a controller', () => {
+  it('walks with the left stick, in the direction it leans the most', () => {
+    const hold = new Hold();
+    expect(hold.walk(0, 0)).toBe(0);
+    expect(hold.walk(0.2, -0.15)).toBe(0); // no stick rests exactly in the middle
+    expect([hold.walk(1, 0), hold.walk(-1, 0.1), hold.walk(0.2, 1), hold.walk(-0.3, -0.9)]).toEqual([RIGHT, LEFT, DOWN, UP]);
+    // It has to come back further than it had to lean, so that nothing flickers at the edge.
+    expect([hold.walk(0, 0), hold.walk(0.3, 0), hold.walk(0.4, 0), hold.walk(0.3, 0), hold.walk(0.2, 0)]).toEqual([0, 0, RIGHT, RIGHT, 0]);
+  });
+
+  it('leaning to a corner is like holding two keys: the newer direction comes first', () => {
+    const hold = new Hold();
+    expect(hold.walk(1, 0)).toBe(RIGHT);
+    expect(hold.walk(0.9, 0.35)).toBe(RIGHT); // not quite straight, but nobody is that exact
+    expect(hold.walk(0.7, 0.6)).toBe(DOWN | btnElse(RIGHT)); // on the way down: at the next opening
+    expect(hold.walk(0.6, 0.7)).toBe(DOWN | btnElse(RIGHT));
+    expect(hold.walk(0.1, 1)).toBe(DOWN);
+    expect(hold.walk(-0.6, 0.7)).toBe(LEFT | btnElse(DOWN));
+    expect(hold.walk(0, 0)).toBe(0);
+    expect(hold.walk(0.8, -0.6)).toBe(RIGHT | btnElse(UP)); // both at once: the stronger one
+  });
+
+  it('walks with the D-pad too', () => {
+    const hold = new Hold();
+    hold.down.set(15, 1);
+    expect(hold.walk(0, 0)).toBe(RIGHT);
+    hold.down.set(12, 1);
+    expect(hold.walk(0, 0)).toBe(UP | btnElse(RIGHT));
+    hold.down.delete(15);
+    expect(hold.walk(0, 0)).toBe(UP);
+    hold.down.clear();
+    expect(hold.walk(0, 0)).toBe(0);
+  });
+
+  it('aims with the right stick, while the left one walks another way', () => {
+    const hold = new Hold();
+    hold.axes = [1, 0, 0, -1];
+    expect(hold.next()).toBe(RIGHT | btnLook(UP) | BTN_STEP);
+    expect([hold.aim(-1, 0), hold.aim(0, 1), hold.aim(1, 0.2)]).toEqual([LEFT, DOWN, RIGHT]);
+    // Near the diagonal it stays as it is, and does not twitch.
+    expect([hold.aim(0.7, 0.75), hold.aim(0.75, 0.7), hold.aim(0.6, 0.8), hold.aim(0.7, 0.75), hold.aim(0.8, 0.6)]).toEqual([RIGHT, RIGHT, DOWN, DOWN, RIGHT]);
+    expect(hold.aim(0, 0)).toBe(0); // silence: the game remembers where they looked
+  });
+
+  it('a flick moves a crosshair by exactly one tile, in every direction', () => {
+    for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1], [0.95, 0.2]]) {
+      for (const ticks of [1, 4, 9]) {
+        const hold = new Hold();
+        hold.axes = [0, 0, x, y];
+        const there = hold.travel(ticks);
+        hold.axes = [0, 0, 0, 0];
+        const back = hold.travel(20);
+        expect([there, back], `${x}, ${y} for ${ticks} ticks`).toEqual([[Math.round(x), Math.round(y)], [0, 0]]);
+      }
+    }
+  });
+
+  it('holding the stick moves it on and on, the faster the further it leans, and diagonally too', () => {
+    const inOneSecond = (x: number, y: number) => {
+      const hold = new Hold();
+      hold.axes = [0, 0, x, y];
+      return hold.travel(TPS);
+    };
+    const [full] = inOneSecond(1, 0);
+    expect(full).toBeGreaterThan(13); // half the board
+    expect(full).toBeLessThan(19);
+    const [half] = inOneSecond(0.6, 0);
+    expect(half).toBeGreaterThan(2);
+    expect(half).toBeLessThan(full / 2);
+    // The settings say how fast: a flick stays one tile.
+    const at = (speed: number, ticks: number) => {
+      const hold = new Hold();
+      hold.speed = speed;
+      hold.axes = [0, 0, 1, 0];
+      return hold.travel(ticks)[0];
+    };
+    expect([at(3, 4), at(0.25, 4), at(1, TPS)]).toEqual([1, 1, full]);
+    expect(Math.abs(at(3, TPS) - 3 * full)).toBeLessThan(3);
+    expect(Math.abs(at(0.5, TPS) - full / 2)).toBeLessThan(1.5);
+    const [x, y] = inOneSecond(-0.7, -0.7);
+    expect(x).toBeLessThan(-7);
+    expect(Math.abs(x - y)).toBeLessThan(2);
+  });
+
+  it('every press counts once, on any of the buttons for it, and triggers from halfway on', () => {
+    const hold = new Hold();
+    const all = [[7, BTN_FIRE], [0, BTN_FIRE], [6, BTN_SECOND], [1, BTN_SECOND], [2, BTN_TAKE], [5, BTN_NEXT], [4, BTN_PREV]];
+    for (const [button, btn] of all) {
+      hold.down.set(button, 1);
+      expect([hold.next(), hold.next()], `button ${button}`).toEqual([btn, 0]);
+      hold.down.delete(button);
+      expect(hold.next()).toBe(0);
+    }
+    expect([0.2, 0.4, 0.6, 0.9, 0.1, 0.7].map((value) => (hold.down.set(7, value), hold.next()))).toEqual([0, 0, BTN_FIRE, 0, 0, BTN_FIRE]);
+    // One change of weapon in a tick, like with the keys.
+    hold.down = new Map([[4, 1], [5, 1]]);
+    expect([hold.next(), hold.next(), hold.next()]).toEqual([BTN_NEXT, BTN_PREV, 0]);
+  });
+
+  it('holds the walk button for as long as it is pressed, and forgets presses that do nothing', () => {
+    const hold = new Hold();
+    hold.down.set(10, 1);
+    expect([hold.next(), hold.next(), hold.walk(1, 0), hold.next() & BTN_PACE]).toEqual([BTN_PACE, BTN_PACE, RIGHT, BTN_PACE]);
+    expect(hold.pad.fresh).toBeUndefined();
+    hold.down.delete(10);
+    expect(hold.next()).toBe(RIGHT);
+    // Back has no use, and the ones for the buy menu and the pause are not for the player.
+    hold.down = new Map([[8, 1]]);
+    hold.next();
+    expect(hold.pad.fresh).toBeUndefined();
+    hold.down = new Map([[3, 1], [9, 1]]);
+    hold.next();
+    expect([hold.pad.use([3]), hold.pad.use([9]), hold.pad.fresh]).toEqual([true, true, undefined]);
+    hold.map = { ...DEFAULT_PAD, buttons: { ...DEFAULT_PAD.buttons, pace: [] } };
+    hold.down = new Map([[10, 1]]);
+    expect(hold.next()).toBe(RIGHT);
+  });
+
+  it('plays the game: strafes past, turns and shoots, and puts an airstrike where it aims', () => {
+    const w = world(2);
+    const p = place(w, 0, 5, 8, DOWN);
+    p.weapon = WEAPON.gun;
+    const hold = new Hold();
+    const play = (ticks: number) => playOn(w, ticks, () => [hold.tick()]);
+    hold.axes = [1, 0, 0, -1];
+    play(30);
+    hold.down.set(7, 1);
+    const [shot] = play(1).filter((e) => e[0] === 'shot');
+    expect([shot[5], p.dir, p.freeLook, p.x > 8]).toEqual([UP, UP, true, true]);
+    hold.axes = [0, 0, 0, 0];
+    p.weapon = WEAPON.airstrike;
+    play(1);
+    const from = [p.ax, p.ay];
+    hold.axes = [0, 0, 1, 0];
+    play(1);
+    expect([p.ax, p.ay]).toEqual([from[0] + 1, from[1]]);
+    expect(p.dir).toBe(UP); // moving a crosshair does not turn anybody
+  });
+
+  it('goes through menus step by step, and faster when the stick is held', () => {
+    const { pad, map, ...hold } = new Hold();
+    const at = (now: number, x: number, y: number) => {
+      pad.read({ axes: [x, y, 0, 0], buttons: [] });
+      return pad.step(map, now);
+    };
+    expect(hold.axes).toEqual([0, 0, 0, 0]);
+    expect([at(0, 0.4, 0), at(10, 1, 0), at(20, 1, 0), at(300, 1, 0), at(400, 1, 0), at(450, 1, 0), at(540, 1, 0)]).toEqual([0, RIGHT, 0, 0, RIGHT, 0, RIGHT]);
+    expect([at(550, 0, 1), at(560, 0, 0), at(570, 0, 1)]).toEqual([DOWN, 0, DOWN]);
+    // Whoever is still playing when a menu opens has to let go first.
+    pad.letGo();
+    expect([at(2000, 0, 1), at(3000, 0, 1), at(3100, 0, 0), at(3200, 0, 1)]).toEqual([0, 0, 0, DOWN]);
+    pad.letGo();
+    const press = (pressed: boolean) => pad.read({ axes: [0, 0, 0, 0], buttons: [{ pressed, touched: pressed, value: Number(pressed) }] });
+    press(true);
+    expect(pad.fresh).toBeUndefined();
+    press(false);
+    press(true);
+    expect(pad.fresh).toBe(0);
+  });
+
+  it('knows which stick is being pushed, also when something else never rests in the middle', () => {
+    const pad = new Pad(0, 'Unusual', false);
+    const read = (...axes: number[]) => pad.read({ axes, buttons: [] });
+    // Two triggers that are axes: they rest at one end.
+    read(0, 0, -1, 0, 0, -1);
+    expect(pad.hasMoved).toBe(true); // this is the first time that anybody sees them
+    read(0.05, 0, -1, 0, 0, -1);
+    expect(pad.hasMoved).toBe(false);
+    pad.settle();
+    expect(pad.leaning).toBe(null);
+    read(0, 0, -1, 0.9, 0.1, -1);
+    expect([pad.leaning, pad.hasMoved]).toEqual([3, true]);
+    read(0, 0, -1, 0.1, -0.8, -1);
+    expect(pad.leaning).toBe(~4);
+    read(0, 0, 1, 0, 0, -1);
+    expect(pad.leaning).toBe(2);
+    // Such a thing does not keep a menu waiting for ever either.
+    const throttle = (pressed: boolean) => pad.read({ axes: [-1, 0], buttons: [{ pressed, touched: pressed, value: Number(pressed) }] });
+    throttle(false);
+    pad.letGo();
+    throttle(false);
+    throttle(true);
+    expect(pad.fresh).toBe(0);
+  });
+
+  it('does what its settings say', () => {
+    const map = withButton(DEFAULT_PAD, 'fire', 0, 5);
+    expect([map.buttons.fire, map.buttons.nextWeapon]).toEqual([[5, 0], [7]]); // the two swap
+    expect(withButton(map, 'fire', 1, 5).buttons.fire).toEqual([0, 5]);
+    expect(withButton(DEFAULT_PAD, 'take', 1, 11).buttons.take).toEqual([2, 11]);
+    expect(withButton(DEFAULT_PAD, 'take', 1, 0).buttons).toMatchObject({ take: [2, 0], fire: [7] });
+    expect(withButton(DEFAULT_PAD, 'take', 0, 2)).toEqual(DEFAULT_PAD);
+    const hold = new Hold();
+    hold.map = { ...map, walk: [2, ~3], aim: [0, 1] };
+    hold.down.set(5, 1);
+    hold.axes = [0, 1, 0, 1];
+    expect(hold.next()).toBe(UP | btnLook(DOWN) | BTN_STEP | BTN_FIRE);
+  });
+
+  it('is called what is printed on it', () => {
+    const name = (id: string, isStandard = true) => ({ id, isStandard });
+    const xbox = name('Xbox 360 Controller (XInput STANDARD GAMEPAD)');
+    const names = ['Xbox Wireless Controller (STANDARD GAMEPAD Vendor: 045e Product: 0b13)', 'DualSense Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 0ce6)', 'Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 09cc)', 'Pro Controller (STANDARD GAMEPAD Vendor: 057e Product: 2009)', 'Something (STANDARD GAMEPAD)', '045e-02e0-Xbox Wireless Controller', 'DualShock 4 Wireless Controller Extended Gamepad'];
+    expect(names.map((id) => buttonName(name(id), 7))).toEqual(['RT', 'R2', 'R2', 'ZR', 'RT', 'RT', 'R2']);
+    expect(names.map((id) => buttonName(name(id), 0))).toEqual(['A', 'Cross', 'Cross', 'B', 'A', 'A', 'Cross']);
+    expect(names.map((id) => padName(name(id)))).toEqual(['Xbox Wireless Controller', 'DualSense Wireless Controller', 'Wireless Controller', 'Pro Controller', 'Something', 'Xbox Wireless Controller', 'DualShock 4 Wireless Controller']);
+    const two = [new Pad(0, xbox.id, true), new Pad(1, 'DualSense', true), new Pad(3, 'Xbox 360 Controller', true)];
+    expect(two.map((pad) => padLabel(pad, two))).toEqual(['Xbox 360 Controller 1', 'DualSense', 'Xbox 360 Controller 2']);
+    expect([buttonName(name('USB Joystick', false), 3), buttonName(xbox, undefined), buttonName(undefined, 9), padName(name(' ()'))]).toEqual(['Button 4', 'None', 'Start', 'Controller']);
+    expect([stickName(xbox, [0, 1]), stickName(xbox, [2, 3]), stickName(xbox, [2, ~3]), stickName(name('x', false), [0, 1])]).toEqual(['Left stick', 'Right stick', 'Axes 3 and 4', 'Axes 1 and 2']);
+  });
+});
+
+describe('all controllers of a computer', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('come and go, and keep their number', () => {
+    const list: unknown[] = [null, null, null, null];
+    vi.stubGlobal('navigator', { getGamepads: () => list });
+    const plugIn = (index: number, id: string) => (list[index] = { index, id, connected: true, mapping: 'standard', axes: [0, 0, 0, 0], buttons: [] });
+    const pads = new Pads();
+    pads.read(0);
+    expect(pads.all).toEqual([]);
+    plugIn(0, 'A');
+    plugIn(2, 'C');
+    pads.read(1); // only just asked
+    expect(pads.all).toEqual([]);
+    pads.read(10);
+    expect(pads.all.map((pad) => [pad.index, pad.id])).toEqual([[0, 'A'], [2, 'C']]);
+    const before = pads.at(2);
+    list[0] = null;
+    pads.read(20);
+    expect([pads.at(0), pads.at(2) === before, pads.at(null), pads.at(undefined)]).toEqual([undefined, true, undefined, undefined]);
+    plugIn(2, 'another one');
+    pads.read(30);
+    expect(pads.at(2)).not.toBe(before);
+  });
+
+  it('are none in a browser without them, or on a page that is not allowed to ask', () => {
+    for (const getGamepads of [undefined, () => { throw new Error('SecurityError'); }]) {
+      vi.stubGlobal('navigator', { getGamepads });
+      const pads = new Pads();
+      pads.read(10);
+      expect(pads.all).toEqual([]);
+    }
+  });
+});
+
+describe('who plays with what', () => {
+  const isThere = () => true;
+
+  it('somebody alone has the keyboard and a controller, until a second player gets one of the two', () => {
+    const hands = new Hands();
+    hands.follow([11]);
+    expect([hands.list, atKeyboard(hands.list)]).toEqual([[null], [0]]);
+    expect(hands.pickUp(0, isThere)).toBe(0);
+    expect([hands.list, atKeyboard(hands.list)]).toEqual([[0], [0]]);
+    // "Add player": whoever has just used the mouse for that keeps it.
+    hands.follow([11, 12]);
+    expect([hands.list, atKeyboard(hands.list)]).toEqual([[null, 0], [0]]);
+    // And everybody after that is at the keyboard.
+    hands.follow([11, 12, 13]);
+    expect([hands.list, atKeyboard(hands.list)]).toEqual([[null, 0, null], [0, 2]]);
+  });
+
+  it('a controller nobody has goes to the last one at the keyboard, or asks for another player', () => {
+    const hands = new Hands();
+    hands.follow([1, 2, 3]);
+    expect([hands.pickUp(4, isThere), hands.pickUp(5, isThere)]).toEqual([2, 1]);
+    expect(hands.list).toEqual([null, 5, 4]);
+    expect(hands.pickUp(6, isThere)).toBe(0);
+    expect([hands.pickUp(7, isThere), hands.list]).toEqual([null, [6, 5, 4]]);
+    expect(hands.follow([1, 2, 3, 9])).toBe(3);
+    expect([hands.list, atKeyboard(hands.list)]).toEqual([[6, 5, 4, 7], []]);
+    expect(hands.follow([1, 2, 3, 9])).toBe(null); // nobody new
+  });
+
+  it('in the middle of a round nobody loses the keyboard to it, if they have that to themselves', () => {
+    const hands = new Hands();
+    hands.follow([1, 2]);
+    // Two of them share the keyboard: one of the two takes the controller.
+    expect([hands.pickUp(0, isThere, { isPlaying: true }), hands.list]).toEqual([1, [null, 0]]);
+    // Another one is for somebody new.
+    expect([hands.pickUp(1, isThere, { isPlaying: true }), hands.list]).toEqual([null, [null, 0]]);
+    expect([hands.follow([1, 2, 3]), hands.list]).toEqual([2, [null, 0, 1]]);
+    // Unless somebody has lost theirs.
+    expect([hands.pickUp(2, (pad) => pad !== 0, { isPlaying: true }), hands.list]).toEqual([1, [null, 2, 1]]);
+    // Alone it is always for them.
+    const alone = new Hands();
+    alone.follow([1]);
+    expect([alone.pickUp(0, isThere, { isPlaying: true }), alone.list]).toEqual([0, [0]]);
+    // And a second one for somebody else. Whoever plays with the keys by then goes on with them.
+    expect(alone.pickUp(1, isThere, { isPlaying: true })).toBe(null);
+    alone.keepKeyboard();
+    alone.follow([1, 2]);
+    expect([alone.list, atKeyboard(alone.list)]).toEqual([[null, 1], [0]]);
+  });
+
+  it('on a screen without players the first one is for a new player as well', () => {
+    const hands = new Hands();
+    hands.follow([]);
+    expect(hands.pickUp(3, isThere)).toBe(null);
+    expect([hands.follow([7]), hands.list]).toEqual([0, [3]]);
+  });
+
+  it('people take what they have with them when somebody leaves', () => {
+    const hands = new Hands();
+    hands.follow([1, 2, 3]);
+    hands.pickUp(0, isThere);
+    hands.follow([1, 3]);
+    expect(hands.list).toEqual([null, 0]);
+    hands.follow([3]);
+    expect(hands.list).toEqual([0]);
+    hands.follow([]);
+    expect([hands.list, atKeyboard(hands.list)]).toEqual([[], []]);
+    // In the next room they go on with it.
+    hands.follow([20]);
+    expect(hands.list).toEqual([0]);
+  });
+
+  it('whoever has lost a controller is the first to get another one', () => {
+    const hands = new Hands();
+    hands.follow([1, 2, 3]);
+    hands.pickUp(0, isThere);
+    hands.pickUp(1, isThere);
+    expect(hands.list).toEqual([null, 1, 0]);
+    expect(hands.pickUp(2, (pad) => pad !== 1)).toBe(1);
+    expect(hands.list).toEqual([null, 2, 0]);
+    // Or they go on with the keyboard.
+    hands.putDown([0, 7]);
+    expect(hands.list).toEqual([null, 2, null]);
+    hands.follow([]);
+    hands.putDown([2]);
+    hands.follow([5]);
+    expect(hands.list).toEqual([null]);
+  });
+
+  it('can be changed: the next thing for this player, and whoever had it gets the other one', () => {
+    const hands = new Hands();
+    hands.follow([1, 2]);
+    hands.pickUp(3, isThere);
+    expect(hands.list).toEqual([null, 3]);
+    hands.change(0, [3]);
+    expect(hands.list).toEqual([3, null]);
+    hands.change(0, [3]);
+    expect(hands.list).toEqual([null, null]);
+    hands.change(1, [3, 4]);
+    hands.change(0, [3, 4]);
+    expect(hands.list).toEqual([3, null]);
+    hands.change(0, [3, 4]);
+    expect(hands.list).toEqual([4, null]);
+  });
+});
+
+describe('a controller that somebody has chosen in the settings', () => {
+  const isThere = () => true;
+  const pad = (index: number, id = 'Xbox', isStandard = true) => ({ index, id, isStandard });
+  const chosen = (nth: number, id = 'Xbox'): ChosenPad => ({ id, isStandard: true, nth });
+
+  it('is found again by its name, and by its number if there are several of them', () => {
+    const all = [pad(0), pad(1, 'DualSense'), pad(2)];
+    expect(all.map((one) => describePad(one, all))).toEqual([chosen(0), chosen(0, 'DualSense'), chosen(1)]);
+    const find = (list: Parameters<typeof findWishes>[0], pads = all, before: Parameters<typeof findWishes>[2] = [], hands: (number | null)[] = []) => findWishes(list, pads, before, hands);
+    expect(find([chosen(1), 'keyboard', null, chosen(0, 'DualSense')])).toEqual([2, null, undefined, 1]);
+    // Never the same one for two of them, and one that is not there is not there.
+    expect(find([chosen(0), chosen(1), chosen(0, 'Pro Controller')])).toEqual([0, 2, undefined]);
+    expect(find([chosen(0)], [pad(0, 'Xbox', false)])).toEqual([undefined]);
+    // With just one of the two, whoever had that number gets it, and otherwise any of them will do.
+    expect(find([chosen(1), chosen(0)], [pad(4)])).toEqual([undefined, 4]);
+    expect(find([chosen(1)], [pad(4)])).toEqual([4]);
+    expect(find([null, chosen(1)], [pad(4)], [], [4, null])).toEqual([undefined, undefined]); // somebody plays with it
+  });
+
+  it('stays with them when another one of the same kind comes or goes', () => {
+    const both = [chosen(0), chosen(1)];
+    let wishes = findWishes(both, [pad(0), pad(1)], [], [null, null]);
+    expect(wishes).toEqual([0, 1]);
+    wishes = findWishes(both, [pad(1)], wishes, [0, 1]);
+    expect(wishes).toEqual([undefined, 1]);
+    wishes = findWishes(both, [pad(0), pad(1)], wishes, [0, 1]);
+    expect(wishes).toEqual([0, 1]);
+    // Something else in the same place is not the same one.
+    expect(findWishes(both, [pad(0, 'DualSense'), pad(1)], wishes, [0, 1])).toEqual([undefined, 1]);
+  });
+
+  it('goes to them by itself as soon as it turns up, but does not take another one out of their hands', () => {
+    const hands = new Hands();
+    hands.follow([1, 2, 3]);
+    expect(hands.wish([undefined, undefined, undefined], isThere)).toEqual([]);
+    expect(hands.wish([undefined, 5, undefined], isThere)).toEqual([1]);
+    expect(hands.list).toEqual([null, 5, null]);
+    expect(hands.wish([undefined, 5, undefined], isThere)).toEqual([]); // that is no news
+    hands.change(1, [5]); // a click on the sign in the lobby counts too
+    expect([hands.wish([undefined, 5, undefined], isThere), hands.list]).toEqual([[], [null, null, null]]);
+    hands.pickUp(7, isThere);
+    expect(hands.list).toEqual([null, null, 7]);
+    expect([hands.wish([undefined, 5, 6], isThere), hands.list]).toEqual([[], [null, null, 7]]);
+    // Whoever has lost theirs gets it, like whoever has none.
+    expect([hands.wish([8, 5, 9], (index) => index !== 7), hands.list]).toEqual([[0, 2], [8, null, 9]]);
+    // Not what somebody else is playing with.
+    expect([hands.wish([8, 9, undefined], isThere), hands.list]).toEqual([[], [8, null, 9]]);
+  });
+
+  it('is there for a new player, whoever had it until then', () => {
+    const hands = new Hands();
+    hands.wish([undefined, 4], isThere);
+    hands.follow([1]);
+    expect(hands.list).toEqual([null]);
+    // It is not for whoever is alone here, but for a second player.
+    expect([hands.pickUp(4, isThere), hands.follow([1, 2]), hands.list]).toEqual([null, 1, [null, 4]]);
+    // In the next room they do not get it either, just because it was used last.
+    hands.follow([]);
+    hands.follow([3]);
+    expect(hands.list).toEqual([null]);
+    // Unless there is no space for anybody else.
+    expect([hands.pickUp(4, isThere, { canJoin: false }), hands.list]).toEqual([0, [4]]);
+    hands.follow([3, 5]); // "Add player"
+    expect(hands.list).toEqual([null, 4]);
+    // Somebody who wants the keyboard gets that, and the other one keeps what they have.
+    const other = new Hands();
+    other.wish([undefined, null], isThere);
+    other.follow([1]);
+    other.pickUp(0, isThere);
+    other.follow([1, 2]);
+    expect(other.list).toEqual([0, null]);
+  });
+
+  it('goes to the right player, in whatever order they press a button', () => {
+    const wishes = [0, 1, 2, 3];
+    const orders = [[1, 2, 3], [3, 2, 1], [2, 3, 1], [3, 1, 2]];
+    for (const order of orders) {
+      const hands = new Hands();
+      hands.wish(wishes, isThere);
+      const seats = [100];
+      hands.follow([...seats]);
+      for (const index of order) {
+        if (hands.pickUp(index, isThere) !== null) continue;
+        seats.push(100 + seats.length);
+        hands.follow([...seats]);
+      }
+      expect(hands.list, order.join()).toEqual([0, 1, 2, 3]);
+    }
+    // Somebody at the keyboard gets the one that they have chosen when it is not needed any more.
+    const freed = new Hands();
+    freed.wish(wishes, isThere);
+    freed.follow([1, 2, 3]);
+    freed.choose(1, 2);
+    freed.choose(2, null);
+    expect([freed.list, freed.pickUp(1, isThere), freed.list]).toEqual([[0, 2, null], 1, [0, 1, 2]]);
+    // Not in the middle of a round: then everybody goes on with what they have.
+    const hands = new Hands();
+    hands.wish(wishes, isThere);
+    hands.follow([1]);
+    hands.pickUp(2, isThere, { isPlaying: true });
+    hands.follow([1, 2]);
+    expect(hands.list).toEqual([0, 2]);
+    expect([hands.pickUp(1, isThere, { isPlaying: true }), hands.follow([1, 2, 3]), hands.list]).toEqual([null, 2, [0, 2, 1]]);
+    // And with four players here nobody can move up.
+    const full = new Hands();
+    full.wish([0, 1, undefined, undefined], isThere);
+    full.follow([1, 2, 3, 4]);
+    for (const [player, index] of [[1, 5], [2, 6], [3, 7]]) full.choose(player, index);
+    expect([full.pickUp(1, isThere, { canJoin: false }), full.list]).toEqual([1, [0, 1, 6, 7]]);
+  });
+
+  it('never goes to somebody who only wants the keyboard', () => {
+    const hands = new Hands();
+    hands.wish([null], isThere);
+    hands.follow([1]);
+    expect([hands.pickUp(0, isThere), hands.list]).toEqual([null, [null]]);
+    expect([hands.follow([1, 2]), hands.list]).toEqual([1, [null, 0]]);
+    // The next one goes to somebody else at the keyboard, if there is anybody.
+    hands.follow([1, 2, 3]);
+    expect([hands.pickUp(1, isThere), hands.list]).toEqual([2, [null, 0, 1]]);
+    // Two at the keyboard, and one of them takes a controller in the middle of a round.
+    const pair = new Hands();
+    pair.wish([null], isThere);
+    pair.follow([1, 2]);
+    expect([pair.pickUp(0, isThere, { isPlaying: true }), pair.list]).toEqual([1, [null, 0]]);
+  });
+
+  it('counts at once, and whoever had it gets what the other one had', () => {
+    const hands = new Hands();
+    hands.follow([1, 2]);
+    hands.pickUp(0, isThere);
+    hands.pickUp(1, isThere);
+    expect(hands.list).toEqual([1, 0]);
+    hands.choose(0, 0);
+    expect(hands.list).toEqual([0, 1]);
+    hands.choose(1, null);
+    expect(hands.list).toEqual([0, null]);
+    // For somebody who is not here yet it is put aside.
+    hands.choose(2, 0);
+    expect(hands.list).toEqual([null, null]);
+    // Alone with a controller that they have chosen, nobody takes it away for a second player.
+    const alone = new Hands();
+    alone.wish([4], isThere);
+    alone.follow([1]);
+    alone.keepKeyboard();
+    alone.follow([1, 2]);
+    expect(alone.list).toEqual([4, null]);
+  });
+
+  it('has buttons of its own for every player, by its kind', () => {
+    const before = settings.get();
+    const xbox = pad(0);
+    const odd = pad(1, 'USB Joystick', false);
+    changePadMap(1, xbox, withButton(DEFAULT_PAD, 'fire', 0, 5));
+    changePadMap(1, odd, withButton(DEFAULT_PAD, 'fire', 0, 1));
+    changePads(1, { aim: 2 });
+    expect([0, 1, 2, 3].map((player) => padMapOf(player, xbox).buttons.fire[0])).toEqual([7, 5, 7, 7]);
+    expect([padMapOf(1, odd).buttons.fire[0], padMapOf(0, odd), padMapOf(1).buttons.fire[0]]).toEqual([1, DEFAULT_PAD, 5]);
+    expect(settings.get().pads.map(({ aim }) => aim)).toEqual([1, 2, 1, 1]);
+    settings.update(before);
+  });
+});
+
+describe('two things to play with at the same time', () => {
+  it('add up, and where both say something the first one counts', () => {
+    const keys = BTN_FREE | UP | btnElse(LEFT) | btnLook(LEFT) | btnTile(77) | BTN_NEXT | BTN_FIRE;
+    expect(mergeInput(BTN_FREE, keys)).toBe(keys);
+    expect(mergeInput(keys, 0)).toBe(keys);
+    const pad = BTN_FREE | RIGHT | BTN_SECOND;
+    expect(mergeInput(pad, keys)).toBe(BTN_FREE | RIGHT | btnLook(LEFT) | btnTile(77) | BTN_NEXT | BTN_FIRE | BTN_SECOND);
+    const aiming = BTN_FREE | btnLook(DOWN) | BTN_STEP | BTN_PREV | BTN_TAKE;
+    expect(mergeInput(aiming, keys)).toBe(BTN_FREE | UP | btnElse(LEFT) | btnLook(DOWN) | BTN_STEP | BTN_PREV | BTN_TAKE | BTN_FIRE);
+  });
+});
+
+// --- Keys, settings and sounds -------------------------------------------------------------------
+
+const [p1, p2, , p4] = DEFAULT_CONTROLS.players;
+
+/** One tick for the first of several players, without what is only for a crosshair. */
+const first = (k: Keyboard, weapons?: string[][]) => k.sample(0, p1, 1, weapons) & ~BTN_STEP;
+
+describe('keyboard', () => {
+  it('the direction pressed last wins, and the older one comes back', () => {
+    const k = new Keyboard();
+    k.down('KeyW');
+    expect(first(k)).toBe(UP);
+    k.down('KeyD');
+    expect(first(k)).toBe(RIGHT);
+    k.up('KeyD');
+    expect(first(k)).toBe(UP);
+    k.up('KeyW');
+    expect(first(k)).toBe(0);
+  });
+
+  it('counts a tap that was over before the game looked', () => {
+    const k = new Keyboard();
+    k.down('KeyA');
+    k.up('KeyA');
+    expect(first(k)).toBe(LEFT);
+    expect(first(k)).toBe(0);
+  });
+
+  it('fires once per press, however long the key is held', () => {
+    const k = new Keyboard();
+    for (const code of ['Space', 'KeyE', 'KeyR']) k.down(code);
+    expect(first(k)).toBe(BTN_FIRE | BTN_TAKE | BTN_NEXT);
+    expect(first(k)).toBe(0);
+    k.up('Space');
+    k.down('Space');
+    expect(first(k)).toBe(BTN_FIRE);
+  });
+
+  it('goes straight to a weapon, one change per tick, and fires with it', () => {
+    const k = new Keyboard();
+    const weapons = DEFAULT_CONTROLS.weapons.map((key) => [key]);
+    for (const code of ['Digit3', 'Space', 'KeyR', 'Digit6']) k.down(code);
+    expect(first(k, weapons)).toBe(BTN_FIRE | BTN_NEXT);
+    expect(first(k, weapons)).toBe(btnWeapon(2));
+    expect(first(k, weapons)).toBe(btnWeapon(5));
+    expect(first(k, weapons)).toBe(0);
+    k.tap('Digit1');
+    expect(first(k)).toBe(0); // another player's turn: the press is not theirs
+    expect(first(k, weapons)).toBe(btnWeapon(0));
+    expect(btnWeapon(9) | BTN_FIRE | 7).toBeLessThan(256); // still fits in a byte
+  });
+
+  it('works for four players at once, number pad included', () => {
+    const k = new Keyboard();
+    for (const code of ['KeyS', 'ArrowUp', 'KeyJ', 'Numpad6', 'Numpad0', 'KeyY']) k.down(code);
+    expect(DEFAULT_CONTROLS.players.map((keys, nth) => k.sample(nth, keys) & ~BTN_STEP)).toEqual([DOWN, UP, LEFT | BTN_PREV, RIGHT | BTN_FIRE]);
+    expect(p4.up).toBe('Numpad8');
+  });
+
+  it('everybody has their own keys for secondary fire and for taking things, once per press', () => {
+    const k = new Keyboard();
+    const all = () => DEFAULT_CONTROLS.players.map((keys, nth) => k.sample(nth, keys) & ~BTN_STEP);
+    for (const [btn, codes] of [[BTN_SECOND, ['KeyF', 'Slash', 'KeyH', 'NumpadDecimal']], [BTN_TAKE, ['KeyE', 'Quote', 'KeyN', 'NumpadAdd']]] as const) {
+      codes.forEach((code, player) => {
+        k.down(code);
+        expect(all()).toEqual([0, 1, 2, 3].map((i) => (i === player ? btn : 0)));
+        expect(all()).toEqual([0, 0, 0, 0]);
+      });
+    }
+  });
+
+  it('moves the crosshair of each player with the keys that they walk with: one tile at once, and on and on', () => {
+    const k = new Keyboard();
+    const steps = (ticks: number, speed?: number, nth = 0) =>
+      Array.from({ length: ticks }, () => (k.sample(nth, DEFAULT_CONTROLS.players[nth], speed) & BTN_STEP ? 1 : 0)).join('');
+    k.down('KeyD');
+    expect(steps(16)).toBe('1000010000100001');
+    k.down('KeyW'); // another way: at once
+    expect(steps(6)).toBe('100001');
+    k.up('KeyW');
+    k.up('KeyD');
+    expect(steps(3)).toBe('000');
+    k.down('KeyD');
+    k.up('KeyD'); // over before the game looked
+    expect(steps(3)).toBe('100');
+    // Everybody in their own time.
+    k.down('KeyD');
+    expect(steps(3)).toBe('100');
+    k.down('ArrowLeft');
+    expect([steps(6, 1, 1), steps(3)]).toEqual(['100001', '001']);
+    // Faster, but the first step is still just one tile for whoever only taps. Slower.
+    k.clear();
+    k.down('KeyA');
+    expect(steps(15, 3)).toBe('100001010110101');
+    k.up('KeyA');
+    k.down('KeyA');
+    expect(steps(31, 0.5).split('').flatMap((n, tick) => (n === '1' ? [tick] : []))).toEqual([0, 10, 20, 30]);
+  });
+
+  describe('for someone alone at it', () => {
+    const start = (speed = 1, isFriendly = false) => {
+      const k = new Keyboard();
+      const next = () => {
+        const btn = k.sampleFreeLook(p1, p2, speed, DEFAULT_CONTROLS.weapons.map((key) => [key]), isFriendly);
+        expect(btn & BTN_FREE).toBe(BTN_FREE); // every single time
+        return btn & ~BTN_FREE;
+      };
+      return { k, next };
+    };
+    const looksAt = (btn: number) => (btn >> 8) & 7;
+
+    it('holds the walk button with either of the two keys for it, on its own or with everything else', () => {
+      const { k, next } = start();
+      for (const key of [p1.pace, p2.pace]) {
+        expect(key).toMatch(/^Shift/);
+        k.down(key);
+        expect([next(), next()]).toEqual([BTN_PACE, BTN_PACE]);
+        k.down('KeyD');
+        k.down('Space');
+        expect([next(), next()]).toEqual([BTN_PACE | RIGHT | BTN_FIRE, BTN_PACE | RIGHT]);
+        k.up(key);
+        k.up('Space');
+        expect(next()).toBe(RIGHT);
+        k.up('KeyD');
+        expect(next()).toBe(0);
+      }
+      // With several at the keyboard everybody has a key of their own for it.
+      const shared = new Keyboard();
+      shared.down(p2.pace);
+      expect([shared.sample(0, p1), shared.sample(1, p2)]).toEqual([0, BTN_PACE]);
+    });
+
+    describe('keyboard friendly', () => {
+      const LOOK = 7 << 8;
+      const looks = (btn: number) => btn & LOOK;
+
+      it('looks where you walk as long as the mouse lies still, and only then', () => {
+        const { k, next } = start(1, true);
+        k.down('KeyD');
+        expect([next(), next()]).toEqual([RIGHT | BTN_LOOK_AHEAD, RIGHT | BTN_LOOK_AHEAD]); // from the first moment
+        k.down('KeyW');
+        expect(next()).toBe(UP | btnElse(RIGHT) | BTN_LOOK_AHEAD);
+        k.point(LEFT, 77);
+        const after = Array.from({ length: 30 }, next);
+        expect(after[0]).toBe(UP | btnElse(RIGHT) | btnLook(LEFT) | btnTile(77));
+        // About a third of a second after it has stopped.
+        const until = after.findIndex((btn) => looks(btn) === BTN_LOOK_AHEAD);
+        expect(until).toBe(18);
+        expect(after.slice(0, until).every((btn) => looks(btn) === btnLook(LEFT))).toBe(true);
+        expect(after.slice(until).every((btn) => btn === (UP | btnElse(RIGHT) | BTN_LOOK_AHEAD))).toBe(true);
+        expect(k.followsMouse).toBe(false);
+        // Whoever stands still goes on looking there.
+        k.up('KeyD');
+        k.up('KeyW');
+        expect([next(), next()]).toEqual([0, 0]);
+      });
+
+      it('looks at the mouse while it moves or clicks, but not when the hand on it only trembles', () => {
+        const { k, next } = start(1, true);
+        k.down('KeyD');
+        k.point(UP, 5);
+        for (let n = 0; n < 100; n++) {
+          if (n % 10 === 0) k.point(UP, 5);
+          expect(looks(next())).toBe(btnLook(UP));
+        }
+        for (let n = 0; n < 40; n++) {
+          k.point(UP, 5, true);
+          expect(looks(next())).toBe(n < 18 - 10 ? btnLook(UP) : BTN_LOOK_AHEAD);
+        }
+        // Every click goes where the mouse is, and for a moment they look there.
+        k.point(DOWN, 9);
+        k.shoot(9);
+        expect(next()).toBe(RIGHT | btnLook(DOWN) | btnTile(9) | BTN_FIRE);
+        expect(looks(next())).toBe(btnLook(DOWN));
+        for (let n = 0; n < 20; n++) next();
+        expect(next()).toBe(RIGHT | BTN_LOOK_AHEAD);
+      });
+
+      it('leaves the look keys alone, and the mouse of somebody who stands still', () => {
+        const { k, next } = start(1, true);
+        k.down('KeyD');
+        k.down('ArrowUp');
+        expect([looks(next()), looks(next())]).toEqual([btnLook(UP), btnLook(UP)]);
+        k.up('ArrowUp');
+        expect(looks(next())).toBe(BTN_LOOK_AHEAD);
+        k.up('KeyD');
+        k.point(LEFT, 3);
+        for (let n = 0; n < 60; n++) expect(next()).toBe(btnLook(LEFT) | btnTile(3));
+        k.turn(DOWN); // they were dragged past it, for example
+        expect(next()).toBe(btnLook(DOWN) | btnTile(3));
+        k.down('KeyA');
+        expect(next()).toBe(LEFT | BTN_LOOK_AHEAD);
+      });
+
+      it('is only for those who want it', () => {
+        const { k, next } = start();
+        k.down('KeyD');
+        for (let n = 0; n < 40; n++) expect(next()).toBe(RIGHT);
+        k.point(UP, 5);
+        for (let n = 0; n < 40; n++) expect(next()).toBe(RIGHT | btnLook(UP) | btnTile(5));
+      });
+    });
+
+    it('walks with WASD, looks with the arrows, and both sets of the other keys work', () => {
+      const { k, next } = start();
+      for (const code of ['KeyD', 'ArrowUp', 'Enter', 'KeyR']) k.down(code);
+      expect(next()).toBe(RIGHT | btnLook(UP) | BTN_STEP | BTN_FIRE | BTN_NEXT);
+      expect(next()).toBe(RIGHT | btnLook(UP));
+      for (const code of ['Space', 'Comma', 'Digit3']) k.down(code);
+      expect(next()).toBe(RIGHT | btnLook(UP) | BTN_FIRE | BTN_PREV);
+      expect(next()).toBe(RIGHT | btnLook(UP) | btnWeapon(2));
+      expect(RIGHT | btnElse(4) | btnLook(4) | BTN_STEP | BTN_FREE | btnWeapon(9) | BTN_FIRE).toBeLessThan(65536); // fits in two bytes
+    });
+
+    it('passes on a second key held at the same time, unless it is the opposite one', () => {
+      const { k, next } = start();
+      k.down('KeyD');
+      k.down('KeyW');
+      expect(next()).toBe(UP | btnElse(RIGHT));
+      k.down('KeyS');
+      expect(next()).toBe(DOWN | btnElse(RIGHT));
+      k.up('KeyD');
+      expect(next()).toBe(DOWN);
+    });
+
+    it('moves a crosshair one tile per tap, and on and on while the key is held', () => {
+      const { k, next } = start();
+      const steps = (ticks: number) => Array.from({ length: ticks }, () => (next() & BTN_STEP ? 1 : 0)).join('');
+      k.down('ArrowRight');
+      expect(steps(8)).toBe('10000000');
+      k.up('ArrowRight');
+      expect(steps(4)).toBe('0000');
+      k.down('ArrowRight'); // again, quickly
+      expect(steps(25)).toBe('1000000000001000100010001');
+      k.down('ArrowUp'); // another way: at once
+      expect(steps(3)).toBe('100');
+      k.up('ArrowUp');
+      k.up('ArrowRight');
+      k.down('ArrowLeft');
+      k.up('ArrowLeft'); // over before the game looked
+      expect(steps(3)).toBe('100');
+    });
+
+    it('moves a crosshair both ways when two look keys are down, each in its own time', () => {
+      const { k, next } = start();
+      /** Where a crosshair gets to in some ticks, sideways and down. */
+      const travel = (ticks: number) => {
+        let [x, y] = [0, 0];
+        for (let t = 0; t < ticks; t++) {
+          const btn = next();
+          for (const d of [btn & BTN_STEP ? looksAt(btn) : 0, (btn >>> 26) & 7]) {
+            x += DX[d];
+            y += DY[d];
+          }
+        }
+        return [x, y];
+      };
+      for (const code of ['ArrowLeft', 'ArrowDown']) {
+        k.down(code);
+        k.up(code);
+      }
+      expect(travel(3)).toEqual([-1, 1]); // two taps in the same moment: neither gets lost
+      k.down('ArrowLeft');
+      expect(travel(4)).toEqual([-1, 0]);
+      k.down('ArrowDown'); // the second one before the first is let go: one tile each
+      expect(travel(3)).toEqual([0, 1]);
+      k.up('ArrowLeft');
+      k.up('ArrowDown');
+      expect(travel(30)).toEqual([0, 0]);
+      k.down('ArrowRight');
+      k.down('ArrowUp');
+      const [x, y] = travel(72);
+      expect([x, y]).toEqual([16, -16]);
+      k.down('ArrowLeft'); // the opposite of a key that is still down: the newer one counts
+      expect(travel(1)[0]).toBe(-1);
+    });
+
+    it('moves a crosshair as fast as they like, and a tap is always one tile', () => {
+      const tilesIn = (speed: number, ticks: number) => {
+        const { k, next } = start(speed);
+        k.down('ArrowRight');
+        return Array.from({ length: ticks }, () => Number((next() & BTN_STEP) !== 0)).reduce((a, b) => a + b, 0);
+      };
+      for (const speed of [0.25, 0.5, 1, 1.5, 2, 3]) {
+        expect(tilesIn(speed, 7), `a tap at ${speed}`).toBe(1);
+        // After the first moment: 15 tiles per second is the usual speed.
+        expect((tilesIn(speed, 300) - tilesIn(speed, 60)) / 4, `${speed}`).toBeCloseTo(15 * speed, -0.5);
+      }
+      expect([0.25, 1, 3].map((speed) => tilesIn(speed, 60))).toEqual([4, 13, 40]);
+    });
+
+    it('tells where the mouse is for as long as it is used to aim, and never loses a click', () => {
+      const { k, next } = start();
+      expect(k.followsMouse).toBe(false);
+      k.point(0, 7);
+      k.point(0, 8);
+      expect([next(), next(), next()]).toEqual([btnTile(8), btnTile(8), btnTile(8)]);
+      k.point(LEFT, 9);
+      k.shoot(9);
+      k.point(LEFT, 10); // already moving on
+      expect(next()).toBe(btnTile(9) | btnLook(LEFT) | BTN_FIRE);
+      expect(next()).toBe(btnTile(10) | btnLook(LEFT));
+      k.point(UP, null); // beside the board
+      expect(next()).toBe(btnLook(UP));
+      k.shoot(null);
+      expect(next()).toBe(btnLook(UP) | BTN_FIRE);
+      expect(k.followsMouse).toBe(true);
+      k.shoot(3);
+      k.clear();
+      expect([next(), k.followsMouse]).toEqual([0, false]);
+      k.shoot(3); // a finger
+      expect([next(), next(), k.followsMouse]).toEqual([btnTile(3) | BTN_FIRE, 0, false]);
+    });
+
+    it('looks towards the mouse for as long as the look keys are not used', () => {
+      const { k, next } = start();
+      k.turn(UP);
+      expect(next()).toBe(0); // nobody has touched the mouse yet
+      k.point(LEFT, null);
+      k.down('KeyD');
+      expect(next()).toBe(RIGHT | btnLook(LEFT));
+      k.turn(UP); // walked past it
+      k.turn(0); // right on top of it: no change
+      expect(Array.from({ length: 1000 }, next).every((btn) => btn === (RIGHT | btnLook(UP)))).toBe(true);
+      k.clear(); // the window lost focus
+      expect(next()).toBe(0);
+    });
+
+    it('whatever was used last counts, the look keys or the mouse', () => {
+      const { k, next } = start();
+      k.point(LEFT, 5);
+      expect(next()).toBe(btnLook(LEFT) | btnTile(5));
+      k.down('ArrowUp');
+      expect(next()).toBe(btnLook(UP) | BTN_STEP);
+      k.up('ArrowUp');
+      k.turn(LEFT); // a mouse that lies still does not count
+      expect([next(), k.followsMouse]).toEqual([0, false]);
+      k.point(LEFT, 6);
+      expect(next()).toBe(btnLook(LEFT) | btnTile(6));
+    });
+
+    it('secondary fire: both keys, or a right click, which does not count after a pause', () => {
+      const { k, next } = start();
+      for (const code of ['KeyF', 'Slash']) {
+        k.down(code);
+        expect([next(), next()]).toEqual([BTN_SECOND, 0]);
+      }
+      k.point(UP, 7);
+      k.shootSecond();
+      expect(next()).toBe(btnLook(UP) | btnTile(7) | BTN_SECOND);
+      expect(next()).toBe(btnLook(UP) | btnTile(7));
+      k.shootSecond();
+      k.flush();
+      expect(next()).toBe(btnLook(UP) | btnTile(7));
+    });
+
+    it('walking keys never say where to look', () => {
+      const { k, next } = start();
+      for (const code of ['KeyW', 'KeyA', 'KeyS', 'KeyD']) {
+        k.down(code);
+        expect(looksAt(next())).toBe(0);
+      }
+      k.down('ArrowLeft');
+      expect(looksAt(next())).toBe(LEFT);
+      k.up('ArrowLeft');
+      k.down('ArrowRight');
+      k.up('ArrowRight'); // over before the game looked
+      expect([looksAt(next()), looksAt(next())]).toEqual([RIGHT, 0]);
+    });
+  });
+
+  it('names keys in plain words', () => {
+    expect(['KeyW', 'Digit1', 'ArrowUp', 'Numpad8', 'Space', 'Comma'].map(keyName)).toEqual(['W', '1', 'Up', 'Num 8', 'Space', ',']);
+  });
+});
+
+describe('keyboard in bomb plant mode', () => {
+  const both = [p1, p2];
+  const EVERY = Math.PI / 4;
+
+  it('moves in eight directions, and aims in eight with the arrow keys', () => {
+    const k = new Keyboard();
+    const now = () => k.sampleSoldier(both, [], true);
+    expect(now()).toMatchObject({ move: null, look: null, fire: false, use: false, second: false, pace: false, change: 0 });
+    for (const [codes, n] of [[['KeyD'], 0], [['KeyD', 'KeyS'], 1], [['KeyS'], 2], [['KeyS', 'KeyA'], 3], [['KeyA'], 4], [['KeyA', 'KeyW'], -3], [['KeyW'], -2], [['KeyW', 'KeyD'], -1]] as const) {
+      codes.forEach((code) => k.down(code));
+      expect(now().move, codes.join()).toBeCloseTo(n * EVERY);
+      codes.forEach((code) => k.up(code));
+    }
+    k.down('KeyA');
+    k.down('KeyD'); // both at once: nowhere
+    expect(now().move).toBe(null);
+    k.clear();
+    k.down('ArrowUp');
+    k.down('ArrowLeft');
+    expect(now()).toMatchObject({ move: null, look: expect.closeTo(-3 * EVERY) });
+  });
+
+  it('holds fire and the interact key for as long as they are down, also a press that was over at once', () => {
+    const k = new Keyboard();
+    const now = () => k.sampleSoldier(both, [], true);
+    for (const code of ['Space', 'KeyE', 'ShiftLeft', 'KeyF']) k.down(code);
+    expect(now()).toMatchObject({ fire: true, use: true, pace: true, second: true });
+    expect(now()).toMatchObject({ fire: true, use: true, pace: true, second: false }); // satchels go off once per press
+    for (const code of ['Space', 'KeyE', 'ShiftLeft', 'KeyF']) k.up(code);
+    expect(now()).toMatchObject({ fire: false, use: false, pace: false });
+    k.tap('Enter');
+    k.tap('KeyE');
+    expect(now()).toMatchObject({ fire: true, use: true });
+    expect(now()).toMatchObject({ fire: false, use: false });
+  });
+
+  it('the mouse button fires until it is let go, but only for whoever has the mouse', () => {
+    const k = new Keyboard();
+    k.shoot(null);
+    expect([1, 2, 3].map(() => k.sampleSoldier(both, [], true).fire)).toEqual([true, true, true]);
+    k.stopShooting();
+    expect(k.sampleSoldier(both, [], true).fire).toBe(false);
+    k.shoot(null);
+    k.stopShooting(); // faster than a tick
+    expect([1, 2].map(() => k.sampleSoldier(both, [], true).fire)).toEqual([true, false]);
+    k.shoot(null);
+    expect(k.sampleSoldier([p2], [], false).fire).toBe(false);
+    k.clear(); // the window has lost the focus
+    expect(k.sampleSoldier(both, [], true).fire).toBe(false);
+  });
+
+  it('several at one keyboard each have their own keys', () => {
+    const k = new Keyboard();
+    for (const code of ['KeyW', 'ArrowRight', 'ArrowDown', 'Enter', 'Quote', 'Digit4']) k.down(code);
+    const weapons = DEFAULT_CONTROLS.weapons.map((key) => [key]);
+    expect(k.sampleSoldier([p1], weapons, false)).toMatchObject({ move: expect.closeTo(-2 * EVERY), look: null, fire: false, use: false, change: 6 });
+    expect(k.sampleSoldier([p2], [], false)).toMatchObject({ move: expect.closeTo(EVERY), look: null, fire: true, use: true, change: 0 });
+  });
+});
+
+describe('settings', () => {
+  it('swaps two actions instead of giving both the same key', () => {
+    rebind({ player: 0, action: 'action' }, 'Enter');
+    const { controls } = settings.get();
+    expect(keyAt(controls, { player: 0, action: 'action' })).toBe('Enter');
+    expect(keyAt(controls, { player: 1, action: 'action' })).toBe('Space');
+  });
+
+  it('can change weapon keys, also to and from other actions', () => {
+    rebind({ weapon: 0 }, 'KeyG');
+    rebind({ weapon: 1 }, 'KeyP');
+    const { controls } = settings.get();
+    expect(keyAt(controls, { weapon: 0 })).toBe('KeyG');
+    expect(keyAt(controls, { weapon: 1 })).toBe('KeyP');
+    expect(controls.pause).toBe('Digit2');
+  });
+
+  it('gives every action its own key from the start', () => {
+    const codes = allSlots(DEFAULT_CONTROLS).map((slot) => keyAt(DEFAULT_CONTROLS, slot)).filter(Boolean);
+    expect(new Set(codes).size).toBe(codes.length);
+    // Except for the 11th weapon and the two after it: there are only ten number keys.
+    expect(DEFAULT_CONTROLS.weapons.slice(-4)).toEqual(['Digit0', '', '', '']);
+    expect(DEFAULT_CONTROLS.weapons).toHaveLength(WEAPONS.length);
+  });
+
+  it('moves pause and sound off the number keys in settings saved by the first version', () => {
+    const { players } = DEFAULT_CONTROLS;
+    const old = { players, pause: 'Digit1', mute: 'Digit2' };
+    expect(readControls(old)).toEqual(DEFAULT_CONTROLS);
+    // Keys someone chose themselves stay, and win over the new weapon keys.
+    const own = [{ ...players[0], action: 'Digit5' }, ...players.slice(1)];
+    const read = readControls({ players: own, pause: 'KeyX', mute: 'Digit2' });
+    expect([read.players[0].action, read.pause, read.mute]).toEqual(['Digit5', 'KeyX', 'KeyM']);
+    expect(read.weapons).toEqual(['Digit1', 'Digit2', 'Digit3', 'Digit4', '', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0', '', '', '']);
+    expect(readControls({ pause: 5 } as never)).toEqual(DEFAULT_CONTROLS);
+  });
+
+  it('gives the 7th weapon and the ones after it their keys in settings from when there were only six, but never takes one away', () => {
+    const six = DEFAULT_CONTROLS.weapons.slice(0, 6);
+    expect(readControls({ ...DEFAULT_CONTROLS, weapons: six })).toEqual(DEFAULT_CONTROLS);
+    // Their own keys stay, and so does an 8 that already does something else.
+    const own = [...six.slice(0, 5), 'KeyT'];
+    const read = readControls({ ...DEFAULT_CONTROLS, weapons: own, mute: 'Digit8' });
+    expect([read.weapons, read.mute]).toEqual([[...own, 'Digit7', '', 'Digit9', 'Digit0', '', '', ''], 'Digit8']);
+    // Somebody who uses 7 for the first weapon keeps it there.
+    const seven = readControls({ ...DEFAULT_CONTROLS, weapons: ['Digit7', ...six.slice(1)] });
+    expect(seven.weapons).toEqual(['Digit7', ...six.slice(1), '', 'Digit8', 'Digit9', 'Digit0', '', '', '']);
+  });
+
+  it('gives secondary fire a key in settings from before there was any, but never takes one away', () => {
+    const { players, weapons: ten, pause, mute } = DEFAULT_CONTROLS;
+    const before = players.map(({ second, ...keys }) => keys);
+    // As version 5 saved it: no secondary fire, and ten weapon keys.
+    expect(readControls({ players: before, weapons: ten, pause, mute } as never)).toEqual(DEFAULT_CONTROLS);
+    // F already does something else, and H is a weapon key.
+    const own = [{ ...before[0], action: 'KeyF' }, ...before.slice(1)];
+    const read = readControls({ players: own, weapons: ['KeyH', ...ten.slice(1)], pause, mute } as never);
+    expect(read.players.map((keys) => keys.second)).toEqual(['', 'Slash', '', 'NumpadDecimal']);
+    expect([read.players[0].action, read.weapons[0]]).toEqual(['KeyF', 'KeyH']);
+    // The same goes for the buy menu.
+    expect(read.buy).toBe('KeyB');
+    expect(readControls({ players: before, weapons: ten, pause: 'KeyB', mute } as never)).toMatchObject({ buy: '', pause: 'KeyB' });
+    // Somebody who wants no key for it keeps it that way.
+    const none = [{ ...players[0], second: '' }, ...players.slice(1)];
+    expect(readControls({ ...DEFAULT_CONTROLS, players: none }).players[0].second).toBe('');
+  });
+
+  it('only accepts orders of weapons that exist, each of them once', () => {
+    for (const good of [DEFAULT_ORDER, [5, 4, 3, 2, 1, 0], [12, 1, 11, 3, 10, 0], [7]]) expect(isOrder(good)).toBe(true);
+    const wrong = [null, 5, 'x', [], [0, 0, 1, 2, 3, 4], [0, 1, 2, 3, 4, 13], [0, 1, 2, 3, 4, '5'], [0, 1, 2, 3, 4, 5.5], [0, 1, 2, 3, 4, -1], [...DEFAULT_ORDER, 0]];
+    for (const bad of wrong) expect(isOrder(bad), JSON.stringify(bad)).toBe(false);
+  });
+
+  it('gives E to taking things, which used to be the next weapon, and R to the next weapon', () => {
+    const { players } = DEFAULT_CONTROLS;
+    expect([players[0].take, players[0].nextWeapon]).toEqual(['KeyE', 'KeyR']);
+    // As version 6 saved it: with secondary fire, and six weapon keys.
+    const before = players.map(({ take, ...keys }, i) => ({ ...keys, nextWeapon: i === 0 ? 'KeyE' : keys.nextWeapon }));
+    const six = DEFAULT_CONTROLS.weapons.slice(0, 6);
+    expect(readControls({ ...DEFAULT_CONTROLS, players: before, weapons: six } as never)).toEqual(DEFAULT_CONTROLS);
+    // Whoever had changed those keys keeps them.
+    const own = [{ ...before[0], nextWeapon: 'KeyX' }, { ...before[1], action: 'Quote' }, ...before.slice(2)];
+    const read = readControls({ ...DEFAULT_CONTROLS, players: own } as never).players;
+    expect(read.map((keys) => [keys.take, keys.nextWeapon])).toEqual([['KeyE', 'KeyX'], ['', 'Period'], ['KeyN', 'KeyO'], ['NumpadAdd', 'Numpad9']]);
+    // R for a weapon stays what it is too, and then the next weapon has to do without a key.
+    const withR = readControls({ ...DEFAULT_CONTROLS, players: before, weapons: [...six.slice(0, 5), 'KeyR'] } as never);
+    expect([withR.players[0].take, withR.players[0].nextWeapon, withR.weapons[5]]).toEqual(['KeyE', '', 'KeyR']);
+    // E for something else than the next weapon stays what it is.
+    const [first] = readControls({ ...DEFAULT_CONTROLS, players: [{ ...before[0], action: 'KeyE', nextWeapon: 'Space' }, ...before.slice(1)] } as never).players;
+    expect([first.action, first.take, first.nextWeapon]).toEqual(['KeyE', '', 'Space']);
+    // And once E takes things, giving it back to the next weapon is up to them.
+    const later = [{ ...players[0], take: 'KeyR', nextWeapon: 'KeyE' }, ...players.slice(1)];
+    expect(readControls({ ...DEFAULT_CONTROLS, players: later }).players[0]).toEqual(later[0]);
+  });
+
+  it('gives V to talking, unless it does something else already', () => {
+    const { talk, ...before } = DEFAULT_CONTROLS;
+    expect(talk).toBe('KeyV');
+    expect(readControls(before)).toEqual(DEFAULT_CONTROLS);
+    expect(readControls({ ...before, weapons: ['KeyV', ...before.weapons.slice(1)] })).toMatchObject({ talk: '', weapons: ['KeyV', ...before.weapons.slice(1)] });
+    expect(readControls({ ...DEFAULT_CONTROLS, talk: 'KeyT' }).talk).toBe('KeyT');
+    expect(readControls({ ...DEFAULT_CONTROLS, talk: '' }).talk).toBe(''); // somebody wants no key for it
+    // Voices are loud enough at first, and everybody in a room hears everybody.
+    expect(readSettings({})).toMatchObject({ voices: 0.8, voice: 'all' });
+    expect(readSettings({ voices: 0.3, voice: 'team' })).toMatchObject({ voices: 0.3, voice: 'team' });
+    expect(readSettings({ voices: 7, voice: 'nobody' } as never)).toMatchObject({ voices: 0.8, voice: 'all' });
+  });
+
+  it('understands what earlier versions have saved', () => {
+    const fresh = readSettings({});
+    expect(fresh.orders).toEqual(Array(4).fill(DEFAULT_ORDER));
+    expect(DEFAULT_ORDER.slice(0, 6)).toEqual([0, 1, 2, 11, 8, 5]);
+    expect(fresh.modes).toEqual([null, null, null, null, null]);
+    expect([fresh.limited, fresh.slots]).toEqual([true, 6]);
+
+    // One order of ten weapons for everybody at the keyboard, and one drop chance.
+    const first = readSettings({ order: [9, 8, 7, 6, 5, 4, 3, 2, 1, 0], drops: 45, name: 'Martin' } as never);
+    expect(first.orders).toEqual(Array(4).fill([0, 9, 8, 7, 6, 5, 4, 3, 2, 1, 11, 10, 12])); // the bomb always comes first
+    expect(first.modes[0]).toEqual({ ...MODES[0].rules, drops: 45 });
+    expect(first.name).toBe('Martin');
+    // Never changed: then the new choice is better than the first six of the old one.
+    expect(readSettings({ order: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] } as never).orders).toEqual(fresh.orders);
+
+    // Modes from when there were ten weapons, and the blast size.
+    const old = { start: [3, 60, 2, 5, 1, 1, 1, 0, 999, 2, 4], drops: 35 };
+    const second = readSettings({ mode: 3, modes: [null, null, null, old, { start: [1], drops: 5 }] } as never);
+    expect(second.mode).toBe(3);
+    const { weights, speed, pace } = MODES[3].rules;
+    expect(second.modes).toEqual([null, null, null, { start: [3, 60, 2, 5, 1, 1, 1, 0, 999, 2, 1, 2, 2, 4], drops: 35, weights, speed, pace }, null]);
+
+    // And from now on: everything comes back as it was.
+    const own = readSettings({ loadouts: [[5, 4, 3, 2, 1, 0], [10, 1], 'x', [1, 1]], modes: second.modes, limited: false, slots: 9 } as never);
+    const with5 = [0, 5, 4, 3, 2, 1, 11, 8, 7, 9, 10, 12, 6];
+    expect(own.orders).toEqual([with5, [0, 10, 1, 2, 11, 8, 5, 7, 9, 3, 4, 12, 6], DEFAULT_ORDER, DEFAULT_ORDER]);
+    for (const order of own.orders) expect(new Set(order).size).toBe(WEAPONS.length);
+    expect([own.limited, own.slots]).toEqual([false, 9]);
+    expect(readSettings(JSON.parse(JSON.stringify(own)))).toEqual(own);
+    for (const slots of [0, 13, 2.5, '6', null]) expect(readSettings({ slots } as never).slots).toBe(6);
+    // Random maps came with version 11: at first off, and with all of them.
+    expect([fresh.random, fresh.pool]).toEqual([false, MAPS.map((_, map) => map)]);
+    expect(readSettings({ random: true, pool: [4, 0, 13] } as never)).toMatchObject({ random: true, pool: [4, 0, 13, ...HILL_MAPS] });
+    expect(readSettings({ pool: [] } as never).pool).toEqual(HILL_MAPS);
+    for (const pool of [null, 'x', [1, 1], [20], [-1], [0.5], ['0']]) expect(readSettings({ random: 'yes', pool } as never)).toMatchObject({ random: false, pool: fresh.pool });
+    // King of the hill came with version 18, and so did its maps. Whoever selects some of them keeps those.
+    expect(readSettings({ random: true, pool: [4, 14, 16] } as never).pool).toEqual([4, 14, 16]);
+    expect(fresh.hill).toEqual({ goal: 60, back: 5, isSecret: false });
+    expect(readSettings({ game: 'hill', hill: { goal: 90, back: 0, isSecret: true } } as never)).toMatchObject({ game: 'hill', hill: { goal: 90, back: 0, isSecret: true } });
+    for (const hill of [null, 'x', { goal: 5, back: -1, isSecret: 1 }, { goal: 301, back: 31 }, { goal: '60', back: null }]) expect(readSettings({ hill } as never).hill).toEqual(fresh.hill);
+    // The aiming speed came with version 10, and in version 12 every player got a controller of their own.
+    expect([fresh.keyAim, fresh.friendly]).toEqual([1, false]);
+    expect(fresh.pads).toEqual(Array(4).fill({ device: null, maps: {}, aim: 1 }));
+    expect(readSettings({ keyAim: 2.5, friendly: true } as never)).toMatchObject({ keyAim: 2.5, friendly: true });
+    for (const wrong of [0, 0.2, 3.1, NaN, '2', null]) {
+      const read = readSettings({ keyAim: wrong, padAim: wrong, friendly: wrong } as never);
+      expect([read.keyAim, read.friendly, read.pads.map((pad) => pad.aim)]).toEqual([1, false, [1, 1, 1, 1]]);
+    }
+  });
+
+  it('find the sound files in src/audio by their name, also here, where there is no browser', () => {
+    expect(typeof location).toBe('undefined');
+    expect(addressesOf({})).toEqual({});
+    const online = 'https://bomberboom.pages.dev/assets/defused-B3xQ.mp3';
+    const found = addressesOf({ './Planted.WAV': '/src/audio/Planted.WAV', './defused.mp3': online, './planting.ogg': 'data:audio/ogg;base64,T2dnUw==' });
+    expect(found).toEqual({ planted: expect.stringMatching(/^file:.*Planted\.WAV$/), defused: online, planting: 'data:audio/ogg;base64,T2dnUw==' });
+    expect(addressesOf({ './Sniper.mp3': online })).toEqual({ sniper: online });
+  });
+
+  it('play all songs before one comes again, and the same one at every computer', () => {
+    // Whoever has this repository can add songs, or delete them.
+    expect(SONGS.every((url) => /^file:.*\.(mp3|ogg|oga|opus|m4a|aac|flac|wav|webm)$/i.test(url))).toBe(true);
+    const all = SONGS.length;
+    if (all === 0) return expect(songOf(3)).toBeNull();
+    expect(new Set(Array.from({ length: all }, (_, i) => songOf(250 + i))).size).toBe(all);
+    if (all < 5) return;
+    const inOneRound = [0, 1, 2].map((before) => songOf(7, before));
+    expect(new Set([...inOneRound, songOf(8)]).size).toBe(4); // also not that of the next round
+  });
+
+  it('leave out the silence before and after a song', () => {
+    const song = (left: number[], right: number[]) => ({ sampleRate: 10, length: left.length, numberOfChannels: 2, getChannelData: (i: number) => Float32Array.from([left, right][i]) });
+    expect(edgesOf(song([0, 0, 0.001, 0.5, 0, 0.2, 0, 0], [0, 0.3, 0, 0, 0, 0, 0, 0]))).toEqual({ begins: 0.1, ends: 0.6 });
+    expect(edgesOf(song([0.5, 0.5], [0.5, 0.5]))).toEqual({ begins: 0, ends: 0.2 });
+    expect(edgesOf(song([0, 0], [0, 0]))).toEqual({ begins: 0, ends: 0.2 });
+  });
+
+  it('remember bomb plant mode, and put right whatever makes no sense', () => {
+    const plant = { map: 1, target: 5, speed: 1.2, pace: 2, friendlyFire: true };
+    expect(readSettings({ isPlant: true, plant } as never)).toMatchObject({ game: 'plant', plant }); // that is how version 13 saved it
+    for (const game of ['last', 'wipeout', 'plant']) expect(readSettings({ game } as never).game).toBe(game);
+    const usual = { map: 0, target: 13, speed: 0.8, pace: 0.7, friendlyFire: false };
+    for (const wrong of [undefined, null, 'x', {}, { map: BIG_MAPS.length, target: 4, speed: 0, pace: 99, friendlyFire: 'yes' }, { map: -1, target: '5', speed: '1', pace: null }]) {
+      expect(readSettings({ isPlant: 'yes', plant: wrong } as never)).toMatchObject({ game: 'last', plant: usual });
+    }
+    for (const game of [undefined, null, 1, 'other']) expect(readSettings({ game } as never).game).toBe('last');
+    expect([0, 2, 3, -1, 1.5, '2'].map((bot) => readSettings({ bot } as never).bot)).toEqual([0, 2, 1, 1, 1, 1]);
+  });
+
+  it('gives everybody the controller buttons that they shared in versions 10 and 11', () => {
+    const { pace: _, ...before } = DEFAULT_PAD.buttons;
+    const own = { walk: [2, 3], aim: [0, 1], buttons: { ...before, fire: [5], nextWeapon: [7] } };
+    const taken = { ...own, buttons: { ...own.buttons, buy: [10] } };
+    const read = readSettings({ padAim: 1.5, pads: { standard: own, 'USB Joystick': taken, broken: { walk: [1] } } } as never);
+    expect(read.pads).toHaveLength(4);
+    for (const { device, maps, aim } of read.pads) {
+      expect([device, aim]).toEqual([null, 1.5]);
+      expect(Object.keys(maps)).toEqual(['standard', 'USB Joystick']);
+      // There was no walk button. It gets its usual one, unless that does something else.
+      expect(maps.standard).toEqual({ ...own, buttons: { ...own.buttons, pace: [10] } });
+      expect(maps['USB Joystick'].buttons.pace).toEqual([]);
+      expect(Object.keys(maps.standard.buttons).sort()).toEqual([...PAD_ACTIONS].sort());
+    }
+    // From now on everybody has their own, and what is damaged goes back to how it comes.
+    const device = { id: 'Xbox', isStandard: true, nth: 1 };
+    const pads = [{ device, maps: { standard: DEFAULT_PAD }, aim: 2 }, { device: 'keyboard', maps: {}, aim: 0.5 }, { device: { id: 5 }, aim: 9 }];
+    const next = readSettings({ pads } as never);
+    expect(next.pads).toEqual([pads[0], pads[1], { device: null, maps: {}, aim: 1 }, { device: null, maps: {}, aim: 1 }]);
+    expect(readSettings(JSON.parse(JSON.stringify(next)))).toEqual(next);
+  });
+
+  it('gives back the airstrike that nobody could choose in versions 10 and 11', () => {
+    const { start, drops } = MODES[0].rules;
+    const without = (n: number) => ({ start: start.with(WEAPON.airstrike, 0).with(WEAPON.gun, n), drops });
+    const orders = [[0, 6, 1, 2, 11, 8, 5, 7, 9, 3, 4, 10, 12], DEFAULT_ORDER, DEFAULT_ORDER, DEFAULT_ORDER];
+    const old = { orders, modes: [without(50), without(1), without(2), without(3), null] };
+    const read = readSettings({ ...old, pads: {}, padAim: 1 } as never);
+    expect(read.modes.map((rules) => rules?.start[WEAPON.airstrike])).toEqual([1, INFINITE, 0, 1, undefined]);
+    expect(read.modes.map((rules) => rules?.start[WEAPON.gun])).toEqual([50, 1, 2, 3, undefined]);
+    // The loadout stays as it was, and the airstrike is there to be chosen.
+    expect(read.orders[0]).toEqual([0, 1, 2, 11, 8, 5, 7, 9, 3, 4, 10, 12, 6]);
+    // Before that, and since then, it is what they have chosen.
+    const chosen = { ...old, modes: [without(50), null, null, null, null] };
+    for (const saved of [chosen, { ...chosen, pads: read.pads }]) {
+      const same = readSettings(saved as never);
+      expect([same.modes[0]!.start[WEAPON.airstrike], same.orders[0]]).toEqual([0, orders[0]]);
+    }
+  });
+
+  it('gets a walk button for everybody at the keyboard, unless that key is taken', () => {
+    const before = DEFAULT_CONTROLS.players.map(({ pace: _, ...keys }) => keys);
+    expect(readControls({ ...DEFAULT_CONTROLS, players: before } as never)).toEqual(DEFAULT_CONTROLS);
+    const [first, ...others] = before;
+    const read = readControls({ ...DEFAULT_CONTROLS, players: [{ ...first, action: 'ShiftLeft' }, ...others] } as never);
+    expect([read.players[0].action, read.players[0].pace, read.players[1].pace]).toEqual(['ShiftLeft', '', 'ShiftRight']);
+    expect(DEFAULT_CONTROLS.players.map((keys) => keyName(keys.pace))).toEqual(['L Shift', 'R Shift', ';', 'Num Enter']);
+  });
+});
+
+describe('usernames', () => {
+  it('accepts sensible names in any language', () => {
+    for (const name of ['Martin', 'Jüri', 'Õnne-Mall', 'x_X.7', 'Влад', '123']) expect(isValidName(name), name).toBe(true);
+    for (const name of ['ab', 'thirteenchars', 'a b c', '-abc', 'abc-', '<b>hi</b>', '']) expect(isValidName(name), name).toBe(false);
+  });
+
+  it('ignores upper and lower case, and gives a plain address the matchmaker accepts', () => {
+    expect(addressOf('MARTIN')).toBe(addressOf('martin'));
+    expect(addressOf('Jüri')).toMatch(/^[A-Za-z0-9]+(?:[ _-][A-Za-z0-9]+)*$/);
+    expect(addressOf('Jüri')).not.toBe(addressOf('Juri'));
+  });
+});
+
+describe('the sounds of the guns', () => {
+  const RATE = 24_000;
+  const takesOf = (name: SfxName) => Array.from({ length: GUNSHOTS[name]!.takes }, (_, take) => gunshot(GUNSHOTS[name]!, take, RATE));
+  const loudestOf = (samples: Float32Array) => samples.reduce((most, v) => Math.max(most, Math.abs(v)), 0);
+  /** After so many seconds it is never again louder than a part of its loudest moment. */
+  const lasts = (samples: Float32Array, part: number) => {
+    const least = part * loudestOf(samples);
+    return samples.findLastIndex((v) => Math.abs(v) > least) / RATE;
+  };
+  const names = Object.keys(GUNSHOTS) as SfxName[];
+
+  it('there is one for every gun, and somebody can have a file of their own for each', () => {
+    const fired = [...Object.values(GUNS).map((gun) => gun!.sound), 'shootRocket'];
+    expect([...new Set(fired)].sort()).toEqual([...names].sort());
+    expect(OWN_SHOTS.map(soundOf).sort()).toEqual([...names].sort());
+  });
+
+  it.each(names)('%s begins at once, ends in silence and is as loud as it should be', (name) => {
+    const gun = GUNSHOTS[name]!;
+    for (const [left, right] of takesOf(name)) {
+      expect([left.length, right.length]).toEqual(Array(2).fill(Math.round(gun.length * RATE)));
+      expect([...left, ...right].every(Number.isFinite)).toBe(true);
+      expect(Math.max(loudestOf(left), loudestOf(right))).toBeCloseTo(gun.volume, 3);
+      for (const side of [left, right]) {
+        const loud = loudestOf(side);
+        expect(side.findIndex((v) => Math.abs(v) > 0.3 * loud) / RATE).toBeLessThan(0.004);
+        expect(loudestOf(side.slice(-RATE / 200))).toBeLessThan(0.01 * loud);
+      }
+    }
+  });
+
+  it('begins with the sharpest moment and falls from there, only the rocket takes longer', () => {
+    const level = (samples: Float32Array, from: number, to: number) => {
+      const part = samples.slice(from * RATE, to * RATE);
+      return 10 * Math.log10(part.reduce((sum, v) => sum + v * v, 0) / part.length);
+    };
+    for (const name of names) {
+      if (name === 'shootRocket') continue;
+      const [[left]] = takesOf(name);
+      const start = level(left, 0, 0.01);
+      expect(level(left, 0.02, 0.04), name).toBeLessThan(start - 1.5);
+      expect(level(left, 0.06, 0.1), name).toBeLessThan(start - 5);
+    }
+  });
+
+  it('no two shots are the same, but they are the same on every computer', () => {
+    for (const name of names) {
+      const gun = GUNSHOTS[name]!;
+      const [one, other] = takesOf(name);
+      expect(gun.takes).toBeGreaterThan(1);
+      expect(one[0].some((v, i) => Math.abs(v - other[0][i]) > 0.1 * gun.volume)).toBe(true);
+      expect(gunshot(gun, 0, RATE)).toEqual(one);
+    }
+  });
+
+  it('the sniper rifle rolls on for much longer than the pistol, and the submachine gun is the shortest', () => {
+    const [sniper, pistol, smg] = (['shootSniper', 'shootGun', 'shootSmg'] as const).map((name) => lasts(takesOf(name)[0][0], 0.03));
+    expect(sniper).toBeGreaterThan(1.5 * pistol);
+    expect(smg).toBeLessThan(pistol);
   });
 });

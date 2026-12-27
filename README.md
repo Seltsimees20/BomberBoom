@@ -233,11 +233,15 @@ An update of the game leaves these files alone. Everybody who opens your site ge
 
 For a gun, take a file with only one shot in it. The game skips silence at the beginning, and ends a shot after 4 seconds at the latest.
 
+**The music.** While a round is played there is one of the songs in the folder `src/audio/music`. Every round has another one, in the order of their names, and everybody in the room gets the same. If a song is over before the round is, another one follows. Bomb plant has no music, because there it matters what you can hear. How loud it is, is in **Settings** under **Sound**.
+
+To add a song, put its file into that folder on GitHub, the same way as above. Any name will do, and MP3 is best. To get rid of one, delete its file there. Everybody downloads what they hear, so files of 1 to 3 MB are good, and more than 25 MB does not work. With no song at all the game plays techno that it makes up itself.
+
 ### Install it, and play without internet
 
 In Chrome or Edge, on a computer or an Android phone, click **Install as an app** on the start page. (The browser may also offer it at the right end of the address bar.) The game then has its own icon and its own window. On an iPhone or iPad, open it in Safari, tap **Share** and then **Add to Home Screen**. In Safari on a Mac it is **File**, **Add to Dock**.
 
-Installed or not, the game starts without internet once you have opened it with internet. Then you can practice, or play with up to 4 people at your computer. For playing with others online, you still need internet. When there is internet, the game always loads the newest version by itself.
+Installed or not, the game starts without internet once you have opened it with internet. Then you can practice, or play with up to 4 people at your computer. For playing with others online, you still need internet. A song plays without internet once you have heard it. When there is internet, the game always loads the newest version by itself.
 
 ### Controllers
 
@@ -586,7 +590,8 @@ This has no relay, everything else works. `npm test` runs the tests: the game ru
 | Bomb plant: weapons, prices, times, money, rules | `src/game/plant.ts` |
 | Bomb plant: its maps | `src/game/sites.ts` |
 | Pictures | `src/render/sprites.ts` |
-| Sounds and music. The voice lines are the game's own, made with the open voice model Kokoro (Apache 2.0) | `src/audio/` |
+| Sounds. The voice lines are the game's own, made with the open voice model Kokoro (Apache 2.0) | `src/audio/` |
+| Music. The songs in there are by other musicians and belong to them | `src/audio/music/`, and how they are played in `src/audio/music.ts` |
 | Voice chat | `Voice` and `WORKLET` in `src/audio/audio.ts`, and who hears whom in `hears` in `src/app/app.ts` |
 | The rules themselves | `src/game/engine.ts` and `src/game/player.ts` |
 | Online play | `src/net/` (connection) and `src/play/` (host and guest) |

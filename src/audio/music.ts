@@ -1,4 +1,111 @@
-// Composes and plays a techno track for each map. The same map always gets the same track.
+// The music of a round: one of the songs in src/audio/music. If there are none, or if one does not arrive, the game composes a
+// techno track of its own.
+
+// --- Songs ----------------------------------------------------------------------------
+
+/** The whole address of every song, in the order of their names. Everybody who plays on this site gets the same ones. */
+export const SONGS = Object.values(
+  import.meta.glob<string>('./music/*.{mp3,ogg,oga,opus,m4a,aac,flac,wav,webm,MP3,OGG,M4A,FLAC,WAV}', { eager: true, query: '?url', import: 'default' }),
+).map((url) => new URL(url, import.meta.url).href);
+
+/** In every round another one, until it has been the turn of all of them. If a song ends before the round does, the next one is
+ *  not that of the next round. */
+export const songOf = (round: number, before = 0) => (SONGS.length > 0 ? SONGS[(round + 3 * before) % SONGS.length] : null);
+
+/** With this it is as loud as the music that the game composes. */
+const SONG_LEVEL = 1.5;
+
+/** Many songs begin or end with silence. Returns from where to where there is something to hear, in seconds. */
+export function edgesOf(song: Pick<AudioBuffer, 'sampleRate' | 'length' | 'numberOfChannels' | 'getChannelData'>) {
+  const { sampleRate, length } = song;
+  const isLoud = (v: number) => Math.abs(v) > 0.01;
+  let [first, last] = [length, 0];
+  for (let i = 0; i < song.numberOfChannels; i++) {
+    const samples = song.getChannelData(i);
+    const at = samples.findIndex(isLoud);
+    if (at < 0) continue;
+    first = Math.min(first, at);
+    last = Math.max(last, samples.findLastIndex(isLoud) + 1);
+  }
+  return first < last ? { begins: first / sampleRate, ends: last / sampleRate } : { begins: 0, ends: length / sampleRate };
+}
+
+/** Songs that somebody has heard here once are kept: they do not have to come from the network again, and also play without
+ *  internet. The name must not begin like those of the caches in webapp.ts, which only last until the next version. */
+const SHELF = 'bomberboom-songs';
+
+async function loadSong(url: string): Promise<ArrayBuffer> {
+  const shelf = 'caches' in globalThis ? await caches.open(SHELF).catch(() => null) : null;
+  const kept = await shelf?.match(url).catch(() => undefined);
+  if (kept) return kept.arrayBuffer();
+  const answer = await fetch(url);
+  if (!answer.ok) throw new Error(`${url} is not there`);
+  if (shelf) {
+    const copy = answer.clone();
+    void (async () => {
+      await shelf.put(url, copy);
+      for (const old of await shelf.keys()) if (!SONGS.includes(old.url)) await shelf.delete(old);
+    })().catch(() => {}); // the disk is full, and then it comes from the network every time
+  }
+  return answer.arrayBuffer();
+}
+
+export class Music {
+  private isOver = false;
+  private playing: { stop(): void } | null = null;
+
+  constructor(
+    private ctx: AudioContext,
+    private output: AudioNode,
+    private noise: AudioBuffer,
+    private round: number,
+  ) {
+    void this.play(0);
+  }
+
+  stop() {
+    this.isOver = true;
+    this.playing?.stop();
+  }
+
+  /** `before`: how many songs there have been in this round. */
+  private async play(before: number) {
+    const { ctx, round } = this;
+    const url = songOf(round, before);
+    const song = url && (await loadSong(url).then((data) => ctx.decodeAudioData(data)).catch(() => null));
+    if (this.isOver) return;
+    if (!song) {
+      this.playing = new Techno(ctx, this.output, this.noise, round);
+      return;
+    }
+    const { begins, ends } = edgesOf(song);
+    const source = ctx.createBufferSource();
+    const clean = ctx.createBiquadFilter();
+    const out = ctx.createGain();
+    source.buffer = song;
+    // Some songs are off centre. Nobody hears that, except as a click at the beginning and at the end.
+    clean.type = 'highpass';
+    clean.frequency.value = 25;
+    out.gain.setValueAtTime(0, ctx.currentTime);
+    out.gain.linearRampToValueAtTime(SONG_LEVEL, ctx.currentTime + 0.03);
+    source.connect(clean).connect(out).connect(this.output);
+    source.start(0, begins, ends - begins);
+    source.onended = () => {
+      out.disconnect();
+      if (!this.isOver) void this.play(before + 1);
+    };
+    this.playing = {
+      stop() {
+        out.gain.setTargetAtTime(0, ctx.currentTime, 0.06);
+        source.stop(ctx.currentTime + 0.4);
+      },
+    };
+    // So that the next round does not begin in silence.
+    if (before === 0) void loadSong(songOf(round + 1)!).catch(() => {});
+  }
+}
+
+// --- Techno ---------------------------------------------------------------------------
 
 class SeededRandom {
   constructor(private seed: number) {}
@@ -31,14 +138,14 @@ interface Section {
   stabs: (number[] | null)[];
 }
 
-interface Song {
+interface Track {
   tempo: number;
   sections: Section[];
   bass: { cutoff: number; resonance: number };
   stab: { detune: number; cutoff: number };
 }
 
-function compose(seed: number): Song {
+function compose(seed: number): Track {
   const random = new SeededRandom(seed);
   const key = random.pick(KEYS);
   const scale = random.pick(SCALES).map((n) => n + key);
@@ -92,8 +199,9 @@ function drumsAt(i: number, type: SectionType): Drum[] {
 
 const frequency = (midi: number) => 440 * 2 ** ((midi - 69) / 12);
 
-export class Music {
-  private song: Song;
+/** Composes a track, always the same one for the same seed. */
+class Techno {
+  private song: Track;
   private bus: GainNode;
   /** One echo for the whole song. A new one per chord, as before, slowly ate all processing power. */
   private echo: DelayNode;

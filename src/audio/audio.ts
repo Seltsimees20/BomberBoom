@@ -114,10 +114,10 @@ class Audio {
     this.sfxGain.gain.setTargetAtTime(this.volumes.sfx, now, 0.01);
   }
 
-  /** The track for a map, or null for silence. */
-  playMusic(map: number | null) {
-    if (this.wanted === map) return;
-    this.wanted = map;
+  /** The song for a round, or null for silence. */
+  playMusic(round: number | null) {
+    if (this.wanted === round) return;
+    this.wanted = round;
     this.music?.stop();
     this.music = null;
     this.updateMusic();

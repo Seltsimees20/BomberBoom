@@ -186,7 +186,9 @@ class App {
   private early = new Map<string, Signal[]>();
   private invited: { host: string; code: string } | null = null;
   private stopClock: (() => void) | null = null;
-  private round = 0;
+  /** Counts the rounds that are played here, so that nobody mixes them up. Which song there is depends on it, too: that is why it
+   *  does not always begin with the same number. */
+  private round = Math.floor(Math.random() * 256);
   private counter = 1;
 
   constructor() {
@@ -1097,7 +1099,7 @@ class App {
     this.kills.set([]);
     this.holder = -1;
     this.keyboard.clear();
-    const { isPlant, map } = session;
+    const { isPlant, round } = session;
     this.aims.clear();
     this.thumbs = [NO_THUMB, NO_THUMB];
     this.pads.flush();
@@ -1112,7 +1114,7 @@ class App {
     this.stopClock = every(16, () => session.advance(performance.now()));
     audio.play('gameStart');
     // In bomb plant mode it matters what you can hear.
-    if (!isPlant) return audio.playMusic(map);
+    if (!isPlant) return audio.playMusic(round);
     this.hush = setTimeout(() => audio.stop('t', 'ct'), (FREEZE_TICKS / TPS) * 1000);
     if (!isAway && session.hud().players.some((p) => p.mine)) this.openBuyMenu();
   }
