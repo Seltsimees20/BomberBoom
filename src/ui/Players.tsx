@@ -256,7 +256,16 @@ export function Players({ room, me }: { room: Room; me: number }) {
 }
 
 const RULE_NAMES: Record<VoiceRule, string> = { all: 'All', team: 'Team', off: 'Off' };
-const MIC_NAMES: Record<Mic, string> = { off: 'Mic: off', asking: 'Asking...', on: 'Mic: on', refused: 'Mic: off', missing: 'Mic: off' };
+const MIC_NAMES: Record<Mic, string> = { off: 'Mic: off', asking: 'Asking...', on: 'Mic: on', refused: 'Mic: off', missing: 'Mic: off', gone: 'Mic: off' };
+
+/** What somebody has to know before the others can hear them. */
+export const MIC_NEWS: Partial<Record<Mic, string>> = {
+  asking: 'Your browser asks whether this page may use the microphone.',
+  refused: 'Your browser does not let this page listen. Click the sign to the left of the address, allow the microphone, and try again.',
+  missing: 'There is no microphone that this browser can use. Maybe another program is using it.',
+  gone: 'Your microphone is gone. Connect it again, or try again with another one.',
+};
+export const isProblem = (mic: Mic) => mic !== 'asking' && mic in MIC_NEWS;
 
 /** Who hears whom, and the microphone of this computer. */
 function VoiceChat({ room, host }: { room: Room; host: boolean }) {
@@ -307,22 +316,26 @@ function VoiceChat({ room, host }: { room: Room; host: boolean }) {
           </button>
         )}
       </div>
-      <p className={`mt-2 text-[10px] leading-4 ${mic === 'refused' || mic === 'missing' ? 'text-red-300' : 'text-gray-400'}`} role="status">
+      <p className={`mt-2 text-[10px] leading-4 ${isProblem(mic) ? 'text-red-300' : 'text-gray-400'}`} role="status">
         {room.voice === 'off'
           ? host
             ? 'Nobody hears anybody.'
             : `${room.host} has switched it off.`
-          : mic === 'refused'
-            ? 'Your browser does not let this page listen. Click the sign to the left of the address, allow the microphone, and try again.'
-            : mic === 'missing'
-              ? 'There is no microphone that this browser can use.'
-              : mic === 'asking'
-                ? 'Your browser asks whether this page may use the microphone.'
-                : mic === 'on'
-                  ? 'The others hear you when you speak. Best with headphones.'
-                  : `Switch your microphone on${hold}.`}
+          : (MIC_NEWS[mic] ?? (mic === 'on' ? 'The others hear you when you speak. Best with headphones.' : `Switch your microphone on${hold}.`))}
         {room.voice === 'team' && room.teams > 0 && ' During a game only your own team hears you.'}
       </p>
+      {room.voice !== 'off' && (
+        <button
+          type="button"
+          className="mt-1.5 text-[10px] leading-4 text-yellow-300 underline underline-offset-4 hover:text-white"
+          onClick={() => {
+            app.click();
+            app.chooseMic();
+          }}
+        >
+          Choose a microphone
+        </button>
+      )}
     </section>
   );
 }

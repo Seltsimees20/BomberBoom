@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { app } from '../app/app';
 import { ACTIONS, AIM_SPEEDS, DEFAULT_CONTROLS, changePads, keyAt, readControls, rebind, settings, type KeySlot } from '../app/settings';
 import { useStore } from '../app/store';
-import { OWN_SHOTS, OWN_SOUNDS, audio, soundOf, type OwnSound } from '../audio/audio';
+import { OWN_SHOTS, OWN_SOUNDS, audio, soundOf, voice, type Microphone, type OwnSound } from '../audio/audio';
 import { DEFAULT_ORDER, WEAPONS } from '../game/constants';
 import { keyName, type PlayerKeys } from '../input/keyboard';
 import { checkReach, type Reach } from '../net/check';
@@ -12,6 +12,7 @@ import { ICONS } from '../render/sprites';
 import { useLoadouts } from './BuyMenu';
 import { Glyph, type GlyphName } from './Glyph';
 import { PadControls } from './PadControls';
+import { MIC_NEWS, isProblem } from './Players';
 import { isTouch } from './TouchPad';
 import { Button, Icon, Panel, PlayerTabs, Slider, SoundButton, Speed, Switch } from './parts';
 
@@ -234,8 +235,100 @@ function Volume() {
           How loud the others are. You hear them also when the sound of the game is off.
         </Slider>
       </div>
+      <Microphones />
       <OwnSounds />
     </Panel>
+  );
+}
+
+/** Which microphone the others hear, and whether it hears anything itself. */
+function Microphones() {
+  const { microphone } = useStore(settings);
+  const { mic, isTesting, isListening } = useStore(voice.state);
+  const [found, setFound] = useState<Microphone[] | null>(null);
+  // Browsers tell the names only once they have let us listen, and some keep them to themselves again afterwards.
+  useEffect(() => {
+    let isOver = false;
+    const look = () => void voice.microphones().then((all) => all && !isOver && setFound(all));
+    look();
+    navigator.mediaDevices?.addEventListener('devicechange', look);
+    return () => {
+      isOver = true;
+      navigator.mediaDevices?.removeEventListener('devicechange', look);
+    };
+  }, [isListening]);
+  useEffect(() => () => voice.test(false), []);
+
+  const chosen = microphone && (found?.find(({ id }) => id === microphone.id) ?? found?.find(({ name }) => name === microphone.name));
+  const all: (Microphone | null)[] = [null, ...(found ?? []), ...(microphone && !chosen ? [microphone] : [])];
+  const now = chosen ?? microphone;
+  const hasNone = found?.length === 0 && !isListening;
+  const canChoose = all.length > 1;
+  return (
+    <section id="microphone" aria-label="Microphone" className="mt-5 border-t-4 border-gray-800 pt-4">
+      <h3 className="text-xs text-yellow-300">Microphone</h3>
+      {!navigator.mediaDevices?.getUserMedia ? (
+        <p className="mt-1.5 text-[10px] leading-4 text-gray-400">This browser cannot use a microphone here.</p>
+      ) : (
+        <>
+          <p className={`mt-1.5 text-[10px] leading-4 ${isProblem(mic) ? 'text-red-300' : 'text-gray-400'}`} role="status">
+            {MIC_NEWS[mic] ??
+              (hasNone
+                ? 'There is none. Connect one, and it shows up here.'
+                : isListening
+                  ? 'Say something. The bar is green when the others would hear you.'
+                  : `For the voice chat in online rooms.${canChoose ? '' : ' Your browser asks for permission first.'}`)}
+          </p>
+          {canChoose && (
+            <div role="radiogroup" aria-label="Microphone" className="mt-3 grid grid-cols-[minmax(0,1fr)] gap-1.5">
+              {all.map((one) => {
+                const isNow = one?.id === now?.id;
+                return (
+                  <button
+                    key={one?.id ?? ''}
+                    type="button"
+                    role="radio"
+                    aria-checked={isNow}
+                    className={`tile-edge px-2.5 py-2 text-left text-[10px] leading-4 [overflow-wrap:anywhere] ${
+                      isNow ? 'border-yellow-600 bg-yellow-500 text-gray-950' : 'border-gray-800 bg-gray-700 text-white hover:bg-gray-600'
+                    }`}
+                    onClick={() => {
+                      app.click();
+                      settings.update({ microphone: one });
+                    }}
+                  >
+                    {one?.name ?? 'Default'}
+                    {isNow && found && microphone && !chosen && <span className="block">Not connected</span>}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {isListening && <Meter />}
+          {/* While the others hear it, the bar moves anyway. */}
+          {!hasNone && (mic !== 'on' || isTesting) && (
+            <Button
+              className="mt-3 w-full !px-2.5 !py-1.5 !text-[10px]"
+              look={isTesting ? 'leave' : 'stone'}
+              onClick={() => voice.test(!isTesting)}
+            >
+              {isTesting ? 'Stop the test' : canChoose ? 'Test the microphone' : 'Choose a microphone'}
+            </Button>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+/** How loud the microphone is: from a quiet room, at -60 dB, to somebody who shouts, at -10 dB. */
+function Meter() {
+  const { loud, isOpen } = useStore(voice.meter);
+  const share = Math.min(1, Math.max(0, (20 * Math.log10(loud + 1e-6) + 60) / 50));
+  return (
+    <div data-meter={isOpen ? 'open' : 'closed'} aria-hidden="true" className="mt-3 h-4 border-2 border-gray-800 bg-gray-950">
+      <div className={`h-full origin-left transition-transform duration-75 ${isOpen ? 'bg-green-500' : 'bg-gray-500'}`} style={{ transform: `scaleX(${share.toFixed(3)})` }} />
+    </div>
   );
 }
 

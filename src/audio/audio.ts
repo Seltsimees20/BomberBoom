@@ -564,12 +564,14 @@ registerProcessor('mouth', Mouth);
 
 /** Opens when somebody speaks, and closes a moment after they have stopped. A fan in the background does not count. */
 export class Gate {
+  /** How loud the last piece was. */
+  loud = 0;
   /** How loud the room is when nobody speaks. It goes up slowly, and down in the shortest pause between two words. */
   private floor = 0.002;
   private left = 0;
 
   isOpen(samples: Float32Array) {
-    const loud = Math.sqrt(samples.reduce((sum, v) => sum + v * v, 0) / samples.length);
+    const loud = (this.loud = Math.sqrt(samples.reduce((sum, v) => sum + v * v, 0) / samples.length));
     if (loud > Math.max(0.005, 3 * this.floor)) this.left = 10;
     else if (this.left > 0) this.left--;
     this.floor += (loud < this.floor ? 0.4 : 0.004) * (loud - this.floor);
@@ -577,8 +579,15 @@ export class Gate {
   }
 }
 
-/** asking: the browser wants to know whether that is all right. missing: there is no microphone, or this browser cannot do it. */
-export type Mic = 'off' | 'asking' | 'on' | 'refused' | 'missing';
+/** asking: the browser wants to know whether that is all right. missing: there is no microphone, or this browser cannot do it.
+ *  gone: it was there, and somebody has pulled the plug. */
+export type Mic = 'off' | 'asking' | 'on' | 'refused' | 'missing' | 'gone';
+
+/** One that somebody has chosen. Some browsers give them new ids now and then, and then the name finds it again. */
+export interface Microphone {
+  id: string;
+  name: string;
+}
 
 export interface VoiceState {
   mic: Mic;
@@ -587,9 +596,16 @@ export interface VoiceState {
   /** Whose voice can be heard right now, and whose you do not want to hear, by the numbers of their computers. */
   talking: number[];
   muted: number[];
+  /** Somebody tries out the microphone in the settings. That alone nobody hears. */
+  isTesting: boolean;
+  /** The microphone is open, for whatever reason. */
+  isListening: boolean;
+  /** The chosen microphone, if it is not there and another one has to do. */
+  lost: string | null;
 }
 
-const SILENT: VoiceState = { mic: 'off', isTalking: false, talking: [], muted: [] };
+const SILENT: VoiceState = { mic: 'off', isTalking: false, talking: [], muted: [], isTesting: false, isListening: false, lost: null };
+const QUIET = { loud: 0, isOpen: false };
 /** After the key to talk was let go, the microphone stays ready for at least so long, in milliseconds. */
 const READY_TIME = 30_000;
 /** Without anything new for so long, somebody is not talking any more. */
@@ -597,8 +613,14 @@ const PAUSE = 260;
 
 class Voice {
   readonly state = new Store<VoiceState>(SILENT);
+  /** How loud the microphone is right now, and whether that is enough for the others to hear it. */
+  readonly meter = new Store(QUIET);
   /** Where the pieces go, see app.ts. */
   onPiece: (data: ArrayBuffer) => void = () => {};
+  /** The chosen microphone has a new id, see settings.ts. */
+  onMoved: (microphone: Microphone) => void = () => {};
+  /** Null: the one that the computer uses. */
+  private microphone: Microphone | null = null;
   private volume = 1;
   /** Where the voices of the others go in, and how loud they come out. */
   private entry: AudioNode | null = null;
@@ -619,10 +641,20 @@ class Voice {
   private heardAt = new Map<number, number>();
   private clock: ReturnType<typeof setInterval> | undefined;
 
-  /** How loud the others are, from 0 to 1. */
-  configure({ voices }: { voices: number }) {
+  /** How loud the others are, from 0 to 1, and which microphone we use. Whoever is talking changes over at once. */
+  configure({ voices, microphone }: { voices: number; microphone: Microphone | null }) {
     this.volume = voices;
     if (this.out) this.out.gain.value = voices;
+    if (microphone?.id === this.microphone?.id) return;
+    this.microphone = microphone;
+    if (!this.ear && this.state.get().mic !== 'asking') return;
+    this.shut();
+    if (this.isWanted) void this.open();
+    else this.state.update({ mic: 'off' });
+  }
+
+  private get isWanted() {
+    return this.isOn || this.isHeld || this.state.get().isTesting;
   }
 
   /** Gets ready to play the others. Resolves to whether this browser can do it. */
@@ -638,7 +670,7 @@ class Voice {
       this.out = ctx.createGain();
       low.connect(lower).connect(level).connect(this.out).connect(ctx.destination);
       this.entry = low;
-      this.configure({ voices: this.volume });
+      this.out.gain.value = this.volume;
       return true;
     })();
     return this.loading;
@@ -649,8 +681,16 @@ class Voice {
   /** Switches the microphone on, or off. While it is on, the others hear you whenever you speak. */
   setMic(on: boolean) {
     this.isOn = on;
-    if (on) void this.listen();
-    else if (!this.isHeld) this.close();
+    if (on) this.listen();
+    else this.drop();
+  }
+
+  /** Listens so that somebody can see whether the microphone works. */
+  test(on: boolean) {
+    if (this.state.get().isTesting === on) return;
+    this.state.update({ isTesting: on });
+    if (on) this.listen();
+    else this.drop();
   }
 
   /** While this key is held they hear everything. */
@@ -658,7 +698,7 @@ class Voice {
     if (this.isHeld === down) return;
     this.isHeld = down;
     clearTimeout(this.closing);
-    if (down) void this.listen();
+    if (down) this.listen();
     else if (!this.isOn) this.closing = setTimeout(() => void this.rest(), READY_TIME);
     this.tell();
   }
@@ -666,19 +706,55 @@ class Voice {
   /** Nobody has talked for a while. But if the browser would ask again every time, the microphone stays ready until the end. */
   private async rest() {
     const answer = await navigator.permissions?.query({ name: 'microphone' as PermissionName }).catch(() => null);
-    if (answer?.state === 'granted' && !this.isHeld && !this.isOn) this.close();
+    if (answer?.state === 'granted') this.drop();
   }
 
-  private async listen() {
-    if (this.ear) return this.tell();
-    if (this.state.get().mic === 'asking') return;
+  /** All that there are. Null: this browser does not tell before it has let us listen. */
+  async microphones(): Promise<Microphone[] | null> {
+    const devices = (await navigator.mediaDevices?.enumerateDevices().catch(() => [])) ?? [];
+    const all = devices.filter(({ kind }) => kind === 'audioinput');
+    if (all.some(({ label }) => !label)) return null;
+    // Chrome has the one that the computer uses twice, the second time under one of these ids, and puts numbers after some names.
+    return all
+      .filter(({ deviceId }) => deviceId !== 'default' && deviceId !== 'communications')
+      .map(({ deviceId, label }) => ({ id: deviceId, name: label.replace(/ \([0-9a-f]{4}:[0-9a-f]{4}\)$/, '') }));
+  }
+
+  /** Opens the chosen microphone, or the one that the computer uses if the chosen one is not there. */
+  private async stream(): Promise<{ stream: MediaStream; lost: string | null }> {
+    const get = (id?: string) =>
+      navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1, ...(id && { deviceId: { exact: id } }) } });
+    const chosen = this.microphone;
+    if (!chosen) return { stream: await get(), lost: null };
+    try {
+      return { stream: await get(chosen.id), lost: null };
+    } catch (error) {
+      if (!['OverconstrainedError', 'NotFoundError'].includes((error as Error).name)) throw error;
+    }
+    const stream = await get();
+    const same = (await this.microphones())?.find(({ name }) => name === chosen.name);
+    if (!same || this.microphone !== chosen) return { stream, lost: chosen.name };
+    release(stream, null);
+    this.microphone = same;
+    this.onMoved(same);
+    return { stream: await get(same.id), lost: null };
+  }
+
+  private listen() {
+    if (this.ear) this.tell();
+    else if (this.state.get().mic !== 'asking') void this.open();
+  }
+
+  private async open() {
     const mine = ++this.asked;
     if (!navigator.mediaDevices?.getUserMedia) return this.fail('missing');
     this.state.update({ mic: 'asking' });
     let stream: MediaStream | null = null;
     let ctx: AudioContext | null = null;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+      const found = await this.stream();
+      stream = found.stream;
+      if (mine !== this.asked) throw new Error('Too late');
       ctx = new AudioContext();
       if (!(await teach(ctx)) || mine !== this.asked) throw new Error('Too late, or not possible');
       const node = new AudioWorkletNode(ctx, 'ear', { channelCount: 1, channelCountMode: 'explicit' });
@@ -686,10 +762,11 @@ class Voice {
       ctx.createMediaStreamSource(stream).connect(node).connect(nowhere).connect(ctx.destination);
       node.port.onmessage = ({ data }: MessageEvent<Float32Array>) => this.speak(data);
       // Somebody has pulled the plug, or taken back the permission.
-      for (const track of stream.getTracks()) track.onended = () => this.close();
+      for (const track of stream.getTracks()) track.onended = () => this.fail('gone');
       this.ear = { stream, ctx, node };
       this.gate = new Gate();
       if (ctx.state !== 'running') void ctx.resume().catch(() => {});
+      this.state.update({ isListening: true, lost: found.lost });
       this.tell();
     } catch (error) {
       release(stream, ctx);
@@ -699,19 +776,29 @@ class Voice {
 
   private fail(mic: Mic) {
     this.isOn = this.isHeld = false;
-    this.state.update({ mic, isTalking: false });
+    this.shut();
+    this.state.update({ mic, isTesting: false });
   }
 
   /** Voice chat is over, for now at least. Also if the key to talk is held. */
   stop() {
-    if (this.ear || this.state.get().mic === 'asking') this.close();
+    this.isOn = this.isHeld = false;
+    if (this.ear || this.state.get().mic === 'asking') this.drop();
   }
 
-  /** The browser shows that nobody listens any more. */
-  private close() {
+  /** One reason less to listen. Without any the microphone is closed. */
+  private drop() {
+    if (this.isWanted) this.tell();
+    else {
+      this.shut();
+      this.state.update({ mic: 'off' });
+    }
+  }
+
+  /** Lets go of the microphone, and the browser shows that nobody listens any more. */
+  private shut() {
     this.asked++;
     clearTimeout(this.closing);
-    this.isOn = this.isHeld = false;
     if (this.ear) {
       const { stream, ctx, node } = this.ear;
       this.ear = null;
@@ -721,7 +808,8 @@ class Voice {
     }
     this.wasOut = false;
     this.before = null;
-    this.state.update({ mic: 'off', isTalking: false });
+    this.meter.set(QUIET);
+    this.state.update({ isTalking: false, isListening: false, lost: null });
   }
 
   private speak(samples: Float32Array) {
@@ -734,6 +822,7 @@ class Voice {
     } else if (this.wasOut) this.onPiece(this.packer.pack(samples.map((v, i) => v * (1 - i / samples.length)), true));
     this.before = isOut ? null : samples;
     this.wasOut = isOut;
+    this.meter.set({ loud: this.gate.loud, isOpen: isLoud });
     this.tell();
   }
 
@@ -798,7 +887,8 @@ class Voice {
 
   /** The end of the room, and of everything that was said in it. */
   leave() {
-    this.close();
+    this.isOn = this.isHeld = false;
+    this.shut();
     for (const from of [...this.mouths.keys()]) this.forget(from);
     clearInterval(this.clock);
     this.clock = undefined;

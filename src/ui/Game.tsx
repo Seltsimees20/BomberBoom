@@ -772,7 +772,7 @@ function MicButton({ hasText = false }: { hasText?: boolean }) {
   const { mic, isTalking } = useStore(voice.state);
   const key = isTouch ? '' : keyName(useStore(settings).controls.talk);
   const isOn = mic === 'on';
-  const text = { off: key ? `Hold ${key}` : 'Talk', asking: 'Asking', on: 'Mic on', refused: 'No mic', missing: 'No mic' }[mic];
+  const text = { off: key ? `Hold ${key}` : 'Talk', asking: 'Asking', on: 'Mic on', refused: 'No mic', missing: 'No mic', gone: 'No mic' }[mic];
   return (
     <Button
       role="switch"

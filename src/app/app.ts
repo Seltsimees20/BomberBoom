@@ -232,11 +232,16 @@ class App {
     });
     voice.onPiece = (data) => this.sendVoice(data);
     voice.state.subscribe(() => {
-      const { mic } = voice.state.get();
+      const { mic, lost } = voice.state.get();
+      if (lost && lost !== this.lastLost) {
+        this.toast(`${lost} is not connected. The game uses the default microphone.`);
+        this.lastLost = lost; // once is enough
+      }
       if (mic === this.lastMic) return;
       this.lastMic = mic;
-      // The lobby has its own line about it.
-      if (this.s.screen === 'lobby') return;
+      // The lobby and the settings have their own line about it.
+      if (this.s.screen === 'lobby' || this.s.screen === 'settings') return;
+      if (mic === 'gone') this.toast('Your microphone is gone. Click the microphone to use another one.', true);
       if (mic === 'refused') this.toast('Your browser does not let this page use the microphone. You can allow it at the left of the address.', true);
       if (mic === 'missing') this.toast('There is no microphone that this browser can use.', true);
     });
@@ -352,6 +357,12 @@ class App {
     return room !== null && room.host !== '' && room.voice !== 'off' && !room.party && (this.isOnline || !session);
   }
 
+  /** From the lobby straight to the list of microphones. */
+  chooseMic() {
+    this.go('settings');
+    requestAnimationFrame(() => document.getElementById('microphone')?.scrollIntoView({ block: 'center' }));
+  }
+
   /** Somebody clicks on the microphone. */
   switchMic() {
     audio.unlock();
@@ -361,6 +372,7 @@ class App {
 
   private computers: number[] = [];
   private lastMic: Mic = 'off';
+  private lastLost: string | null = null;
 
   /** The microphone does not stay on when nobody is meant to hear it, and whoever leaves is forgotten. */
   private mindVoices() {

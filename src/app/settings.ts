@@ -1,6 +1,6 @@
 // Controls, volume, weapons, game modes and username, remembered in this browser.
 
-import { audio, voice } from '../audio/audio';
+import { audio, voice, type Microphone } from '../audio/audio';
 import { LEVELS } from '../game/bots';
 import { DEFAULT_ORDER, LOADOUT_SIZE, MAX_LOCAL, MAX_SLOTS, WEAPON, WEAPONS } from '../game/constants';
 import { MAPS } from '../game/maps';
@@ -77,6 +77,8 @@ export interface Settings {
   sfx: number;
   /** How loud the others are when they talk. */
   voices: number;
+  /** The one for the voice chat. Null: the one that the computer uses. */
+  microphone: Microphone | null;
   /** Who hears whom in a room of our own. */
   voice: VoiceRule;
   name: string;
@@ -138,6 +140,7 @@ const DEFAULTS: Settings = {
   music: 0.2,
   sfx: 0.4,
   voices: 0.8,
+  microphone: null,
   voice: 'all',
   name: '',
 };
@@ -253,10 +256,13 @@ export function readSettings(saved: Saved): Settings {
     music: isVolume(saved.music) ? saved.music : DEFAULTS.music,
     sfx: isVolume(saved.sfx) ? saved.sfx : DEFAULTS.sfx,
     voices: isVolume(saved.voices) ? saved.voices : DEFAULTS.voices,
+    microphone: isMicrophone(saved.microphone) ? { id: saved.microphone.id, name: saved.microphone.name } : null,
     voice: VOICE_RULES.find((rule) => rule === saved.voice) ?? DEFAULTS.voice,
     name: typeof saved.name === 'string' ? saved.name : '',
   };
 }
+
+const isMicrophone = (saved: Microphone | null | undefined): saved is Microphone => typeof saved?.id === 'string' && saved.id !== '' && typeof saved.name === 'string';
 
 const GAME_KINDS: GameKind[] = ['last', 'wipeout', 'hill', 'plant'];
 export const VOICE_RULES: VoiceRule[] = ['all', 'team', 'off'];
@@ -413,6 +419,7 @@ settings.subscribe(() => {
 });
 audio.configure(settings.get());
 voice.configure(settings.get());
+voice.onMoved = (microphone) => settings.update({ microphone });
 
 /** Assigns a key. If something else already used it, the two swap, so no key does two things. */
 export function rebind(slot: KeySlot, code: string) {

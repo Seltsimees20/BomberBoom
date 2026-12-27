@@ -2977,6 +2977,10 @@ describe('settings', () => {
     // Voices are loud enough at first, and everybody in a room hears everybody.
     expect(readSettings({})).toMatchObject({ voices: 0.8, voice: 'all' });
     expect(readSettings({ voices: 0.3, voice: 'team' })).toMatchObject({ voices: 0.3, voice: 'team' });
+    // The microphone is the default one, until somebody has chosen another.
+    expect(readSettings({}).microphone).toBeNull();
+    expect(readSettings({ microphone: { id: 'a1', name: 'Headset' } }).microphone).toEqual({ id: 'a1', name: 'Headset' });
+    for (const wrong of ['a1', { id: '', name: 'Headset' }, { id: 5, name: 'Headset' }, { id: 'a1' }, null]) expect(readSettings({ microphone: wrong } as never).microphone).toBeNull();
     expect(readSettings({ voices: 7, voice: 'nobody' } as never)).toMatchObject({ voices: 0.8, voice: 'all' });
   });
 

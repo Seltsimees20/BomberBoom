@@ -601,6 +601,7 @@ function Friends() {
           {!isTouch && key && <> Or leave it off, and hold <Keys names={[key]} /> while you talk.</>} It is always off until you switch it on.
         </p>
         <p>A speaker next to a name lights up when they talk. Click it to mute them, only for you. How loud the others are is in the settings, under Sound.</p>
+        <p>You can also choose your microphone there, and test it. A bar turns green when the others would hear you.</p>
         <p>Use headphones. Two devices in the same room can start to whistle.</p>
       </Part>
       <Part title="At one computer">
