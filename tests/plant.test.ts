@@ -30,7 +30,7 @@ import {
 } from '../src/game/types';
 import { DEFAULT_PAD, Pad, Pads, buttonName, padLabel, padName, stickName, PAD_ACTIONS, type PadMap } from '../src/input/gamepad';
 import { Hands, atKeyboard, describePad, findWishes, type ChosenPad } from '../src/input/hands';
-import { ClickGuard, Keyboard, keyName } from '../src/input/keyboard';
+import { ClickGuard, Keyboard, MouseClock, keyName } from '../src/input/keyboard';
 import { addressOf, isValidName } from '../src/net/mailbox';
 import { Film, SCENES, type SceneName } from '../src/play/scenes';
 import type { FramePlayer } from '../src/play/session';
@@ -3208,10 +3208,10 @@ describe('keyboard', () => {
 describe('noticing an auto clicker', () => {
   type Click = [heard: number, made?: number];
   /** Returns when a program was noticed, in milliseconds after the first click. */
-  const seen = (clicks: Click[]) => {
+  const seen = (clicks: Click[], isExact = false) => {
     const guard = new ClickGuard();
     const [from] = clicks[0];
-    return clicks.filter(([heard, made]) => guard.click(heard, made)).map(([heard]) => heard - from);
+    return clicks.filter(([heard, made]) => guard.click(heard, made, isExact)).map(([heard]) => heard - from);
   };
   const random = (seed: number) => () => (seed = (seed * 48271) % 2147483647) / 2147483647;
   const rnd = random(77);
@@ -3236,11 +3236,13 @@ describe('noticing an auto clicker', () => {
   it('even clicks that are faster than 10 per second', () => {
     for (const rate of [10.5, 11, 12.5, 15, 18, 25, 33, 50, 100]) {
       const [first, ...more] = seen(mouse(even(rate, 60)));
-      // It takes 24 of them in a row, and 1.5 seconds.
-      expect(first, `${rate} per second`).toBeGreaterThanOrEqual(Math.max(1490, (24 / rate) * 990));
-      expect(first, `${rate} per second`).toBeLessThan(3500);
+      expect(first, `${rate} per second`).toBeLessThan(1700);
       expect(more.length, `${rate} per second`).toBeGreaterThan(10); // again and again for as long as it goes on
     }
+    // With a mouse that is known to be a quick one, it hardly takes any time at all.
+    for (const rate of [10.5, 11, 12, 12.5, 13.3, 15, 16.7, 18, 20, 25, 30, 40]) expect(seen(mouse(even(rate, 5)), true)[0], `${rate} per second`).toBeLessThan(900);
+    for (const rate of [12, 15, 18, 20]) expect(seen(mouse(even(rate, 5)))[0], `${rate} per second`).toBeLessThan(850);
+    for (const rate of [100, 200, 500]) expect(seen(mouse(even(rate, 5)))[0], `${rate} per second`).toBeLessThan(900);
     for (const rate of [1, 5, 8, 9.8]) expect(seen(mouse(even(rate, 60))), `${rate} per second`).toEqual([]);
     // Also one that is not perfect, one that Windows only wakes up 64 times per second, and with a bad clock.
     expect(seen(mouse(even(12, 60).map((time) => time + 2 * rnd()))).length).toBeGreaterThan(5);
@@ -3253,8 +3255,8 @@ describe('noticing an auto clicker', () => {
       for (const rate of [25, 40, 80]) {
         const times = person(rate, 30, 0.35);
         const [first, ...more] = seen(device(times));
-        expect(first, `${name}, ${rate} per second`).toBeGreaterThanOrEqual(1990);
-        expect(first, `${name}, ${rate} per second`).toBeLessThan(5000);
+        expect(first, `${name}, ${rate} per second`).toBeGreaterThanOrEqual(800);
+        expect(first, `${name}, ${rate} per second`).toBeLessThan(4000);
         expect(more.length, `${name}, ${rate} per second`).toBeGreaterThan(5);
       }
     }
@@ -3266,6 +3268,20 @@ describe('noticing an auto clicker', () => {
     for (const [name, device] of Object.entries(DEVICES)) {
       for (const off of [0.1, 0.15, 0.25]) for (const rate of [8, 10.7, 12.8, 15]) expect(seen(device(person(rate, 600, off))), `${name}, ${rate} per second, ${off * 100} %`).toEqual([]);
     }
+  });
+
+  it('knows a quick mouse by its movements', () => {
+    const moves = (step: number, count = 60) => Array.from({ length: count }, (_, n) => 5000 + n * step + 0.3 * rnd());
+    const learn = (times: number[]) => {
+      const clock = new MouseClock();
+      for (let n = 0; n < times.length; n += 5) clock.move(times.slice(n, n + 5));
+      return clock.isExact;
+    };
+    expect([1, 2, 4].map((step) => learn(moves(step)))).toEqual([true, true, true]);
+    expect([7.5, 8, 11.25, 16.7].map((step) => learn(moves(step)))).toEqual([false, false, false, false]);
+    expect(learn(moves(1, 10))).toBe(false); // that is too early to say
+    // Even then nobody is caught who clicks by hand.
+    for (const off of [0.1, 0.15, 0.25]) for (const rate of [10.7, 12.8, 15]) expect(seen(mouse(person(rate, 600, off)), true), `${rate} per second, ${off * 100} %`).toEqual([]);
   });
 
   it('nobody who drags a finger over the button', () => {

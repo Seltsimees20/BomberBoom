@@ -16,7 +16,7 @@ import { TEAM_COUNTS, fillTeams, punisherOf, teamSize } from '../game/teams';
 import { AIMING, BTN_PACE, mergeInput, packOrders, type DeathCause, type Dir, type Ending, type GameEvent, type Point } from '../game/types';
 import { Pads, padLabel, type Pad } from '../input/gamepad';
 import { Hands, atKeyboard, describePad, findWishes, type Hand, type Wish } from '../input/hands';
-import { ClickGuard, Keyboard, type PlayerKeys } from '../input/keyboard';
+import { ClickGuard, Keyboard, MouseClock, type PlayerKeys } from '../input/keyboard';
 import { hideRing, keepRing, moveRing, pressBack, pressExtra, pressMain, pressRing, showRing } from '../input/ring';
 import { isTouch } from '../input/touch';
 import { Link, type CloseReason, type Signal } from '../net/link';
@@ -278,6 +278,10 @@ class App {
     });
     addEventListener('gamepadconnected', () => this.watchPads());
     addEventListener('pointermove', (e) => this.moveMouse(e));
+    addEventListener('pointermove', (e) => {
+      // Between two pictures it has often moved several times, and only here one hears of all of them.
+      if (e.pointerType === 'mouse') this.mouseClock.move((e.getCoalescedEvents?.() ?? []).map((move) => move.timeStamp));
+    });
     let { orders } = settings.get();
     settings.subscribe(() => {
       if (settings.get().orders === orders) return;
@@ -1287,6 +1291,7 @@ class App {
 
   /** By player here and by button. Two fingers on two keys are not a program. */
   private guards = new Map<string, ClickGuard>();
+  private mouseClock = new MouseClock();
   /** When each key was let go. */
   private released = new Map<string, number>();
 
@@ -1300,7 +1305,7 @@ class App {
     const name = `${player} ${button}`;
     const guard = this.guards.get(name) ?? new ClickGuard();
     this.guards.set(name, guard);
-    if (!guard.click(performance.now(), time)) return;
+    if (!guard.click(performance.now(), time, this.mouseClock.isExact)) return;
     this.guards.clear();
     if (session instanceof HostSession) session.punish(0, player);
     else this.uplink?.link.send({ t: 'caught', player });

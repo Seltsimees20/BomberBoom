@@ -303,8 +303,8 @@ Browsers only allow the microphone on addresses that start with `https://`, like
 
 They do not pay off here. Whoever is caught gets a flashing screen, "Nice try!", and a wheel that decides what they get for it. It spins for 3 seconds, and until then they cannot do anything. Everybody else sees it above their head. There are two ways to be caught:
 
-- **Even clicks:** more than 10 per second, and always the same time from one to the next. People are never that even. The game needs 24 clicks in a row to be sure, so that takes about 2 seconds.
-- **Too many clicks:** more than 20 per second, for 2 seconds without a break. Nobody can drag a finger over a mouse button for that long.
+- **Even clicks:** more than 10 per second, and always the same time from one to the next. People are never that even. The more even the clicks are, the fewer of them the game needs to be sure: 8 to 12 are enough for most programs, and that takes 0.5 to 0.8 seconds. With some mice a few speeds take up to 2 seconds, because these mice make people look even too.
+- **Too many clicks:** more than 20 per second, for 1.2 seconds without a break, or 80 clicks without one. Nobody can drag a finger over a mouse button for that long.
 
 A program that clicks unevenly, and not more than 20 times per second, looks like a person and is not caught.
 

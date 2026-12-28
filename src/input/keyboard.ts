@@ -269,11 +269,13 @@ export class Keyboard {
 /** Whoever clicks faster than this, in a second, and as evenly as a clock ticks, lets a program do it. */
 export const EVEN_CLICKS = 10;
 /** And so does whoever clicks faster than this, however evenly, for longer than anybody can drag a finger over a
- *  mouse button. That makes 30 clicks in a second and more, but not for 2 seconds without a break. */
+ *  mouse button. That makes 30 clicks in a second and more, but not for much longer without a break. */
 export const MOST_CLICKS = 20;
 
 // Everything in milliseconds.
-const LONGEST_DRAG = 2000;
+const LONGEST_DRAG = 1200;
+/** Nor does any drag have so many clicks in it, however short it was. */
+const LARGEST_DRAG = 80;
 const BREAK = 100; // while the finger goes back for the next drag
 /** From one click to the next, people are 5 to 20 percent off, and programs hardly at all. But a few clicks in a row
  *  can be even by chance, and those of a drag as well: with a slow mouse, all of them come 16 ms apart. */
@@ -286,9 +288,40 @@ const perSecond = (gaps: number[]) => (gaps.length * 1000) / gaps.reduce((sum, g
 const ago = (times: number[], ms: number) => times.findLastIndex((time) => times.at(-1)! - time >= ms);
 
 function isEndless(times: number[]) {
-  const from = ago(times, LONGEST_DRAG);
-  const gaps = gapsOf(times.slice(from));
-  return from >= 0 && perSecond(gaps) > MOST_CLICKS && gaps.every((gap) => gap <= BREAK);
+  const from = Math.max(ago(times, LONGEST_DRAG), times.length - LARGEST_DRAG);
+  const gaps = gapsOf(times.slice(Math.max(0, from)));
+  // All the time, and not only in a short moment while they click as usual before it.
+  const half = gaps.length >> 1;
+  return from >= 0 && [gaps.slice(0, half), gaps.slice(half)].every((part) => perSecond(part) > MOST_CLICKS) && gaps.every((gap) => gap <= BREAK);
+}
+
+/** Hardly anybody is less than so much off, compared with the time from one click to the next. */
+const PERSON = 0.08;
+/** It is a program if a person would need more luck than 1 to e^16 for that. */
+const SURE = 16;
+/** A mouse that only looks at its button every so often: then a person has the very same gap again and again. */
+const SLOW_MICE = [7.5, 8, 11.25, 1000 / 64];
+/** No clock is trusted any further than this. */
+const FINEST = 2;
+/** So many of the last clicks can matter. */
+const MOST_GAPS = 60;
+/** Fast clicks can come from a drag. Those of a good program are caught after this time, and not sooner. */
+const DRAG = { gap: 40, time: 600 };
+
+/** The more even the last few clicks are, the fewer of them it takes to know that nobody can do that. */
+function isClock(times: number[], isExact: boolean) {
+  for (let n = 6; n <= MOST_GAPS && n < times.length; n++) {
+    const gaps = gapsOf(times.slice(-n - 1));
+    const usual = 1000 / perSecond(gaps);
+    if (usual >= 1000 / EVEN_CLICKS || gaps[0] > BREAK) return false;
+    if (usual < DRAG.gap && usual * n < DRAG.time) continue;
+    const off = Math.max(...gaps.map((gap) => Math.abs(gap - usual)));
+    const step = isExact ? 0 : Math.max(...SLOW_MICE.filter((ms) => Math.abs(usual - Math.round(usual / ms) * ms) < 0.35), 0);
+    // How often a gap of a person would be as close to the others as these are.
+    const chance = Math.max(2 * off, step, FINEST) / (2.5 * PERSON * usual * (step ? 1.25 : 1));
+    if (chance < 1 && -n * Math.log(chance) >= (step ? SURE + 2 : SURE)) return true;
+  }
+  return false;
 }
 
 const lastGaps = (times: number[]) => gapsOf(times.slice(Math.max(0, Math.min(times.length - 1 - EVEN.gaps, ago(times, EVEN.time)))));
@@ -307,16 +340,32 @@ const isCoarse = (times: number[]) => lastGaps(times).every((gap) => Math.abs(ga
 /** And some browsers round every time, so that nobody can be recognised by it. */
 const isRounded = (time: number) => [1000 / 60, 100].some((step) => Math.abs(time / step - Math.round(time / step)) < 0.001);
 
+/** Finds out from its movements whether a mouse is a quick one. Then even clicks are not the fault of the mouse. */
+export class MouseClock {
+  isExact = false;
+  private times: number[] = [];
+
+  /** When it has moved, as exactly as the computer knows that. */
+  move(times: number[]) {
+    if (this.isExact) return;
+    // Two at the same moment have only been waiting for each other.
+    for (const time of times) if (time - (this.times.at(-1) ?? -Infinity) > 0.2) this.times.push(time);
+    this.times = this.times.slice(-31);
+    const gaps = gapsOf(this.times);
+    this.isExact = gaps.length >= 30 && gaps.toSorted((a, b) => a - b)[24] < 5;
+  }
+}
+
 /** Finds out whether somebody lets a program click for them. */
 export class ClickGuard {
   private clicks: { heard: number; made: number }[] = [];
 
   /** One more click. Says whether only a program clicks like that. `heard` is when the game has noticed it, and `made`
-   *  is when the computer says that it was. Without that, nobody can tell how even they are. */
-  click(heard: number, made?: number) {
+   *  is when the computer says that it was. Without that, nobody can tell how even they are. `isExact`: see MouseClock. */
+  click(heard: number, made?: number, isExact = false) {
     this.clicks = [...this.clicks.filter((click) => heard - click.heard < 3000), { heard, made: made ?? heard }];
     const times = this.clicks.map((click) => click.made);
-    const isClockwork = () => isEven(isCoarse(times) ? this.clicks.map((click) => click.heard) : times);
+    const isClockwork = () => (!isCoarse(times) && isClock(times, isExact)) || isEven(isCoarse(times) ? this.clicks.map((click) => click.heard) : times);
     if (!isEndless(times) && (made === undefined || isRounded(heard) || !isClockwork())) return false;
     this.clicks = [];
     return true;
