@@ -1,7 +1,7 @@
 // Paints the board on a canvas. The floor and bricks are kept as one finished picture and only
 // repainted where a tile changed, so a full board with 8 players stays smooth.
 
-import { AIRSTRIKE_RADIUS, BOMB_FUSE, BULLET_SPEED, FORT_RADIUS, FORT_WALL, GRID_H, GRID_W, INFINITE, ITEM_FLAME, TPS, VORTEX_RADIUS, WEAPON, WEAPONS, WHEEL_REST, fateOn } from '../game/constants';
+import { AIRSTRIKE_RADIUS, BOMB_FUSE, BRICK_HP, BULLET_SPEED, FORT_RADIUS, FORT_WALL, GRID_H, GRID_W, INFINITE, ITEM_FLAME, TPS, VORTEX_RADIUS, WEAPON, WEAPONS, WHEEL_REST, fateOn } from '../game/constants';
 import {
   AUTO_PISTOL,
   AUTO_SHOTGUN,
@@ -39,7 +39,7 @@ import {
 import type { Area } from '../game/maps';
 import { BIG_MAPS, Zone, type BigMap, type Colors } from '../game/sites';
 import { TEAMS } from '../game/teams';
-import { DX, DY, FLOOR, ShotKind, StrikeKind, WALL, columnOf, hpOf, isBrick, isFort, rowOf, type BlastKind, type Board, type Burst, type GameEvent, type Point } from '../game/types';
+import { DX, DY, FLOOR, ShotKind, StrikeKind, WALL, block, columnOf, hpOf, isBlock, isFort, rowOf, type BlastKind, type Board, type Burst, type GameEvent, type Point } from '../game/types';
 import type { Frame, FramePlayer } from '../play/session';
 import { blinded, clarityOf, inView, isHidden, isUnseen, type View } from '../play/sight';
 import { FACE, HOT_BOMB, ICONS, SPRITES, angleOf, dataUrl, playerSvg, FIELDS, fatePicture, turnOf, wheelOf } from './sprites';
@@ -186,11 +186,14 @@ export function paintTile(ctx: CanvasRenderingContext2D, x: number, y: number, t
   const strong = isFort(tile);
   const hp = hpOf(tile);
   const whole = strong && hp > 5;
-  const [base, edge, light] = !strong
-    ? ['#a16207', '#854d0e', '#b97a14']
-    : whole
-      ? ['#713f12', '#422006', '#87501b']
-      : ['#eab308', '#ca8a04', '#f7cf3c'];
+  const isPut = isBlock(tile);
+  const [base, edge, light] = isPut
+    ? ['#c07f1c', '#7c4a0c', '#e0a43a']
+    : !strong
+      ? ['#a16207', '#854d0e', '#b97a14']
+      : whole
+        ? ['#713f12', '#422006', '#87501b']
+        : ['#eab308', '#ca8a04', '#f7cf3c'];
   box(edge, 0, 0, 1, 1);
   if (t < 12) {
     // Too small for a brick pattern: one brick per tile, with a line of mortar.
@@ -208,6 +211,17 @@ export function paintTile(ctx: CanvasRenderingContext2D, x: number, y: number, t
     }
   });
   if (whole) for (const [cx, cy] of [[0.13, 0.13], [0.87, 0.13], [0.13, 0.87], [0.87, 0.87]]) box('#eab308', cx - 0.05, cy - 0.05, cx + 0.05, cy + 0.05);
+  if (isPut) {
+    // Somebody has put it there: it has a steel frame around it.
+    const f = 0.11;
+    box('#64748b', 0, 0, 1, f);
+    box('#64748b', 0, 0, f, 1);
+    box('#475569', 0, 1 - f, 1, 1);
+    box('#475569', 1 - f, 0, 1, 1);
+    box('#a9b8cc', 0, 0, 1, 0.04);
+    box('#1e293b', 0, 0.96, 1, 1);
+    for (const [cx, cy] of [[0, 0], [1 - f, 0], [0, 1 - f], [1 - f, 1 - f]]) box('#cbd5e1', cx + 0.03, cy + 0.03, cx + 0.08, cy + 0.08);
+  }
 
   const cracks = whole ? 10 - hp : 5 - hp;
   if (cracks <= 0) return;
@@ -311,6 +325,8 @@ const LOOKS: Record<number, Look> = {
 };
 /** In the usual games nobody has their gun in their hands. */
 const EMPTY_HANDED = 0.55;
+/** What is left of a block. */
+const CHIPS = ['#c07f1c', '#7c4a0c', '#64748b'];
 const looksOf = (weapon?: number) => LOOKS[weapon ?? WEAPON.gun] ?? LOOKS[WEAPON.gun];
 const FLASH_LENGTH = 0.075;
 const RECOIL_TIME = 0.13;
@@ -441,12 +457,16 @@ export class Renderer {
     switch (e[0]) {
       case 'tile': {
         const before = this.tiles[e[1]];
-        if (e[2] !== FLOOR || before === 255 || before === FLOOR) break;
-        if (!this.isNear(columnOf(frame, e[1]), rowOf(frame, e[1]))) break;
-        const colors = before === WALL ? ['#374151', '#4b5768'] : isFort(before) ? ['#713f12', '#eab308'] : ['#a16207', '#854d0e', '#b97a14'];
+        if (before === 255 || !this.isNear(columnOf(frame, e[1]), rowOf(frame, e[1]))) break;
+        if (e[2] === block(BRICK_HP)) this.scatter(columnOf(frame, e[1]), rowOf(frame, e[1]), ['#e7e5e4', '#a8a29e'], 6, 2.4, 0.08, 0.3); // solid from now on
+        if (e[2] !== FLOOR || before === FLOOR) break;
+        const colors = before === WALL ? ['#374151', '#4b5768'] : isFort(before) ? ['#713f12', '#eab308'] : isBlock(before) ? CHIPS : ['#a16207', '#854d0e', '#b97a14'];
         this.scatter(columnOf(frame, e[1]), rowOf(frame, e[1]), colors, 5, 5, 0.11, 0.45);
         break;
       }
+      case 'block':
+        if (e[2] < 0 && this.isNear(columnOf(frame, e[1]), rowOf(frame, e[1]))) this.scatter(columnOf(frame, e[1]), rowOf(frame, e[1]), CHIPS, 7, 5, 0.11, 0.45);
+        break;
       case 'blast': {
         const [, kind, [i], , { x, y } = { x: columnOf(frame, i), y: rowOf(frame, i) }] = e;
         if (this.isNear(x, y)) this.shake = Math.min(1, this.shake + SHAKES[kind]);
@@ -762,6 +782,7 @@ export class Renderer {
     this.paintGround(frame, big);
     this.paintMarks(frame, dt);
     if (big) this.paintLetters(big);
+    this.paintBlocks(frame);
     this.paintHill(frame);
     this.paintItems(frame);
     this.paintCharges(frame);
@@ -852,6 +873,29 @@ export class Renderer {
       ctx.fillText(name, (x + 0.64) * t, (y + 0.62) * t);
     }
     ctx.globalAlpha = 1;
+  }
+
+  /** Blocks that somebody still stands in. Everything goes through them. */
+  private paintBlocks(frame: Frame) {
+    const { plant } = frame;
+    if (!plant || plant.blocks.length === 0) return;
+    const { ctx, t } = this;
+    const picture = this.stamp('block to be', t, (pen, size) => {
+      paintTile(pen, 0, 0, size, block(BRICK_HP), false);
+      return true;
+    });
+    const line = Math.max(1.5, t * 0.07);
+    ctx.save();
+    ctx.strokeStyle = '#fef08a';
+    ctx.lineWidth = line;
+    ctx.setLineDash([t * 0.22, t * 0.12]);
+    ctx.lineDashOffset = this.calm ? 0 : -this.seconds * t * 0.7;
+    for (const { i } of plant.blocks) {
+      const [x, y] = [columnOf(frame, i), rowOf(frame, i)];
+      this.put(picture, x, y, { alpha: 0.6 });
+      ctx.strokeRect(x * t + line / 2, y * t + line / 2, t - line, t - line);
+    }
+    ctx.restore();
   }
 
   /** King of the hill: in the colour of whoever is there, and in the colours of all of them while they fight for it. */
@@ -1232,7 +1276,7 @@ export class Renderer {
       if (age < 0 || left <= 0 || !this.isNear(mx, my)) continue;
       // From the back to the front, so that the flames cover each other in the right order.
       for (const i of tiles.toSorted((a, b) => a - b)) {
-        if (!fireAt(plant, i, tick)) continue; // there is smoke
+        if (!fireAt(plant, i, tick) || frame.tiles[i] !== FLOOR) continue; // there is smoke, or a block
         const [x, y] = [columnOf(frame, i), rowOf(frame, i)];
         const strength = Math.min(1, Math.max(0, age * 7 - Math.hypot(x - mx, y - my)), left / 0.9);
         if (strength <= 0) continue;
@@ -1757,10 +1801,12 @@ export function paintMap(canvas: HTMLCanvasElement, board: Board, tile: number, 
   const { wallEdge, floor } = big?.colors ?? USUAL_COLORS;
   board.tiles.forEach((code, i) => {
     const [x, y] = [columnOf(board, i) * tile, rowOf(board, i) * tile];
-    ctx.fillStyle = code === WALL ? wallEdge : isBrick(code) ? '#a16207' : floor;
+    // What somebody has put there is a surprise for the other side, so it is not on any map.
+    const isFree = code === FLOOR || isBlock(code);
+    ctx.fillStyle = code === WALL ? wallEdge : isFree ? floor : '#a16207';
     ctx.fillRect(x, y, tile, tile);
     const zone = big?.zones[i];
-    if (!zone || code !== FLOOR) return;
+    if (!zone || !isFree) return;
     ctx.fillStyle = zone === Zone.A ? '#d98a72' : zone === Zone.B ? '#7d9fdc' : zone === Zone.Terrorists ? '#e3b04b' : '#6fa3c8';
     ctx.fillRect(x, y, tile, tile);
   });

@@ -17,6 +17,7 @@ export const SFX = [
   'vortexAppear',
   'fortify',
   'blockPlace',
+  'putBlock',
   'projectileHit',
   'airstrikeConfirm',
   'placeSatchel',

@@ -5,7 +5,7 @@ import { useStore } from '../app/store';
 import { audio, voice } from '../audio/audio';
 import { DT, FATES, GRID_H, GRID_W, INFINITE, WALK_SPEED, WEAPON, WEAPONS, fateOn, isAimed } from '../game/constants';
 import { kamikazeTiles, mapName } from '../game/engine';
-import { C4_TICKS, GRENADES, GRENADE_SLOT, armName, isGun, paceWith } from '../game/plant';
+import { C4_TICKS, GEAR, GRENADES, armName, isGun, paceWith } from '../game/plant';
 import { blocksLeft, isReady } from '../game/player';
 import { hasSwaps } from '../game/shop';
 import { BIG_MAPS } from '../game/sites';
@@ -174,7 +174,7 @@ function inHand(p: HudPlayer) {
 }
 
 /** Whether this player has any use for secondary fire. */
-const hasSatchel = (p?: HudPlayer) => p !== undefined && (p.loadout.includes(WEAPON.satchel) || p.hasCharges);
+const hasSatchel = (p?: HudPlayer) => p !== undefined && (p.loadout.includes(WEAPON.satchel) || p.ammo[WEAPON.satchel] > 0 || p.hasCharges);
 
 /** Follows the numbers around the board. Only re-renders when one of them changes. */
 function useHud(session: Session) {
@@ -268,11 +268,11 @@ function usePointer(session: Session, canvas: { current: HTMLCanvasElement | nul
       if (e.target !== canvas.current && !(e.target as Element).matches('main, main > div')) return;
       follow(e);
       const p = me();
-      if (e.button === 2) return p && app.shootSecond();
+      if (e.button === 2) return p && app.shootSecond(e.timeStamp);
       if (!p) camera.next(); // whoever is out looks at the next one
       if (!p || (hasCrosshair(p) && tile() === null)) return; // there is nothing beside the board
       app.point(direction(), tile());
-      app.shoot(tile());
+      app.shoot(tile(), e.timeStamp);
     };
     const release = (e: globalThis.PointerEvent) => e.button === 0 && app.stopShooting();
     addEventListener('pointermove', move);
@@ -1125,7 +1125,7 @@ function Weapons({ player: p, look, rows, first, onBuy }: WeaponsProps) {
 /** Bomb plant mode: health, money, and what else they carry. */
 function SoldierLine({ player: { loadout, ammo, slot }, soldier: { health, money, kit } }: { player: HudPlayer; soldier: NonNullable<HudPlayer['soldier']> }) {
   const { session } = useStore(app.state);
-  const others = GRENADES.filter((kind) => ammo[kind] > 0 && kind !== loadout[GRENADE_SLOT]);
+  const others = [...GRENADES, ...GEAR].filter((kind) => ammo[kind] > 0 && !loadout.includes(kind));
   const hasIt = session?.hud().plant?.carrier === slot;
   return (
     <span className="flex flex-wrap items-center gap-x-[.9em] gap-y-[.3em]">

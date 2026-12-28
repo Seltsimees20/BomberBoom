@@ -2,7 +2,7 @@
 // fits all of them. The same drawings are used on the board (painted to a canvas) and in menus.
 
 import { FATE, FATES, ITEM_FLAME, WEAPON, WHEEL_REST, WHEEL_TICKS } from '../game/constants';
-import { FIREBOMB, FRAG, GUNS, KIT, SMOKE } from '../game/plant';
+import { AMMO, BLOCK, FIREBOMB, FRAG, GUNS, KIT, SMOKE } from '../game/plant';
 import type { DeathCause, Dir, Fate } from '../game/types';
 
 const FRAME = 'viewBox="0 0 32 32" width="32" height="32"';
@@ -318,6 +318,23 @@ export const SPRITES = {
      <path d="M16 16.6 L19.4 12.2 M16 16.6 L12.6 12.2" stroke="#e2e8f0" stroke-width="2.2" stroke-linecap="round"/>`,
     vertical('q', [0, '#4f9cf5'], [1, '#1e4f96']),
   ),
+  block: svg(
+    `<rect x="2.6" y="2.6" width="26.8" height="26.8" rx="1.6" fill="#64748b" stroke="${INK}" stroke-width="1.6"/>
+     <rect x="6" y="6" width="20" height="20" fill="#7c4a0c" stroke="${INK}" stroke-width="1.1"/>
+     <path d="M6.6 6.6 H15 V11.8 H6.6 Z M16.4 6.6 H25.4 V11.8 H16.4 Z M6.6 13.2 H11 V18.8 H6.6 Z M12.4 13.2 H20.6 V18.8 H12.4 Z M22 13.2 H25.4 V18.8 H22 Z M6.6 20.2 H15 V25.4 H6.6 Z M16.4 20.2 H25.4 V25.4 H16.4 Z" fill="#c07f1c"/>
+     <path d="M6.6 7.2 H15 M16.4 7.2 H25.4 M6.6 13.8 H11 M12.4 13.8 H20.6 M22 13.8 H25.4 M6.6 20.8 H15 M16.4 20.8 H25.4" stroke="#e0a43a" stroke-width="1.2"/>
+     <path d="M4.2 4.4 H27.8" stroke="#a9b8cc" stroke-width="1.2"/>
+     <g fill="#e2e8f0" stroke="${INK}" stroke-width=".8"><circle cx="4.9" cy="4.9" r="1.3"/><circle cx="27.1" cy="4.9" r="1.3"/><circle cx="4.9" cy="27.1" r="1.3"/><circle cx="27.1" cy="27.1" r="1.3"/></g>`,
+  ),
+  ammo: svg(
+    `<path d="M9.4 11 V7 Q9.4 5 11.4 5 H20.6 Q22.6 5 22.6 7 V11" fill="none" stroke="${INK}" stroke-width="4"/>
+     <path d="M9.4 11 V7 Q9.4 5 11.4 5 H20.6 Q22.6 5 22.6 7 V11" fill="none" stroke="#94a3b8" stroke-width="1.8"/>
+     <path d="M3.2 13.4 H28.8 V26.6 Q28.8 28.6 26.8 28.6 H5.2 Q3.2 28.6 3.2 26.6 Z" fill="url(#am)" stroke="${INK}" stroke-width="1.6" stroke-linejoin="round"/>
+     <path d="M2.2 9.6 H29.8 V14.6 H2.2 Z" fill="#7f9152" stroke="${INK}" stroke-width="1.5" stroke-linejoin="round"/>
+     <g fill="#fbbf24" stroke="${INK}" stroke-width="1"><path d="M7.4 26 V20 Q9.3 15.6 11.2 20 V26 Z"/><path d="M14.1 26 V20 Q16 15.6 17.9 20 V26 Z"/><path d="M20.8 26 V20 Q22.7 15.6 24.6 20 V26 Z"/></g>
+     <path d="M7.6 23.6 H11 M14.3 23.6 H17.7 M21 23.6 H24.4" stroke="#92400e" stroke-width="1.2"/>`,
+    vertical('am', [0, '#6b7d42'], [1, '#3f4d24']),
+  ),
   c4: svg(
     `<path d="M22 11 C27.5 8 28 4.5 23.5 3.2 M10 11 C4.5 8 4 4.5 8.5 3.2" stroke="#dc2626" stroke-width="1.8" fill="none" stroke-linecap="round"/>
      <rect x="3" y="8.5" width="26" height="18.5" rx="2.2" fill="url(#p)" stroke="${INK}" stroke-width="1.5"/>
@@ -390,7 +407,7 @@ export const HOT_BOMB = SPRITES.bomb
 export const ICONS: SpriteName[] = [];
 for (const [id, index] of Object.entries(WEAPON)) ICONS[index] = id as SpriteName;
 ICONS[ITEM_FLAME] = 'flame';
-Object.assign(ICONS, Object.fromEntries(Object.entries(GUNS).map(([kind, { cause }]) => [kind, cause])), { [FRAG]: 'frag', [SMOKE]: 'smoke', [KIT]: 'kit', [FIREBOMB]: 'firebomb' });
+Object.assign(ICONS, Object.fromEntries(Object.entries(GUNS).map(([kind, { cause }]) => [kind, cause])), { [FRAG]: 'frag', [SMOKE]: 'smoke', [KIT]: 'kit', [FIREBOMB]: 'firebomb', [BLOCK]: 'block', [AMMO]: 'ammo' });
 
 /** What somebody was killed with. */
 export const iconOf = (cause: Exclude<DeathCause, 'left'>): SpriteName => (cause === 'air' ? 'airstrike' : cause === 'fire' ? 'firebomb' : cause);

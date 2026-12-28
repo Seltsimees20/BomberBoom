@@ -6,7 +6,7 @@ import { GRID_H, GRID_W, MAX_LOCAL, MAX_PLAYERS, MAX_SLOTS } from '../game/const
 import { USUAL } from '../game/types';
 import { MAPS, buildTiles } from '../game/maps';
 import { HILL_MAPS } from '../game/modes';
-import { GRENADE_SLOT, SLOTS } from '../game/plant';
+import { GEAR_SLOT, GRENADE_SLOT, SLOTS } from '../game/plant';
 import { hasSwaps, slotsOf } from '../game/shop';
 import { PAD_ACTIONS, type PadAction } from '../input/gamepad';
 import { atKeyboard } from '../input/hands';
@@ -535,6 +535,10 @@ function KeyHints({ room }: { room: Room }) {
           <li className="flex flex-wrap gap-x-4 gap-y-1">
             <span>
               Next grenade <Keys names={[keyName(controls.weapons[GRENADE_SLOT])]} />
+              again
+            </span>
+            <span>
+              Satchels, blocks <Keys names={[keyName(controls.weapons[GEAR_SLOT])]} />
               again
             </span>
             <span>

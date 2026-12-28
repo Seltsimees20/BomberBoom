@@ -301,7 +301,12 @@ Browsers only allow the microphone on addresses that start with `https://`, like
 
 ### Auto clickers
 
-They do not pay off here. The gun fires twice a second, however fast somebody clicks. And whoever fires more than 20 times per second, for a whole second, gets a flashing screen, "Nice try!", and a wheel that decides what they get for it. It spins for 3 seconds, and until then they cannot do anything. Everybody else sees it above their head.
+They do not pay off here. Whoever is caught gets a flashing screen, "Nice try!", and a wheel that decides what they get for it. It spins for 3 seconds, and until then they cannot do anything. Everybody else sees it above their head. There are two ways to be caught:
+
+- **Even clicks:** more than 10 per second, and always the same time from one to the next. People are never that even. The game needs 24 clicks in a row to be sure, so that takes about 2 seconds.
+- **Too many clicks:** more than 20 per second, for 2 seconds without a break. Nobody can drag a finger over a mouse button for that long.
+
+A program that clicks unevenly, and not more than 20 times per second, looks like a person and is not caught.
 
 | On the wheel | What they get |
 | --- | --- |
@@ -314,7 +319,7 @@ They do not pay off here. The gun fires twice a second, however fast somebody cl
 | Jammed | Their weapons do not work for 8 seconds. |
 | Empty pockets | Everything that they have besides a bomb flies away, and others can pick it up. |
 
-None of that can hurt anybody else. It counts for the mouse, the keys, controllers and phones, in every game, and for each button on its own: two fast hands are fine.
+None of that can hurt anybody else. It counts in every game, and for each button on its own: two fast hands are fine. Even clicks count for the mouse and the keyboard, and too many of them also for controllers and phones.
 
 ### Loadout and buy menu
 
@@ -331,7 +336,7 @@ Choose your weapons in the **buy menu**: press `B` in the lobby or during the ga
 
 Broken blocks can drop anything: ammunition, a weapon that you do not have yet, an extra bomb, or a bigger blast. And whoever dies drops everything they still had, each thing on a tile of its own around them.
 
-- For the gun you get 25 bullets. Everything else is one: one bomb, one rocket, or one tile more of blast. What somebody else has left behind is as much as they still had.
+- For the gun you get 5 bullets. Everything else is one: one bomb, one rocket, or one tile more of blast. What somebody else has left behind is as much as they still had.
 - An explosion destroys everything that lies on the floor there. Only what falls out of a block, or out of a player, in that very explosion stays. The same goes for bombs that set each other off, and for all the bombs of one carpet bomb.
 - You pick something up as soon as you touch it, if you already have it or a slot is empty. Slots are empty when the mode gives you nothing for them, like all but the bomb in Hard. A weapon that is used up shows 0 and keeps its slot.
 - When all your slots are full, any other weapon waits on the floor until you press `E`. Above your head you see what you would get, and what you would put down for it. It takes the slot of a weapon that is used up, if you have one, or else that of the weapon in your hand. The bomb always stays, so if that is in your hand, it takes the last slot.
@@ -393,7 +398,7 @@ The score counts the rounds everybody has won. It starts over when the host clic
 | Bomb | 1 at a time | Goes off after 3 seconds in a cross and sets off every other bomb it reaches. |
 | Satchel | 2 | Lies on the floor, where the others can hardly see it. Clears 5 x 5 tiles when you press secondary fire, when anybody shoots it, or when another explosion reaches it. |
 | Kamikaze | 1 | Blows you up, with 5 x 5 tiles around you, even solid walls, and everything in all four directions up to the next wall. If it gets everybody else, you win. If not, the game goes on without you. |
-| Gun | 25 | Fires 2 bullets per second. Breaks a brick in 5 shots. Sets off bombs and satchels. |
+| Gun | 10 | Breaks a brick in 5 shots. Sets off bombs and satchels. |
 | Rocket | 2 | Much faster than a player. Blows a 7 x 7 hole when it hits something or touches a player. One bullet from behind sets it off in mid-air. |
 | Blockbuster | 5 | Flies through everything and breaks every brick on its way. Strong bricks take two. |
 | Block layer | 1 | Leaves a row of bricks behind it. |
@@ -501,6 +506,7 @@ The first side with 13 rounds wins. The host can also pick 3, 5 or 8. In the mid
 |  | Bomb | Free | Like in the other games. |
 |  | Pistol | Free | 30 bullets, 4 hits. |
 | Equipment | Defuse kit | $400 | Only counter-terrorists see it in their buy menu. |
+| Equipment | Block | $400 | A pack of 8. Puts a block down where you stand. |
 | Equipment | Satchel | $600 | Up to 2. Secondary fire sets them off, 5 x 5 tiles. |
 | Pistols | Dual pistols | $300 | 40 bullets, 5 hits. One in each hand: they fire as fast as you can click. |
 | Pistols | Burst pistol | $500 | 36 bullets, 4 hits. 3 bullets with every click. |
@@ -525,7 +531,21 @@ The first side with 13 rounds wins. The host can also pick 3, 5 or 8. In the mid
 
 The bullets of the three sniper rifles are there at once, however far that is. A silenced gun has no flash, only those within 12 tiles hear it, and it does not give you away for long when you hide.
 
-You carry all of this at the same time: the bomb in slot 1, one big gun from mid-tier or rifles in slot 2, a pistol in slot 3, grenades in slot 4 and satchels in slot 5. The number of the slot is also the key for it. Every explosion kills at once. All grenades go off half a second after they land. Press `4` again for the next kind of grenade.
+You carry all of this at the same time. The number of the slot is also the key for it:
+
+| Slot | What is in it |
+| --- | --- |
+| 1 | One big gun, from mid-tier or rifles |
+| 2 | A pistol |
+| 3 | The bomb |
+| 4 | Grenades. Press `4` again for the next kind. |
+| 5 | Satchels and blocks. Press `5` again to change between them. |
+
+`Q` and `R`, or `LB` and `RB` on a controller, go through everything that you have. Every explosion kills at once. All grenades go off half a second after they land.
+
+**Blocks.** Fire puts one down on the tile where you stand. It is solid as soon as you step out of it, and until then bullets still go through it. If somebody else stands in it, it waits for them too. 5 bullets or any explosion break it, like every other block. You can use them to close a way, to hide behind, or to protect the C4. Whoever stands next to the C4 can still defuse it, but they have to get there first.
+
+**Ammo.** In about every second block of the map there is a box of ammo. Break the block and walk over the box: it is for your big gun, or for your pistol if you have none, and it has a third of what the gun comes with in it. You can have up to twice as much as a gun comes with. In the next round it is full again, not more than that.
 
 The bomb, satchels and the C4 stay exactly where you put them, also between two tiles. The explosion begins right there and is as big as always. A bomb between two rows reaches into both of them, and breaks the bricks on both sides if at least a quarter of them is in it.
 
@@ -595,8 +615,7 @@ This has no relay, everything else works. `npm test` runs the tests: the game ru
 | --- | --- |
 | Speeds, damage, what drops, how much a power-up gives, the usual loadout, buy time, colours | `src/game/constants.ts` |
 | How many blocks it takes to unlock an airstrike | `blocksBefore` in `src/game/constants.ts` |
-| How fast the gun fires | `GUN_PAUSE` in `src/game/constants.ts` |
-| Auto clickers: what is on the wheel, for how long, and from how many clicks on | `FATES` in `src/game/constants.ts`, and `MOST_CLICKS` in `src/input/keyboard.ts` |
+| Auto clickers: what is on the wheel, for how long, and from how many clicks on | `FATES` in `src/game/constants.ts`, and `EVEN_CLICKS` and `MOST_CLICKS` in `src/input/keyboard.ts` |
 | What the sticks and buttons of a controller do at first | `DEFAULT_PAD` in `src/input/gamepad.ts` |
 | The modes as they come | `src/game/modes.ts` |
 | Teams: names, colours, who starts where | `src/game/teams.ts` |

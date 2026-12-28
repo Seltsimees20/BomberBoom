@@ -39,10 +39,6 @@ export const SATCHEL_RADIUS = 2; // 5 x 5 tiles
 // --- Projectiles ---------------------------------------------------------
 /** Faster than a rocket, so that you can shoot down your own from behind. */
 export const BULLET_SPEED = 20;
-/** The gun fires twice a second. In bomb plant mode every gun has a rate of its own. */
-export const GUN_PAUSE = ms(500);
-/** A press that comes this much too early still counts. */
-export const GUN_EARLY = ms(150);
 export const ROCKET_SPEED = 14;
 export const BLOCKBUSTER_SPEED = 8;
 export const ROCKET_RADIUS = 3; // 7 x 7 tiles
@@ -106,7 +102,7 @@ export const FORT_HP = 10;
 export const EXPLOSION_DAMAGE = 10;
 
 /** What one power-up gives you: bullets for the gun, and just one of everything else. */
-export const pickupOf = (item: number) => (item === WEAPON.gun ? 25 : 1);
+export const pickupOf = (item: number) => (item === WEAPON.gun ? 5 : 1);
 /** How close you have to be to pick something up, in tiles. From 0.8 on you would not even touch it. */
 export const PICKUP_DISTANCE = 0.75;
 /** An amount that never gets less. */
@@ -114,7 +110,7 @@ export const INFINITE = 999;
 
 export const WEAPONS = [
   { id: 'bomb', name: 'Bomb', start: 1 },
-  { id: 'gun', name: 'Gun', start: 25 },
+  { id: 'gun', name: 'Gun', start: 10 },
   { id: 'rocket', name: 'Rocket', start: 2 },
   { id: 'blockbuster', name: 'Blockbuster', start: 5 },
   { id: 'blocklayer', name: 'Block layer', start: 1 },

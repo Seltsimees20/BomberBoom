@@ -12,7 +12,7 @@ import { useStore } from '../app/store';
 import { DEFAULT_ORDER, INFINITE, MAX_LOCAL, PLAYER_COLORS, TPS, WEAPON, WEAPONS, needsOwnScreen } from '../game/constants';
 import { loadoutFor } from '../game/engine';
 import { MODES } from '../game/modes';
-import { COLUMNS, KIT, MAIN_SLOT, MARKET_TICKS, MOST, WARES, armName, isGun, slotOf, type Refusal, type Ware } from '../game/plant';
+import { COLUMNS, KIT, MAIN_SLOT, MARKET_TICKS, MOST, WARES, armName, isGun, isPack, slotOf, type Refusal, type Ware } from '../game/plant';
 import { ABOUT, SHOP, slotsOf, trade } from '../game/shop';
 import { keyName } from '../input/keyboard';
 import { HostSession } from '../play/host';
@@ -579,7 +579,7 @@ function Card({ ware, nth, isFirst, isPicked, isSmall, p, why, undo, onSee, onBu
           className={`absolute right-1 flex items-center gap-1.5 border-2 border-red-900 bg-red-700 text-[9px] leading-none text-white hover:bg-red-600 ${isSmall ? 'top-1 bottom-1' : 'top-[26px]'} ${isTouch ? 'px-2 py-1.5' : 'px-1.5 py-1'}`}
           onClick={onGiveBack}
         >
-          {amount > 1 && !isGun(item) && amount}
+          {amount > 1 && !isPack(item) && amount}
           {undo && <kbd className="bg-gray-950 px-1 py-0.5">{undo}</kbd>}
           <Glyph name="undo" className="size-3 short:size-2.5" />
         </button>

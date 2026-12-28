@@ -1266,8 +1266,9 @@ class App {
     this.keyboard.turn(dir);
   }
 
-  shoot(tile: number | null) {
-    this.clicked(this.mouseOwner, 'left');
+  /** `time` is when the mouse was clicked, and nothing for a finger. */
+  shoot(tile: number | null, time?: number) {
+    this.clicked(this.mouseOwner, 'left', time);
     this.keyboard.shoot(tile);
   }
 
@@ -1276,8 +1277,8 @@ class App {
     this.keyboard.stopShooting();
   }
 
-  shootSecond() {
-    this.clicked(this.mouseOwner, 'right');
+  shootSecond(time: number) {
+    this.clicked(this.mouseOwner, 'right', time);
     this.keyboard.shootSecond();
   }
 
@@ -1289,8 +1290,8 @@ class App {
   /** When each key was let go. */
   private released = new Map<string, number>();
 
-  /** One of the players here has fired, with this button. */
-  private clicked(player: number | null | undefined, button: string) {
+  /** One of the players here has fired, with this button. `time` is when it was pressed, if that is known exactly. */
+  private clicked(player: number | null | undefined, button: string, time?: number) {
     const { session } = this.s;
     if (player === null || player === undefined || !session) return;
     const hud = session.hud();
@@ -1299,21 +1300,21 @@ class App {
     const name = `${player} ${button}`;
     const guard = this.guards.get(name) ?? new ClickGuard();
     this.guards.set(name, guard);
-    if (!guard.click(performance.now())) return;
+    if (!guard.click(performance.now(), time)) return;
     this.guards.clear();
     if (session instanceof HostSession) session.punish(0, player);
     else this.uplink?.link.send({ t: 'caught', player });
   }
 
   /** A key goes down. Those that fire count as clicks. */
-  private press(code: string) {
+  private press(code: string, time?: number) {
     if (!this.keyboard.down(code)) return;
     const { players } = settings.get().controls;
     const set = players.findIndex(({ action, second }) => code === action || code === second);
     // On some computers a key that is held lets go and comes back again and again, all in the same moment.
     if (set < 0 || performance.now() - (this.released.get(code) ?? -Infinity) < 3) return;
     // Somebody who is alone at the keyboard has two sets of keys.
-    this.clicked(this.mouseOwner === null ? atKeyboard(this.hands.list)[set] : set < 2 ? this.mouseOwner : null, code);
+    this.clicked(this.mouseOwner === null ? atKeyboard(this.hands.list)[set] : set < 2 ? this.mouseOwner : null, code, time);
   }
 
   private letGo(code: string) {
@@ -1786,7 +1787,7 @@ class App {
     if (e.repeat) return;
     if (isPeek) return this.peek(true);
     if (e.code === controls.pause || e.code === 'Escape') this.togglePause();
-    else this.press(e.code);
+    else this.press(e.code, e.timeStamp);
   }
 
   /** There is something to choose or to buy on this screen. In the lobby of bomb plant mode there is not. */

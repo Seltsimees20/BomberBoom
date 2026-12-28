@@ -50,6 +50,8 @@ import {
 import { MAPS, buildTiles, clearSpawn } from './maps';
 import type { LiveRules, Rules } from './modes';
 import {
+  AMMO,
+  AMMO_CHANCE,
   BLAST_RADIUS,
   BURN,
   C4_TICKS,
@@ -85,6 +87,7 @@ import {
   newPlant,
   pay,
   reveal,
+  settled,
   smokeTiles,
   spotOf,
   stepSoldier,
@@ -102,11 +105,13 @@ import {
   StrikeKind,
   USUAL,
   WALL,
+  block,
   brick,
   columnOf,
   fort,
   hpOf,
   inGrid,
+  isBlock,
   isBorder,
   isBrick,
   isFort,
@@ -233,8 +238,6 @@ export function createWorld(
     dir: 2,
     freeLook: seat.freeLook ?? false,
     turnWait: 0,
-    cool: 0,
-    wish: 0,
     aiming: false,
     ax: 0,
     ay: 0,
@@ -339,7 +342,7 @@ function freeTiles(board: Board, x: number, y: number) {
 /** Puts things on the floor, each on a tile of its own. Where something lies already, it goes to the next one,
  *  and nothing gets lost under a bomb. `isFar`: they fly in all directions, too far to pick them up again at once. */
 function spread(w: World, { x, y }: Point, things: [kind: number, n: number][], chain?: number, isFar = false): GameEvent[] {
-  const taken = new Set([...w.items.map((item) => item.i), ...w.bombs.map((b) => tileAt(w, b.x, b.y))]);
+  const taken = new Set([...w.items.map((item) => item.i), ...w.bombs.map((b) => tileAt(w, b.x, b.y)), ...(w.plant?.blocks ?? []).map(({ i }) => i)]);
   let free = freeTiles(w, Math.round(x), Math.round(y)).filter((i) => !taken.has(i));
   if (isFar) {
     const distance = (i: number) => Math.hypot(columnOf(w, i) - x, rowOf(w, i) - y);
@@ -414,6 +417,7 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
 
   const setTile = (i: number, tile: number) => {
     if (tile === FLOOR) w.opened.set(i, w.tick);
+    if (w.plant) w.plant.blocks = w.plant.blocks.filter((fresh) => fresh.i !== i);
     w.tiles[i] = tile;
     events.push(['tile', i, tile]);
   };
@@ -431,9 +435,14 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
 
   const breakBrick = (i: number, by: number, chain?: number) => {
     const p = w.players[by];
+    const isEmpty = isBlock(w.tiles[i]); // somebody has put it there
     setTile(i, FLOOR);
     if (!p) return; // the C4 is nobody's
     p.broken++;
+    if (w.plant) {
+      if (!isEmpty && nextRandom(w) < AMMO_CHANCE) putDown(i, AMMO, 1, chain);
+      return;
+    }
     if (nextRandom(w) * 100 >= w.rules.drops) return;
     const weights = w.rules.weights.map((weight, kind) => (canDrop(w, p, kind) ? weight : 0));
     let roll = nextRandom(w) * weights.reduce((sum, weight) => sum + weight, 0);
@@ -831,9 +840,14 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
   for (const [i, { amount, by, chain }] of damage) {
     const tile = w.tiles[i];
     if (!isBrick(tile)) continue;
-    const hp = hpOf(tile) - amount;
-    if (hp > 0) setTile(i, isFort(tile) ? fort(hp) : brick(hp));
+    if (hpOf(tile) > amount) setTile(i, tile - amount);
     else breakBrick(i, by, chain);
+  }
+  if (w.plant) {
+    // A block that is not solid yet does not survive an explosion.
+    const lost = w.plant.blocks.filter(({ i }) => damage.has(i));
+    w.plant.blocks = w.plant.blocks.filter((fresh) => !lost.includes(fresh));
+    for (const { i } of lost) events.push(['block', i, -1]);
   }
 
   // --- 8. Players ----------------------------------------------------------
@@ -898,6 +912,10 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
         }
       },
       punish: (kind) => carryOut(p, kind),
+      block: (i) => {
+        w.plant?.blocks.push({ i, by: p.slot });
+        events.push(['block', i, p.slot]);
+      },
     };
 
     for (const input of inputs[p.slot] ?? []) {
@@ -920,6 +938,7 @@ export function stepWorld(w: World, inputs: (TickInput[] | undefined)[]): GameEv
 
   const { plant } = w;
   if (plant) keepTrail(w);
+  if (plant) for (const i of settled(w)) setTile(i, block(BRICK_HP));
   if (plant && plant.end === null) {
     const carrier = plant.carrier === null ? undefined : w.players[plant.carrier];
     if (carrier && !carrier.alive && !alone) {
@@ -1012,7 +1031,6 @@ function respawn(w: World, p: Player, setTile: (i: number, tile: number) => void
   p.x = p.tx = at.x;
   p.y = p.ty = at.y;
   p.dir = 2;
-  p.cool = p.wish = 0;
   p.fate = null;
   p.seen = w.tick;
   if (p.soldier) p.soldier.health = 100;

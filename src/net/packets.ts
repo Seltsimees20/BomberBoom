@@ -111,7 +111,7 @@ export interface SeenPlayer {
 export type OwnPlayer = Pick<
   Player,
   | 'slot' | 'alive' | 'moving' | 'aiming' | 'freeLook' | 'dir' | 'weapon' | 'x' | 'y' | 'tx' | 'ty'
-  | 'turnWait' | 'cool' | 'wish' | 'ax' | 'ay' | 'broken' | 'flame' | 'ammo' | 'loadout' | 'chosen' | 'soldier' | 'fate'
+  | 'turnWait' | 'ax' | 'ay' | 'broken' | 'flame' | 'ammo' | 'loadout' | 'chosen' | 'soldier' | 'fate'
 >;
 
 export interface Snapshot {
@@ -195,7 +195,7 @@ export function encodeSnapshot(round: number, world: World, ack: number, sent: n
     w.u8(p.dir);
     w.u8(p.weapon);
     for (const v of [p.x, p.y, p.tx, p.ty]) w.f64(v);
-    for (const v of [p.turnWait, p.cool, p.wish, p.ax, p.ay, Math.min(255, p.broken)]) w.u8(v);
+    for (const v of [p.turnWait, p.ax, p.ay, Math.min(255, p.broken)]) w.u8(v);
     w.u16(p.flame);
     w.u8(p.ammo.length);
     for (const amount of p.ammo) w.u16(amount);
@@ -274,8 +274,6 @@ export function decodeSnapshot(data: ArrayBuffer): Snapshot {
       tx: r.f64(),
       ty: r.f64(),
       turnWait: r.u8(),
-      cool: r.u8(),
-      wish: r.u8(),
       ax: r.u8(),
       ay: r.u8(),
       broken: r.u8(),

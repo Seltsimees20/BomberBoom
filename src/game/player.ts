@@ -9,8 +9,6 @@ import {
   DT,
   FATE,
   FATES,
-  GUN_EARLY,
-  GUN_PAUSE,
   IMPLOSION_ARM_TICKS,
   INFINITE,
   ITEM_FLAME,
@@ -91,6 +89,8 @@ export interface Actions {
   take(): void;
   /** Bomb plant mode: they have held the button for long enough. */
   work(job: Job): void;
+  /** Also only there: a block, right where they stand. */
+  block(i: number): void;
   /** Something that the wheel has brought them, see FATES. */
   punish(kind: number): void;
 }
@@ -377,20 +377,6 @@ function fire(arena: Arena, p: Player, view: number, act: Actions) {
   if (p.ammo[p.weapon] < INFINITE) p.ammo[p.weapon]--;
 }
 
-/** The fire button. Between two bullets the gun needs a moment, however fast somebody clicks. */
-function pullTrigger(arena: Arena, p: Player, isPressed: boolean, view: number, act: Actions) {
-  if (p.weapon !== WEAPON.gun) {
-    p.wish = 0;
-    if (isPressed) fire(arena, p, view, act);
-    return;
-  }
-  if (isPressed) p.wish = GUN_EARLY;
-  if (p.cool > 0 || p.wish === 0) return;
-  p.wish = 0;
-  if (isReady(p, p.weapon)) p.cool = GUN_PAUSE;
-  fire(arena, p, view, act);
-}
-
 // --- Punishments -------------------------------------------------------------
 
 /** What the wheel does to what somebody wants to do. */
@@ -560,11 +546,7 @@ export function stepPlayer(arena: Arena, p: Player, input: number, view: number,
   if (change) switchWeapon(p, change, act);
   if (btn & BTN_TAKE) act.take();
   if (btn & BTN_SECOND) act.detonate(); // whatever weapon is in hand
-  if (p.cool > 0) p.cool--;
-  if (p.wish > 0) p.wish--;
-  if (curse.isStuck || curse.isJammed) p.wish = 0;
-  const isPressed = (btn & BTN_FIRE) !== 0;
-  if (!p.freeLook) pullTrigger(arena, p, isPressed, view, act);
+  if (btn & BTN_FIRE && !p.freeLook) fire(arena, p, view, act);
 
   const pull = vortexPull(arena, p.x, p.y, view);
   if (pull) dragPlayer(arena, p, pull);
@@ -598,5 +580,5 @@ export function stepPlayer(arena: Arena, p: Player, input: number, view: number,
   // Only looking turns this player, walking does not. Nor does moving a crosshair with the keys.
   if (look && (isMouse || !p.aiming)) p.dir = look;
   if (isAhead && way) p.dir = way; // unless they want it that way
-  pullTrigger(arena, p, isPressed, view, act); // last, so that turning and firing at once works
+  if (btn & BTN_FIRE) fire(arena, p, view, act); // last, so that turning and firing at once works
 }

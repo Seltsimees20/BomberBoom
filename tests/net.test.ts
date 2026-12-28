@@ -6,14 +6,14 @@ import { DEFAULT_ORDER, FATE, FATES, ITEM_FLAME, TPS, WEAPON, WEAPONS, MAX_PLAYE
 import { MAPS } from '../src/game/maps';
 import { MODES, type LiveRules } from '../src/game/modes';
 import {
-  BURST_PISTOL, COUNTER, GRENADES, GUNS, KIT, MAIN_SLOT, MOST, PISTOLS, PISTOL_SLOT, REVOLVER, RIFLE, SHOTGUN, SNIPER, TERRORISTS, WARES,
+  AMMO, BLOCK, BURST_PISTOL, COUNTER, GRENADES, GUNS, KIT, MAIN_SLOT, MOST, PISTOLS, PISTOL_SLOT, REVOLVER, RIFLE, SHOTGUN, SNIPER, TERRORISTS, WARES,
   richOutfit, slotOf as armSlotOf,
 } from '../src/game/plant';
 import { punish } from '../src/game/engine';
 import { trade } from '../src/game/shop';
 import { BIG_MAPS, Zone, zoneAt } from '../src/game/sites';
 import {
-  BTN_FIRE, BTN_FREE, BTN_LOOK_AHEAD, BTN_NEXT, BTN_PACE, BTN_SECOND, BTN_STEP, BTN_TAKE, FLOOR, ShotKind, StrikeKind, USUAL, WALL, brick,
+  BTN_FIRE, BTN_FREE, BTN_LOOK_AHEAD, BTN_NEXT, BTN_PACE, BTN_SECOND, BTN_STEP, BTN_TAKE, FLOOR, ShotKind, StrikeKind, USUAL, WALL, block, brick,
   btnElse, btnLook, btnTile, btnWeapon, columnOf, isBorder, packOrders, readOrders, rowOf, tileAt, type Dir, type GameEvent, type Item,
   type Orders, type Player, type World,
 } from '../src/game/types';
@@ -73,7 +73,7 @@ function soldier(seed: number, fire = 0.3) {
       left = 5 + Math.floor(rnd() * 60);
     }
     now.aim += (rnd() - 0.5) * 0.2; // nobody keeps the mouse perfectly still
-    return packOrders({ ...now, second: rnd() < 0.01, change: rnd() < 0.02 ? 1 + Math.floor(rnd() * 6) : 0 });
+    return packOrders({ ...now, second: rnd() < 0.01, change: rnd() < 0.02 ? 1 + Math.floor(rnd() * 7) : 0 });
   };
 }
 
@@ -241,7 +241,7 @@ describe('packets', () => {
     w.tick = -17;
     w.players[5].loadout = [12, null, 0, 5, null];
     w.players[5].chosen = [12, 1, 0, 3, 2];
-    Object.assign(w.players[5], { x: 12.34567, y: 3.3333, tx: 13, ty: 3, moving: true, dir: 4, aiming: true, ax: 29, ay: 17, weapon: 9, turnWait: 6, cool: 30, wish: 9, fate: { kind: 7, spin: 180, left: 480 } });
+    Object.assign(w.players[5], { x: 12.34567, y: 3.3333, tx: 13, ty: 3, moving: true, dir: 4, aiming: true, ax: 29, ay: 17, weapon: 9, turnWait: 6, fate: { kind: 7, spin: 180, left: 480 } });
     w.players[2].alive = false;
     w.bombs.push({ id: 99999, x: 4.25, y: 6.5, range: 1, owner: 0, fuse: 9, hot: false, adrift: true });
     w.players[2].freeLook = true;
@@ -255,8 +255,8 @@ describe('packets', () => {
     expect([s.round, s.tick, s.ack, s.sent]).toEqual([3, -17, 5, 77]);
     expect(s.players).toHaveLength(8);
     expect(s.players[5].x).toBeCloseTo(12.34567, 2);
-    const { slot, x, y, tx, ty, weapon, ammo, loadout, chosen, aiming, ax, ay, moving, dir, turnWait, cool, wish, fate } = w.players[5];
-    expect(s.own[0]).toMatchObject({ slot, x, y, tx, ty, weapon, ammo, loadout, chosen, aiming, ax, ay, moving, dir, turnWait, cool, wish, fate, alive: true });
+    const { slot, x, y, tx, ty, weapon, ammo, loadout, chosen, aiming, ax, ay, moving, dir, turnWait, fate } = w.players[5];
+    expect(s.own[0]).toMatchObject({ slot, x, y, tx, ty, weapon, ammo, loadout, chosen, aiming, ax, ay, moving, dir, turnWait, fate, alive: true });
     expect([s.own[1].loadout, s.own[1].chosen]).toEqual([EVERYTHING, w.players[2].chosen]);
     expect(s.own[1].alive).toBe(false);
     expect(s.bombs.get(99999)).toEqual({ x: 4.25, y: 6.5 });
@@ -614,7 +614,7 @@ describe('online games', () => {
     expect([p.weapon, p.loadout]).toEqual([WEAPON.fortify, me().loadout]);
     // What they put down is there for everybody.
     for (const other of table.guests) expect((other as any).items).toEqual(w.items);
-    expect(w.items).toEqual([{ id: expect.any(Number), i: here, kind: WEAPON.gun, n: 25 }]);
+    expect(w.items).toEqual([{ id: expect.any(Number), i: here, kind: WEAPON.gun, n: 10 }]);
     expect(me().offer).toEqual({ i: here, kind: WEAPON.gun, instead: WEAPON.fortify });
     press = BTN_TAKE;
     table.play(2);
@@ -643,11 +643,11 @@ describe('online games', () => {
       const { ammo, flame } = g.hud().players[1];
       seen.push({ bullets: ammo[WEAPON.gun], flame, items: g.frame(table.now).items.length, host: p.ammo[WEAPON.gun] });
     });
-    expect(changes(seen.map((s) => s.bullets))).toEqual([25, 26]);
+    expect(changes(seen.map((s) => s.bullets))).toEqual([10, 11]);
     expect(changes(seen.map((s) => s.flame))).toEqual([1, 2]);
     expect(changes(seen.map((s) => s.items))).toEqual([2, 1, 0]);
     // It does not have to wait for the host.
-    expect(seen.findIndex((s) => s.bullets === 26)).toBeLessThan(seen.findIndex((s) => s.host === 26));
+    expect(seen.findIndex((s) => s.bullets === 11)).toBeLessThan(seen.findIndex((s) => s.host === 11));
     expect(table.guestEvents[n].filter((e) => e[0] === 'item-').map((e) => e.slice(2))).toEqual([[1, at(24, 1), WEAPON.gun, 1], [1, at(21, 1), ITEM_FLAME, 1]]);
     expect((g as any).grabbed.size).toBe(0);
   });
@@ -710,8 +710,8 @@ describe('online games', () => {
     isOff = true;
     let most = 0;
     table.play(1.5, () => (most = Math.max(most, g.hud().players[1].ammo[WEAPON.gun])));
-    expect(most).toBe(26); // for a moment they thought it was theirs
-    expect([a.ammo[WEAPON.gun], b.ammo[WEAPON.gun], g.hud().players[1].ammo[WEAPON.gun]]).toEqual([26, 25, 25]);
+    expect(most).toBe(11); // for a moment they thought it was theirs
+    expect([a.ammo[WEAPON.gun], b.ammo[WEAPON.gun], g.hud().players[1].ammo[WEAPON.gun]]).toEqual([11, 10, 10]);
     expect([w.items, (g as any).items, (g as any).grabbed.size]).toEqual([[], [], 0]);
   });
 
@@ -1221,7 +1221,7 @@ describe('bomb plant mode', () => {
     it.each([0, 1])(`everyone ends up with the same game: ${name}, map %i`, (big) => {
       const quiet = 1000 + (FREEZE + 16) * 1000;
       const table = new Table(8, net, (slot) => {
-        const keys = soldier(slot * 31 + 7 + big);
+        const keys = soldier(slot * 29 + 5 + big);
         return () => {
           if (table.now >= quiet) return packOrders({ ...STILL, aim: slot });
           // Half of them aim at somebody, and the others just shoot around.
@@ -1243,8 +1243,8 @@ describe('bomb plant mode', () => {
         put(w, slot, x, y);
         for (const { item } of WARES) if (item !== KIT) p.ammo[item] = 3;
         const [gun, pistol] = [mains[(slot + 8 * big) % mains.length], PISTOLS[(slot + 3 * big) % PISTOLS.length]];
-        p.loadout = [WEAPON.bomb, gun, pistol, GRENADES[slot % 4], WEAPON.satchel];
-        p.weapon = p.loadout[slot % 4 === 3 ? 3 : 1]!;
+        p.loadout = [gun, pistol, WEAPON.bomb, GRENADES[slot % 4], slot % 2 ? WEAPON.satchel : BLOCK];
+        p.weapon = p.loadout[slot % 4 > 1 ? 3 : 0]!;
         for (const kind of [gun, pistol, WEAPON.gun]) p.ammo[kind] = MOST[kind];
       });
       for (const [ex, ey] of [[42, 28], [37, 26]]) w.strikes.push({ id: w.nextId++, kind: StrikeKind.Fire, sx: ex, sy: ey, ex, ey, owner: 7, t0: w.tick, t1: w.tick + 9 });
@@ -1262,7 +1262,7 @@ describe('bomb plant mode', () => {
       });
       table.play(8);
       const seen = new Set(table.hostEvents.map((e) => e[0]));
-      for (const type of ['shot', 'hurt', 'blast', 'item-', 'smoke', 'fire', 'flash', 'tile', 'die'] as const) expect([...seen], type).toContain(type);
+      for (const type of ['shot', 'hurt', 'blast', 'item-', 'smoke', 'fire', 'flash', 'tile', 'block', 'die'] as const) expect([...seen], type).toContain(type);
       expect(new Set(table.hostEvents.flatMap((e) => (e[0] === 'shot' ? [e[8]] : e[0] === 'ray' ? [e[6]] : []))).size).toBeGreaterThan(7); // of all kinds of guns
       for (const g of table.guests) {
         const s = g as any;
@@ -1272,6 +1272,7 @@ describe('bomb plant mode', () => {
         expect(s.winner).toBe(w.winner);
         expect(s.shots.size).toBe(0);
         expect(s.charges.map((c: any) => [c.id, c.x, c.y])).toEqual(w.charges.map((c) => [c.id, c.x, c.y]));
+        expect(s.blocks).toEqual(w.plant!.blocks);
         const { carrier, end, x, y } = g.frame(table.now).plant!;
         const { plant } = w;
         expect([carrier, end, ...(carrier === null ? [x, y] : [])]).toEqual([plant!.carrier, plant!.end, ...(plant!.carrier === null ? [plant!.x, plant!.y] : [])]);
@@ -1326,7 +1327,7 @@ describe('bomb plant mode', () => {
     const { world: w } = table.host;
     table.play(FREEZE);
     for (let i = 0; i < w.tiles.length; i++) if (!isBorder(w, columnOf(w, i), rowOf(w, i))) w.tiles[i] = FLOOR;
-    w.players.forEach((p) => (p.loadout = p.loadout.with(1, WEAPON.gun)) && (p.weapon = WEAPON.gun));
+    w.players.forEach((p) => (p.loadout = p.loadout.with(PISTOL_SLOT, WEAPON.gun)) && (p.weapon = WEAPON.gun));
     put(w, 0, 48, 28);
     put(w, 1, 40, 28);
     table.play(14, () => Object.assign(w.players[0].soldier!, { health: 100 }));
@@ -1356,7 +1357,7 @@ describe('bomb plant mode', () => {
     for (let i = 0; i < w.tiles.length; i++) if (!isBorder(w, columnOf(w, i), rowOf(w, i))) w.tiles[i] = FLOOR;
     for (const guest of table.guests as any[]) guest.tiles.set(w.tiles);
     const [, me] = w.players;
-    Object.assign(me, { loadout: me.loadout.with(1, SNIPER), weapon: SNIPER });
+    Object.assign(me, { loadout: me.loadout.with(MAIN_SLOT, SNIPER), weapon: SNIPER });
     put(w, 0, 60, 28);
     put(w, 1, 20, 28);
     put(w, 2, 20, 50);
@@ -1393,7 +1394,7 @@ describe('bomb plant mode', () => {
     put(w, 0, 20, 50);
     put(w, 1, 30, 30);
     const p = w.players[1];
-    p.loadout = p.loadout.with(1, SHOTGUN);
+    p.loadout = p.loadout.with(MAIN_SLOT, SHOTGUN);
     Object.assign(p, { weapon: SHOTGUN });
     p.ammo[SHOTGUN] = 5;
     table.play(1);
@@ -1446,6 +1447,86 @@ describe('bomb plant mode', () => {
     expect([p.ammo[BURST_PISTOL], guest.hud().players[1].ammo[BURST_PISTOL]]).toEqual([33, 33]);
   });
 
+  it.each(Object.entries(NETWORKS))('a guest builds a wall of blocks, and everybody has the same one: %s', (name, net) => {
+    const orders: Partial<Orders>[] = [{}, {}, {}];
+    const table = new Table(3, net, (slot) => () => packOrders({ ...STILL, ...orders[slot] }), { big: 0, teams: 2 });
+    const { world: w } = table.host;
+    table.play(FREEZE + 1);
+    for (let i = 0; i < w.tiles.length; i++) if (!isBorder(w, columnOf(w, i), rowOf(w, i))) w.tiles[i] = FLOOR;
+    for (const guest of table.guests as any[]) guest.tiles.set(w.tiles);
+    put(w, 0, 60, 20);
+    put(w, 1, 30, 30);
+    put(w, 2, 60, 50);
+    const p = w.players[1];
+    Object.assign(p, { loadout: p.loadout.with(4, BLOCK), weapon: BLOCK });
+    p.ammo[BLOCK] = 8;
+    table.play(1);
+    const guest = table.guests.find((g) => slotOf(g) === 1)!;
+    const mine = table.guestEvents[0]; // of player 1
+    const wall = [0, 1, 2, 3].map((n) => tileAt(w, 30, 30 + n));
+    const pressed = table.now;
+    const heard = () => mine.filter((e) => e[0] === 'sfx' && e[1] === 'putBlock').length;
+    // One right where they are, and three more while they walk down, as they see it on their own screen.
+    let last = -1;
+    let until = 0;
+    let first = Infinity;
+    let isDone = false;
+    table.play(1.4, () => {
+      const me = guest.frame(table.now).players[1];
+      const here = tileAt(w, me.x, me.y);
+      isDone ||= me.y > 34.4;
+      if (here !== last && wall.includes(here)) until = table.now + 40; // nobody presses a button any shorter
+      last = here;
+      orders[1] = { move: isDone ? null : Math.PI / 2, fire: table.now < until };
+      if (heard() > 0) first = Math.min(first, table.now - pressed);
+    });
+    table.play(1);
+    expect(first, name).toBeLessThan(60); // without waiting for the host
+    expect(wall.map((i) => w.tiles[i])).toEqual(Array(4).fill(block(5)));
+    for (const g of table.guests) {
+      const frame = g.frame(table.now);
+      expect(wall.map((i) => frame.tiles[i])).toEqual(Array(4).fill(block(5)));
+      expect(frame.plant!.blocks).toEqual([]);
+    }
+    expect([p.ammo[BLOCK], guest.hud().players[1].ammo[BLOCK], heard()]).toEqual([4, 4, 4]);
+    // Everybody has seen each of them on the floor first, and then it was solid.
+    for (const events of [table.hostEvents, ...table.guestEvents]) {
+      expect(events.filter((e) => e[0] === 'block').map((e) => e.slice(1))).toEqual(wall.map((i) => [i, 1]));
+      expect(events.filter((e) => e[0] === 'tile' && e[2] === block(5)).map((e) => e[1])).toEqual(wall);
+    }
+    // It is in the way of whoever has built it, too, and they are not thrown back.
+    const before = table.corrections.length;
+    orders[1] = { move: -Math.PI / 2 };
+    table.play(1);
+    expect(Math.max(...table.corrections.slice(before))).toBeLessThan(0.05);
+    expect([p.y, guest.frame(table.now).players[1].y]).toEqual([expect.closeTo(33.86, 1), expect.closeTo(33.86, 1)]);
+  });
+
+  it('whoever comes in the middle of a round sees the blocks that are not solid yet, and what is in a box of ammo is a surprise', () => {
+    const orders: Partial<Orders>[] = [{}, {}];
+    const table = new Table(2, NETWORKS['same city'], (slot) => () => packOrders({ ...STILL, ...orders[slot] }), { big: 0, teams: 2 });
+    const { world: w } = table.host;
+    table.play(FREEZE + 1);
+    const p = w.players[1];
+    const i = tileAt(w, p.x, p.y);
+    Object.assign(p, { loadout: [RIFLE, WEAPON.gun, WEAPON.bomb, null, BLOCK], weapon: BLOCK });
+    Object.assign(p.ammo, { [BLOCK]: 8, [RIFLE]: 0 });
+    orders[1] = { fire: true };
+    table.play(0.5);
+    table.join(7, () => 0, []);
+    table.play(0.5);
+    const late = table.guests[1];
+    expect([late.frame(table.now).plant!.blocks, w.plant!.blocks]).toEqual([[{ i, by: 1 }], [{ i, by: 1 }]]);
+    // They stand on it, and find ammo for their empty rifle at the same time.
+    const item = { id: w.nextId++, i, kind: AMMO, n: 1 };
+    w.items.push(item);
+    (table.host as any).publish([['item', item.id, item.i, item.kind, 1]]);
+    table.play(0.5);
+    const found = table.guestEvents[0].flatMap((e) => (e[0] === 'item-' ? [e.slice(2)] : []));
+    expect(found).toEqual([[1, i, RIFLE, 30]]);
+    expect([table.guests[0].hud().players[1].ammo[RIFLE], w.items]).toEqual([30, []]);
+  });
+
   it('a guest gives back what they have just bought', () => {
     const table = new Table(2, NETWORKS['same city'], () => () => packOrders(STILL), { big: 2, teams: 2 });
     const { world: w } = table.host;
@@ -1460,7 +1541,7 @@ describe('bomb plant mode', () => {
     table.host.trade('refund', 1, 0, SNIPER);
     table.host.trade('refund', 1, 0, SNIPER);
     table.play(0.5);
-    expect([mine().soldier!.money, mine().weapon, mine().loadout[1], can(SNIPER)]).toEqual([5000, WEAPON.gun, null, false]);
+    expect([mine().soldier!.money, mine().weapon, mine().loadout[MAIN_SLOT], can(SNIPER)]).toEqual([5000, WEAPON.gun, null, false]);
     expect(table.guestEvents[0].filter((e) => e[0] === 'refund')).toEqual([['refund', 1, SNIPER]]);
   });
 

@@ -41,6 +41,7 @@ const TONES: Partial<Record<SfxName, Tone>> = {
   vortexAppear: { wave: 'sawtooth', from: 120, to: 40, slide: 'exponential', volume: 0.4, length: 1.5, attack: 0.2, linearFade: true },
   fortify: { wave: 'square', from: 150, to: 50, slide: 'exponential', volume: 0.4, length: 0.2 },
   blockPlace: { wave: 'sine', from: 250, to: 100, slide: 'exponential', volume: 0.3, length: 0.1 },
+  putBlock: { wave: 'triangle', from: 190, to: 58, slide: 'exponential', volume: 0.5, length: 0.17 },
   projectileHit: { wave: 'triangle', from: 1900, to: 700, volume: 0.22, length: 0.09 },
   ricochet: { wave: 'triangle', from: 3100, to: 1500, volume: 0.07, length: 0.11 },
   hit: { wave: 'triangle', steps: [[1568, 0], [2349, 0.03]], volume: 0.26, length: 0.09 },
@@ -64,6 +65,7 @@ const TONES: Partial<Record<SfxName, Tone>> = {
 
 const BURSTS: Partial<Record<SfxName, Burst>> = {
   projectileHit: { length: 0.05, volume: 0.4, filter: 'bandpass', from: 3200 },
+  putBlock: { length: 0.09, volume: 0.45, filter: 'lowpass', from: 1500, to: 350 },
   ricochet: { length: 0.045, volume: 0.5, filter: 'highpass', from: 2200 },
   smoke: { length: 1.1, volume: 0.22, filter: 'highpass', from: 2400, to: 900 },
   weaponEmpty: { length: 0.05, volume: 0.2, filter: 'bandpass', from: 4000 },

@@ -42,13 +42,17 @@ export const isBorder = ({ width, height }: Grid, x: number, y: number) => x <= 
 //   1        wall
 //   2 - 6    brick with 1 - 5 health
 //   7 - 16   fortified brick with 1 - 10 health
+//   17 - 21  block with 1 - 5 health that somebody has put there, in bomb plant mode
 export const FLOOR = 0;
 export const WALL = 1;
 export const brick = (hp: number) => 1 + hp;
 export const fort = (hp: number) => 6 + hp;
+export const block = (hp: number) => 16 + hp;
+/** Any of them that can be broken. */
 export const isBrick = (t: number) => t >= 2;
-export const isFort = (t: number) => t >= 7;
-export const hpOf = (t: number) => (t >= 7 ? t - 6 : t - 1);
+export const isFort = (t: number) => t >= 7 && t < 17;
+export const isBlock = (t: number) => t >= 17;
+export const hpOf = (t: number) => (isBlock(t) ? t - 16 : isFort(t) ? t - 6 : t - 1);
 
 export interface Player {
   slot: number;
@@ -69,10 +73,6 @@ export interface Player {
    *  with only a few keys, walking turns them. Every tick of input says which it is, see BTN_FREE. */
   freeLook: boolean;
   turnWait: number;
-  /** Ticks until their gun can fire again, and for how many more a press counts that came too early for that.
-   *  In bomb plant mode see Soldier. */
-  cool: number;
-  wish: number;
   /** There is a crosshair at ax/ay. Without freeLook the player stands still meanwhile. */
   aiming: boolean;
   ax: number;
@@ -249,6 +249,14 @@ export interface Fire extends Smoke {
   by: number;
 }
 
+/** A block that somebody has put down where they stand. Everything still goes through it, until nobody stands in there any
+ *  more. Then it is a tile like any other, see block. */
+export interface FreshBlock {
+  /** Tile index. */
+  i: number;
+  by: number;
+}
+
 /** The C4 of bomb plant mode, and what else is only there. */
 export interface Plant {
   /** Who has the C4. Null: it lies at x, y. */
@@ -263,6 +271,7 @@ export interface Plant {
   isPractice: boolean;
   smokes: Smoke[];
   fires: Fire[];
+  blocks: FreshBlock[];
 }
 
 export type BlastKind = 'bomb' | 'rocket' | 'air' | 'kamikaze' | 'satchel' | 'frag' | 'c4';
@@ -336,6 +345,8 @@ export type GameEvent =
   | [type: 'defused', slot: number]
   /** The C4 has fallen down, or somebody has picked it up. */
   | [type: 'c4', slot: number | null, x: number, y: number]
+  /** Somebody has put a block down there, see FreshBlock. -1: nobody, a blast has destroyed it. */
+  | [type: 'block', i: number, by: number]
   /** Somebody has bought this, or has given it back. */
   | [type: 'bought', slot: number, item: number]
   | [type: 'refund', slot: number, item: number];

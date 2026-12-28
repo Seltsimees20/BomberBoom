@@ -16,7 +16,7 @@ export const ABOUT: Record<WeaponId, string> = {
   bomb: 'Always in slot 1. Goes off after 3 seconds, in a cross. The number is how many can lie there at once.',
   satchel: 'Barely visible on the floor. Secondary fire sets it off, and so does any shot. 5 x 5 tiles.',
   kamikaze: 'Blows you up, with everything close by and in all four directions. If it gets everybody else, you win.',
-  gun: 'Two bullets a second. One is enough for a player, five for a brick. Sets off bombs and satchels.',
+  gun: 'One bullet for a player, five for a brick. Sets off bombs and satchels.',
   rocket: 'Blows a 7 x 7 hole where it hits something.',
   blockbuster: 'Flies through everything and breaks every brick on its way.',
   carpet: 'Leaves a row of live bombs behind it, until it touches a player.',

@@ -12,7 +12,7 @@ import {
 import { crossTiles, kamikazeTiles, squareTiles } from './engine';
 import { isInside } from './maps';
 import {
-  AUTO_PISTOL, AUTO_SHOTGUN, AUTO_SNIPER, BURST_PISTOL, COUNTER, DUALS, FIREBOMB, FRAG, FRAG_RADIUS, FREEZE_TICKS, GRENADE_SLOT, GUNS, KIT, LIGHT_RIFLE, MACHINE_GUN, MAIN_SLOT,
+  AMMO, AUTO_PISTOL, AUTO_SHOTGUN, AUTO_SNIPER, BURST_PISTOL, COUNTER, DUALS, FIREBOMB, FRAG, FRAG_RADIUS, FREEZE_TICKS, GRENADE_SLOT, GUNS, KIT, LIGHT_RIFLE, MACHINE_GUN, MAIN_SLOT,
   PISTOL_SLOT, QUIET_RANGE, QUIET_RIFLE, QUIET_SMG, REVOLVER, RIFLE, SCOUT, SHOTGUN, SMG, SMOKE, SNIPER, TERRORISTS,
   THROW_RANGE, WARES, burstTiles, castRay, gunOnFloor, isInstant, isQuiet, paceWith, reaches, slotOf, ticksFor,
 } from './plant';
@@ -20,7 +20,7 @@ import { isFree, isReady, stepLength } from './player';
 import { BIG_MAPS, Zone } from './sites';
 import { canHurt } from './teams';
 import {
-  BTN_FIRE, BTN_FREE, BTN_PACE, BTN_SECOND, DX, DY, FLOOR, ShotKind, StrikeKind, WALL, btnLook, btnTile, btnWeapon, columnOf, inGrid, isBrick, packOrders, rowOf, tileAt,
+  BTN_FIRE, BTN_FREE, BTN_PACE, BTN_SECOND, DX, DY, FLOOR, ShotKind, StrikeKind, WALL, btnLook, btnTile, btnWeapon, columnOf, inGrid, isBlock, isBrick, packOrders, rowOf, tileAt,
   type Board, type Dir, type Grid, type Orders, type Player, type Point, type Soldier, type World,
 } from './types';
 
@@ -532,7 +532,7 @@ export class Bot {
     const enemies = w.tick < level.patience ? [] : this.enemies(w);
     const isScarce = (weapon: number) => (w.isWipeout || w.hill !== null) && BIG_ONES.includes(weapon);
     const has = (weapon: number) =>
-      level.weapons.includes(weapon) && me.loadout.includes(weapon) && isReady(me, weapon) && !(weapon === WEAPON.gun && me.cool > 0) && !(isScarce(weapon) && w.tick < this.rested);
+      level.weapons.includes(weapon) && me.loadout.includes(weapon) && isReady(me, weapon) && !(isScarce(weapon) && w.tick < this.rested);
     const use = (weapon: number, more: number, isBig = false) => {
       const [least, most] = level.pause;
       this.ready = w.tick + (isBig ? TPS : 0) + least + Math.floor(this.random() * (most - least));
@@ -705,6 +705,8 @@ const SCREEN = { x: 14.5, y: 8.5 };
 const MEMORY = 5 * TPS;
 /** So far away nobody is hurt by the C4, in tiles. */
 const FAR_FROM_C4 = 10.5;
+/** What somebody has put in the way takes as long as going around it for so many tenths of a tile. */
+const BREAKING = 45;
 const NEVER = 65535;
 
 const between = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -715,27 +717,29 @@ const turnTo = (from: number, to: number) => Math.atan2(Math.sin(to - from), Mat
 /** How far it is to `goal` from every tile, in tenths of a tile, around everything that is in the way. */
 function survey({ width, tiles }: Board, goal: number, hot: Set<number>) {
   const far = new Uint16Array(tiles.length).fill(NEVER);
-  // One list for every distance. They are used again and again, because no step is longer than 14.
-  const lists: number[][] = Array.from({ length: 16 }, () => []);
+  // One list for every distance. They are used again and again, because no step is longer than 10 + BREAKING.
+  const lists: number[][] = Array.from({ length: 64 }, () => []);
   const isFree = (i: number) => tiles[i] === FLOOR && !hot.has(i);
   far[goal] = 0;
   lists[0].push(goal);
   for (let cost = 0, left = 1; left > 0; cost++) {
-    const list = lists[cost & 15];
+    const list = lists[cost & 63];
     for (const i of list.splice(0)) {
       left--;
       if (far[i] !== cost) continue;
       const reach = (j: number, step: number) => {
         if (cost + step >= far[j]) return;
         far[j] = cost + step;
-        lists[(cost + step) & 15].push(j);
+        lists[(cost + step) & 63].push(j);
         left++;
       };
-      const [r, l, d, u] = [isFree(i + 1), isFree(i - 1), isFree(i + width), isFree(i - width)];
-      if (r) reach(i + 1, 10);
-      if (l) reach(i - 1, 10);
-      if (d) reach(i + width, 10);
-      if (u) reach(i - width, 10);
+      const straight = (j: number) => {
+        const isWay = isFree(j);
+        if (isWay) reach(j, 10);
+        else if (isBlock(tiles[j])) reach(j, 10 + BREAKING);
+        return isWay;
+      };
+      const [r, l, d, u] = [straight(i + 1), straight(i - 1), straight(i + width), straight(i - width)];
       // Not around a corner that they would get stuck on.
       if (r && d && isFree(i + 1 + width)) reach(i + 1 + width, 14);
       if (l && d && isFree(i - 1 + width)) reach(i - 1 + width, 14);
@@ -746,12 +750,12 @@ function survey({ width, tiles }: Board, goal: number, hot: Set<number>) {
   return far;
 }
 
-/** The closest tile, step by step, for which something is true. */
-function nearest({ width, tiles }: Board, start: number, isGood: (i: number) => boolean) {
+/** The closest tile, step by step, for which something is true. `canBreak`: also through what somebody has put in the way. */
+function nearest({ width, tiles }: Board, start: number, isGood: (i: number) => boolean, canBreak = false) {
   const found = new Set([start]);
   for (const i of found) {
-    if (isGood(i)) return i;
-    for (const j of [i + 1, i - 1, i + width, i - width]) if (tiles[j] === FLOOR) found.add(j);
+    if (tiles[i] === FLOOR && isGood(i)) return i;
+    for (const j of [i + 1, i - 1, i + width, i - width]) if (tiles[j] === FLOOR || (canBreak && isBlock(tiles[j]))) found.add(j);
   }
   return null;
 }
@@ -1016,11 +1020,15 @@ export class SoldierBot {
     const plan = this.plan(w, me, s, prey);
     const isThere = between(me, plan.to) <= plan.near;
     const isBusy = isThere && plan.use === true;
+    const block = isThere || prey ? null : this.blockAhead(w, me, plan.to);
 
     // Its hands.
     if (isBusy) o.use = true;
     else if (prey) this.fight(w, me, s, prey, o);
-    else if (!this.throwIt(w, me, s, plan, o)) this.look(w, me, s, plan, isThere, o);
+    else if (!this.throwIt(w, me, s, plan, o)) {
+      if (block) this.breakIt(w, me, s, block, o);
+      else this.look(w, me, s, plan, isThere, o);
+    }
 
     // Its feet.
     const here = tileAt(w, me.x, me.y);
@@ -1030,7 +1038,8 @@ export class SoldierBot {
       o.use = false;
     } else if (!isBusy && prey) o.move = this.dance(w, me, prey, plan);
     else if (!isThere) o.move = this.walk(w, me, plan.to);
-    if (o.move !== null) o.move = this.unstick(w, me, o.move);
+    // Right in front of a block it stands still until that is gone.
+    if (o.move !== null) o.move = block && refuge === null && between(me, block) < 1.3 ? null : this.unstick(w, me, o.move);
     // Whoever waits can also hide.
     if (o.move === null && this.post?.isHiding && !o.fire) o.pace = true;
     return packOrders(o);
@@ -1140,10 +1149,12 @@ export class SoldierBot {
     return me.team === TERRORISTS ? this.attack(w, me, prey) : this.defend(w, me, s, prey);
   }
 
-  /** Whoever has no big gun takes one that lies close by. If that does not work out, it forgets about it. */
+  /** Whoever has no big gun takes one that lies close by, and whoever has an empty one looks for ammo as well. If that does not work
+   *  out, it forgets about it. */
   private gunNear(w: World, me: Player): Point | null {
     const far = (i: number) => between(pointAt(w, i), me);
-    const isGood = (id: number, i: number, kind: number, n: number) => n > 0 && GUNS[kind] !== undefined && slotOf(kind) === MAIN_SLOT && !this.given.has(id) && !this.hot.has(i) && far(i) < 7;
+    const isWanted = (kind: number) => (kind === AMMO ? me.loadout[MAIN_SLOT] !== null || this.loaded(me, PISTOL_SLOT) === null : GUNS[kind] !== undefined && slotOf(kind) === MAIN_SLOT);
+    const isGood = (id: number, i: number, kind: number, n: number) => n > 0 && isWanted(kind) && !this.given.has(id) && !this.hot.has(i) && far(i) < 7;
     const [gun] = w.items.filter(({ id, i, kind, n }) => isGood(id, i, kind, n) && isClear(w, me, pointAt(w, i))).sort((a, b) => far(a.i) - far(b.i));
     if (!gun) return null;
     if (this.fetching.id !== gun.id) this.fetching = { id: gun.id, since: w.tick };
@@ -1210,7 +1221,7 @@ export class SoldierBot {
   }
 
   private leave(w: World, me: Player, at: Point): Plan {
-    const i = nearest(w, tileAt(w, me.x, me.y), (i) => between(pointAt(w, i), at) > FAR_FROM_C4);
+    const i = nearest(w, tileAt(w, me.x, me.y), (i) => between(pointAt(w, i), at) > FAR_FROM_C4, true);
     return { to: i === null ? me : pointAt(w, i), near: 0.4 };
   }
 
@@ -1315,6 +1326,40 @@ export class SoldierBot {
       this.mark.tick = w.tick;
     }
     return angle;
+  }
+
+  /** The next block on its way that somebody has put there, if nothing else is in between. */
+  private blockAhead(w: World, me: Player, to: Point): Point | null {
+    const goal = tileAt(w, to.x, to.y);
+    const far = this.way?.goal === goal ? this.way.far : this.squad.field(w, goal);
+    let here = tileAt(w, me.x, me.y);
+    for (let n = 0; n < 7; n++) {
+      const step = closer(w, far, here);
+      if (step === here) return null;
+      if (isBlock(w.tiles[step])) {
+        const at = pointAt(w, step);
+        const { tile } = castRay(w, me.x, me.y, angleTo(me, at), 9);
+        return tile !== null && isBlock(w.tiles[tile]) ? at : null;
+      }
+      here = step;
+    }
+    return null;
+  }
+
+  /** Shoots at a block until it is gone, with the gun that does that the fastest. Without any bullets it takes a bomb. */
+  private breakIt(w: World, me: Player, s: Soldier, at: Point, o: Orders) {
+    const [main, pistol] = [this.loaded(me, MAIN_SLOT), this.loaded(me, PISTOL_SLOT)];
+    const distance = between(me, at);
+    const isQuick = main !== null && (GUNS[main].pause < 20 || GUNS[main].pellets > 1) && distance < GUNS[main].range;
+    const weapon = (isQuick ? main : pistol) ?? main ?? WEAPON.bomb;
+    if (me.weapon !== weapon) o.change = slotOf(weapon) + 3;
+    const wanted = angleTo(me, at);
+    o.aim = s.aim + Math.max(-this.skill.turn, Math.min(this.skill.turn, turnTo(s.aim, wanted)));
+    if (me.weapon !== weapon || Math.abs(turnTo(o.aim, wanted)) > 0.3 / Math.max(1, distance)) return;
+    if (w.friendlyFire && w.players.some((p) => p.alive && p !== me && p.team === me.team && (reaches(me, o.aim, p, 0.6) ?? Infinity) < distance)) return;
+    // A rocket or a bomb takes everything around it as well.
+    const isSafe = weapon === WEAPON.rocket ? distance > 4 : weapon !== WEAPON.bomb || distance < 1.3;
+    o.fire = isSafe && (GUNS[weapon]?.isAutomatic === true || !s.firing);
   }
 
   /** What it does with its eyes while there is nobody. */

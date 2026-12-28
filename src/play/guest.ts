@@ -25,6 +25,7 @@ import {
   type Fate,
   type Ending,
   type Fire,
+  type FreshBlock,
   type GameEvent,
   type Grid,
   type Hill,
@@ -143,6 +144,7 @@ export class GuestSession implements Session {
   private rules: LiveRules;
   private smokes: Smoke[];
   private fires: Fire[];
+  private blocks: FreshBlock[];
 
   private own: OwnState[];
   private ghosts: GhostBomb[] = [];
@@ -186,6 +188,7 @@ export class GuestSession implements Session {
     this.grid = this.isPlant ? gridOf(w.map) : USUAL;
     this.smokes = w.plant?.smokes ?? [];
     this.fires = w.plant?.fires ?? [];
+    this.blocks = w.plant?.blocks ?? [];
     this.tiles = Uint8Array.from(w.tiles);
     this.players = w.players;
     this.alive = w.players.map((p) => p.alive);
@@ -328,7 +331,7 @@ export class GuestSession implements Session {
   /** The C4, as it is in one of the snapshots. */
   private plantIn(snap: Snapshot | undefined): Plant | null {
     const { plant } = this.options.world;
-    return plant && { ...plant, ...snap?.plant, smokes: this.smokes, fires: this.fires };
+    return plant && { ...plant, ...snap?.plant, smokes: this.smokes, fires: this.fires, blocks: this.blocks };
   }
 
   /** What there is to pick up for one of your players. Replaying a key press picks up the same things
@@ -389,6 +392,7 @@ export class GuestSession implements Session {
       detonate: () => {},
       work: () => {},
       punish: () => {},
+      block: () => {},
     };
     const btn = keys.btns[index] ?? 0;
     const step = arena.plant ? stepSoldier : stepPlayer;
@@ -493,6 +497,11 @@ export class GuestSession implements Session {
       case 'tile':
         this.tiles[e[1]] = e[2];
         if (e[2] === FLOOR) this.opened.set(e[1], tick);
+        this.blocks = this.blocks.filter(({ i }) => i !== e[1]);
+        break;
+      case 'block':
+        this.blocks = this.blocks.filter(({ i }) => i !== e[1]);
+        if (e[2] >= 0) this.blocks.push({ i: e[1], by: e[2] });
         break;
       case 'bomb':
         this.bombs.push({ id: e[1], x: e[2], y: e[3], owner: e[4], end: tick + e[5], hot: false });

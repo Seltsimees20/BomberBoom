@@ -44,7 +44,11 @@ export interface PlantSettings {
   friendlyFire: boolean;
 }
 
+/** Saved with everything else, so that later versions know where it comes from. Before version 24 there was none. */
+const VERSION = 24;
+
 export interface Settings {
+  version: number;
   controls: Controls;
   /** How fast keys move a crosshair, in the same way. */
   keyAim: number;
@@ -121,6 +125,7 @@ export const HILL_BACK = { min: 0, max: 30 };
 export const DEFAULT_PLANT: PlantSettings = { map: 0, target: USUAL_TARGET, speed: 0.8, pace: 0.7, friendlyFire: false };
 
 const DEFAULTS: Settings = {
+  version: VERSION,
   controls: DEFAULT_CONTROLS,
   keyAim: 1,
   friendly: false,
@@ -216,7 +221,13 @@ function readRules(saved: Saved, mode: number): Rules | null {
     // Before version 12 there was only one speed, for example.
     const rules = { ...usual, ...own };
     const known = [rules, withNewWeapons(rules)].find(isRules) ?? null;
-    return known && isFromTen(saved) ? { ...known, start: known.start.with(WEAPON.airstrike, usual.start[WEAPON.airstrike]) } : known;
+    if (!known) return null;
+    /** What was usual then, and not what somebody has chosen. */
+    const isOld = (weapon: number) =>
+      (weapon === WEAPON.airstrike && isFromTen(saved)) ||
+      // Up to version 23, everybody started with 25 bullets.
+      (weapon === WEAPON.gun && !saved.version && known.start[weapon] === 25 && usual.start[weapon] === WEAPONS[weapon].start);
+    return { ...known, start: known.start.map((amount, item) => (isOld(item) ? usual.start[item] : amount)) };
   }
   // Before there were modes, the drop chance was all that could be changed.
   const old = { ...MODES[0].rules, drops: saved.drops };
@@ -236,6 +247,7 @@ const isFromTen = ({ pads }: Saved) => pads !== undefined && !Array.isArray(pads
  *  replaced with the default. */
 export function readSettings(saved: Saved): Settings {
   return {
+    version: VERSION,
     controls: readControls(saved.controls),
     keyAim: isAimSpeed(saved.keyAim) ? saved.keyAim : DEFAULTS.keyAim,
     friendly: saved.friendly === true,

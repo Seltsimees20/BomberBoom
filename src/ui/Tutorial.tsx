@@ -8,6 +8,7 @@ import { useStore } from '../app/store';
 import { BACK_TICKS, SAFE_TICKS, TPS, WEAPON, WEAPONS, blocksBefore, pickupOf, type WeaponId } from '../game/constants';
 import { MODES } from '../game/modes';
 import { SHOTS } from '../game/player';
+import { BLOCK, GEAR_SLOT, GRENADE_SLOT, RIFLE, SMOKE } from '../game/plant';
 import { ABOUT, SHOP } from '../game/shop';
 import { TEAMS } from '../game/teams';
 import { keyName, moveKeys } from '../input/keyboard';
@@ -16,7 +17,7 @@ import { Film, SCENES, type Caption, type Cue, type SceneName } from '../play/sc
 import type { Frame, HudHill } from '../play/session';
 import { sight, sightAlong } from '../play/sight';
 import { Renderer } from '../render/renderer';
-import { SPRITES, dataUrl, type SpriteName } from '../render/sprites';
+import { ICONS, SPRITES, dataUrl, type SpriteName } from '../render/sprites';
 import { HillTimer } from './Game';
 import { Glyph } from './Glyph';
 import { PriceList, dollars } from './Plant';
@@ -331,7 +332,7 @@ function Controls() {
             ? 'You can also connect a controller.'
             : 'The names are those on an Xbox controller. On other ones it is the button in the same place. When several people play at one computer, everybody has keys or a controller of their own.'}
         </p>
-        <p className={TEXT}>Auto clickers do not work here. Whoever clicks more than 20 times per second has to spin a wheel, and nothing good is on it.</p>
+        <p className={TEXT}>Auto clickers do not pay off here. The game notices when a program clicks for you, and then you have to spin a wheel with nothing good on it.</p>
         <Button className="justify-self-start" onClick={() => app.go('settings')}>
           See and change everything
         </Button>
@@ -452,6 +453,15 @@ function Hill() {
   );
 }
 
+/** Bomb plant mode: what is in the five slots, by a picture for each of them. */
+const CARRIED: [item: number, name: string][] = [
+  [RIFLE, 'A big gun: anything from mid-tier or rifles'],
+  [WEAPON.gun, 'A pistol'],
+  [WEAPON.bomb, 'The bomb'],
+  [SMOKE, 'Grenades'],
+  [BLOCK, 'Satchels and blocks'],
+];
+
 function BombPlant() {
   const { controls } = useStore(settings);
   const cues = useCues();
@@ -466,6 +476,32 @@ function BombPlant() {
           <p>Everybody hears when somebody is planting it, when it is planted and when it is defused.</p>
           <p>There is no timer for that. The C4 beeps and blinks, and the less time there is, the faster it gets.</p>
         </Lesson>
+      </Columns>
+      <Columns>
+        <Lesson show="blocks" title="Blocks and ammo">
+          <p>{`A pack of 8 blocks costs ${dollars(400)}. Fire puts one down where you stand, and it is solid as soon as you step out of it. 5 bullets or any explosion break it.`}</p>
+          <p>In about every second block of the map there is ammo. Break it and walk over the ammo: it is for your big gun, or for your pistol if you have none.</p>
+        </Lesson>
+        <Part title="What you carry">
+          <ul className="grid gap-2">
+            {CARRIED.map(([item, name], slot) => (
+              <li key={item} className="flex items-center gap-2">
+                {isTouch ? <kbd className="bg-gray-700 px-1.5 py-0.5 text-white">{slot + 1}</kbd> : controls.weapons[slot] && <Keys names={[keyName(controls.weapons[slot])]} />}
+                <Thing icon={ICONS[item]}>{name}</Thing>
+              </li>
+            ))}
+          </ul>
+          <p>
+            {isTouch ? (
+              'Tap a slot, and tap it again for the next thing in it. The arrows go through everything that you have.'
+            ) : (
+              <>
+                <Keys names={[controls.weapons[GRENADE_SLOT], controls.weapons[GEAR_SLOT]].filter(Boolean).map(keyName)} /> again takes the next thing in that slot. <Keys names={[keyName(controls.players[0].prevWeapon), keyName(controls.players[0].nextWeapon)]} /> go
+                through everything that you have.
+              </>
+            )}
+          </p>
+        </Part>
       </Columns>
       <Part title="Weapons and prices">
           <p>You always have a bomb and a pistol, and you can carry a big gun as well. Before every round the buy menu opens, and you can buy until 20 seconds after the start, but only where your side starts. Until then you can also give back what you have just bought, if you have not used it.</p>
@@ -493,7 +529,7 @@ function BombPlant() {
           <p>You move and shoot in every direction, not only in four. Bombs, satchels and the C4 stay exactly where you put them, also between two tiles.</p>
           <p>Your steps are loud, unless you hold {isTouch ? 'the walk button' : <Keys names={[keyName(controls.players[0].pace)]} />}. If you also stand still, the other side can hardly see you.</p>
           <p>
-            {isTouch ? 'The arrows change' : <><Keys names={[keyName(controls.weapons[3])]} /> again changes</>} the grenade. <Keys names={[cues.use]} /> takes a gun from the floor, and puts yours down.
+            <Keys names={[cues.use]} /> takes a gun from the floor, and puts yours down.
           </p>
           </Part>
         </div>

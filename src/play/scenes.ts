@@ -6,9 +6,9 @@ import { BRICK_HP, DEFAULT_ORDER, LOADOUT_SIZE, TPS, WEAPON, WEAPONS, pickupOf, 
 import { createWorld } from '../game/engine';
 import type { Area } from '../game/maps';
 import type { Rules } from '../game/modes';
-import { COUNTER, RIFLE, TERRORISTS, bareOutfit, type Outfit } from '../game/plant';
+import { AMMO, BLOCK, COUNTER, GEAR_SLOT, MAIN_SLOT, RIFLE, TERRORISTS, bareOutfit, type Outfit } from '../game/plant';
 import {
-  BTN_FIRE, BTN_FREE, BTN_SECOND, BTN_TAKE, DX, DY, FLOOR, WALL, brick, btnLook, btnTile, btnWeapon, packOrders, tileAt, type Dir, type GameEvent, type Orders, type Player, type Point, type World,
+  BTN_FIRE, BTN_FREE, BTN_SECOND, BTN_TAKE, DX, DY, FLOOR, WALL, brick, btnLook, btnTile, btnWeapon, columnOf, packOrders, rowOf, tileAt, type Dir, type GameEvent, type Orders, type Player, type Point, type World,
 } from '../game/types';
 import { HostSession, type Mind } from './host';
 import type { EventSink } from './session';
@@ -200,7 +200,7 @@ const hit: Scene = {
   cast: [
     {
       name: 'You',
-      has: { gun: 25, bomb: 1 },
+      has: { gun: 10, bomb: 1 },
       *script(s) {
         s.say('Look at somebody', 'aim');
         yield* wait(0.5);
@@ -230,7 +230,7 @@ const swap: Scene = {
   cast: [
     {
       name: 'You',
-      has: { bomb: 1, gun: 25, satchel: 2, teleport: 1, carpet: 1, blocklayer: 1 },
+      has: { bomb: 1, gun: 10, satchel: 2, teleport: 1, carpet: 1, blocklayer: 1 },
       *script(s) {
         s.hold = btnLook(4);
         s.say('Of what you carry you pick up everything', 'walk');
@@ -258,7 +258,7 @@ const move: Scene = {
   cast: [
     {
       name: 'You',
-      has: { gun: 25, bomb: 1 },
+      has: { gun: 10, bomb: 1 },
       *script(s) {
         s.say('Move', 'walk');
         yield* wait(0.5);
@@ -287,14 +287,13 @@ const gun: Scene = {
   cast: [
     {
       name: 'You',
-      has: { gun: 25, bomb: 1 },
+      has: { gun: 10, bomb: 1 },
       *script(s) {
         s.hold = btnLook(4);
-        s.say('Two bullets a second, straight ahead. Five break a block', 'fire');
-        yield* wait(1.2);
+        s.say('Bullets fly straight ahead. Five of them break a block', 'fire');
+        yield* wait(1.4);
         yield* walk(s, 2, 2);
-        for (const _ of [1, 2, 3, 4]) yield* fire(0.5);
-        yield* fire(0.25);
+        for (const _ of [1, 2, 3, 4, 5]) yield* fire(0.25);
         yield* walk(s, 1, 2);
         s.say('Shoot at a bomb, and it goes off at once', 'fire');
         yield* wait(0.3);
@@ -306,7 +305,7 @@ const gun: Scene = {
       has: { bomb: 2 },
       flame: 2,
       *script(s) {
-        yield* wait(3.85);
+        yield* wait(3.05);
         yield* fire(0.1);
         yield* walk(s, 1, 1);
       },
@@ -319,7 +318,7 @@ const rocket: Scene = {
   cast: [
     {
       name: 'You',
-      has: { rocket: 2, gun: 25 },
+      has: { rocket: 2, gun: 10 },
       *script(s) {
         s.hold = btnLook(4);
         s.say('It blows a 7 x 7 hole where it hits something', 'fire');
@@ -366,7 +365,7 @@ const blocklayer: Scene = {
     },
     {
       name: 'Enemy',
-      has: { gun: 25 },
+      has: { gun: 10 },
       *script(s) {
         yield* wait(0.9);
         s.hold = btnLook(2);
@@ -440,7 +439,7 @@ const fortify: Scene = {
     },
     {
       name: 'Enemy',
-      has: { gun: 25 },
+      has: { gun: 10 },
       *script(s) {
         yield* wait(3.2);
         yield* walk(s, 2, 4);
@@ -591,7 +590,7 @@ const last: Scene = {
     '#3++  ++++  ++ 4#',
     '#################',
   ],
-  cast: [1, 2, 1, 2].map((bot, i) => ({ name: ['Blue', 'Red', 'Green', 'Orange'][i], bot, has: { bomb: 2, gun: 25, rocket: 1, satchel: 1 }, flame: 2 })),
+  cast: [1, 2, 1, 2].map((bot, i) => ({ name: ['Blue', 'Red', 'Green', 'Orange'][i], bot, has: { bomb: 2, gun: 10, rocket: 1, satchel: 1 }, flame: 2 })),
   drops: ['bomb', 'gun', 'rocket', 'satchel', 'flame'],
 };
 
@@ -604,7 +603,7 @@ const wipeout: Scene = {
     {
       name: 'You',
       team: 0,
-      has: { gun: 25, bomb: 1 },
+      has: { gun: 10, bomb: 1 },
       *script(s) {
         const [, friend, first, second] = s.w.players;
         s.hold = btnLook(4);
@@ -626,7 +625,7 @@ const wipeout: Scene = {
     {
       name: 'Friend',
       team: 0,
-      has: { gun: 25, bomb: 1 },
+      has: { gun: 10, bomb: 1 },
       *script(s) {
         const [, , first, second] = s.w.players;
         s.hold = btnLook(4);
@@ -641,7 +640,7 @@ const wipeout: Scene = {
     {
       name: 'Red 1',
       team: 1,
-      has: { gun: 25, bomb: 1 },
+      has: { gun: 10, bomb: 1 },
       *script(s) {
         s.hold = btnLook(3);
         yield* wait(1.4);
@@ -656,7 +655,7 @@ const wipeout: Scene = {
     {
       name: 'Red 2',
       team: 1,
-      has: { gun: 25, bomb: 1 },
+      has: { gun: 10, bomb: 1 },
       *script(s) {
         yield* wait(2);
         yield* walk(s, 3, 1);
@@ -676,7 +675,7 @@ const hill: Scene = {
     {
       name: 'You',
       team: 0,
-      has: { gun: 25, bomb: 1 },
+      has: { gun: 10, bomb: 1 },
       *script(s) {
         const [, rival, friend] = s.w.players;
         s.hold = btnLook(4);
@@ -702,7 +701,7 @@ const hill: Scene = {
     {
       name: 'Red',
       team: 1,
-      has: { gun: 25, bomb: 1 },
+      has: { gun: 10, bomb: 1 },
       *script(s) {
         const [you] = s.w.players;
         s.hold = btnLook(3);
@@ -717,7 +716,7 @@ const hill: Scene = {
     {
       name: 'Friend',
       team: 0,
-      has: { gun: 25, bomb: 1 },
+      has: { gun: 10, bomb: 1 },
       *script(s) {
         const [you, rival] = s.w.players;
         yield* wait(4);
@@ -818,8 +817,63 @@ const defusing: Scene = {
   ],
 };
 
+const blocks: Scene = {
+  rows: draw(EMPTY_SITE, [5, 3, '1'], [15, 3, '2']),
+  plant: SITE,
+  cast: [
+    {
+      name: 'You',
+      team: COUNTER,
+      outfit: { ...bareOutfit(800), gun: RIFLE, extra: { [BLOCK]: 8 } },
+      *script(s) {
+        const { w, me } = s;
+        const enemy = w.players[1];
+        s.say('Blocks stop bullets. They are in slot 5, like satchels');
+        yield* stay(s, 0.9, enemy);
+        yield order(me, enemy, { change: GEAR_SLOT + 3 });
+        yield* stay(s, 0.9, enemy);
+        s.say('Fire puts one down right where you stand', 'fire');
+        yield order(me, enemy, { fire: true });
+        yield* stay(s, 1, enemy);
+        s.say('It is solid as soon as you step out of it', 'walk');
+        yield* stroll(s, spot(3.5, 3), enemy);
+        yield* stay(s, 2.6, enemy);
+        s.say('In some of the other blocks there is ammo', 'fire');
+        yield order(me, enemy, { change: MAIN_SLOT + 3 });
+        yield* stroll(s, spot(5.4, 5), spot(9, 5));
+        // One after the other, until there is something in it.
+        for (const x of [8, 9, 10]) {
+          const at = tileAt(w, spot(x, 5).x, spot(x, 5).y);
+          while (w.tiles[at] !== FLOOR) yield order(me, spot(x, 5), { fire: true });
+          yield* stay(s, 0.2, spot(x, 5));
+          if (w.items.some(({ kind }) => kind === AMMO)) break;
+        }
+        s.say('Walk over it. It is for your big gun, or for your pistol', 'walk');
+        yield* stay(s, 0.8, spot(9, 5));
+        const [box] = w.items;
+        if (box) yield* stroll(s, { x: columnOf(w, box.i), y: rowOf(w, box.i) }, spot(16, 5));
+        yield* stay(s, 1.6, spot(16, 5));
+      },
+    },
+    {
+      name: 'Enemy',
+      team: TERRORISTS,
+      outfit: bareOutfit(800),
+      *script(s) {
+        const you = s.w.players[0];
+        yield* stay(s, 4.4, you);
+        for (let n = 0; n < 4; n++) {
+          yield order(s.me, you, { fire: true });
+          yield* stay(s, 0.35, you);
+        }
+        yield* stroll(s, spot(24, 3), spot(30, 3));
+      },
+    },
+  ],
+};
+
 export const SCENES = {
-  bomb, chain, hit, swap, move, last, wipeout, hill, planting, defusing,
+  bomb, chain, hit, swap, move, last, wipeout, hill, planting, defusing, blocks,
   gun, rocket, blockbuster, blocklayer, carpet, airstrike, fortify, teleport, implosion, kamikaze, satchel, flashbang,
 };
 export type SceneName = keyof typeof SCENES;

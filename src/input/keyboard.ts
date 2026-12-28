@@ -266,24 +266,58 @@ export class Keyboard {
   }
 }
 
-/** Nobody clicks more often than this in a second, for longer than a second. An auto clicker does. */
+/** Whoever clicks faster than this, in a second, and as evenly as a clock ticks, lets a program do it. */
+export const EVEN_CLICKS = 10;
+/** And so does whoever clicks faster than this, however evenly, for longer than anybody can drag a finger over a
+ *  mouse button. That makes 30 clicks in a second and more, but not for 2 seconds without a break. */
 export const MOST_CLICKS = 20;
+
+// Everything in milliseconds.
+const LONGEST_DRAG = 2000;
+const BREAK = 100; // while the finger goes back for the next drag
+/** From one click to the next, people are 5 to 20 percent off, and programs hardly at all. But a few clicks in a row
+ *  can be even by chance, and those of a drag as well: with a slow mouse, all of them come 16 ms apart. */
+const EVEN = { gaps: 24, time: 1500, off: 0.04, least: 2, share: 0.85 };
+const WINDOWS_TICK = 1000 / 64;
+
+const gapsOf = (times: number[]) => times.slice(1).map((time, n) => time - times[n]);
+const perSecond = (gaps: number[]) => (gaps.length * 1000) / gaps.reduce((sum, gap) => sum + gap, 0);
+/** The last of these times that is so long ago. */
+const ago = (times: number[], ms: number) => times.findLastIndex((time) => times.at(-1)! - time >= ms);
+
+function isEndless(times: number[]) {
+  const from = ago(times, LONGEST_DRAG);
+  const gaps = gapsOf(times.slice(from));
+  return from >= 0 && perSecond(gaps) > MOST_CLICKS && gaps.every((gap) => gap <= BREAK);
+}
+
+const lastGaps = (times: number[]) => gapsOf(times.slice(Math.max(0, Math.min(times.length - 1 - EVEN.gaps, ago(times, EVEN.time)))));
+
+function isEven(times: number[]) {
+  const gaps = lastGaps(times);
+  if (gaps.length < EVEN.gaps || times.at(-1)! - times[0] < EVEN.time || perSecond(gaps) <= EVEN_CLICKS) return false;
+  const usual = gaps.toSorted((a, b) => a - b)[gaps.length >> 1];
+  if (gaps.some((gap) => gap > Math.max(BREAK, 2 * usual))) return false;
+  const off = Math.max(EVEN.least, usual * EVEN.off);
+  return gaps.filter((gap) => Math.abs(gap - usual) <= off).length >= gaps.length * EVEN.share;
+}
+
+/** Firefox on Windows only knows to 16 ms when a click was, and with such a clock everybody looks even. */
+const isCoarse = (times: number[]) => lastGaps(times).every((gap) => Math.abs(gap - Math.round(gap / WINDOWS_TICK) * WINDOWS_TICK) <= 1.1);
+/** And some browsers round every time, so that nobody can be recognised by it. */
+const isRounded = (time: number) => [1000 / 60, 100].some((step) => Math.abs(time / step - Math.round(time / step)) < 0.001);
 
 /** Finds out whether somebody lets a program click for them. */
 export class ClickGuard {
-  /** When they have clicked, in milliseconds: all of the last second, and the last one before that. */
-  private clicks: number[] = [];
+  private clicks: { heard: number; made: number }[] = [];
 
-  /** One more click. Says whether it was one too many. */
-  click(now: number) {
-    const last = this.clicks.findLastIndex((time) => now - time >= 1000);
-    this.clicks = [...this.clicks.slice(Math.max(0, last)), now];
-    const span = now - this.clicks[0];
-    if (last < 0 || ((this.clicks.length - 1) / span) * 1000 <= MOST_CLICKS) return false;
-    // All of that second, and not only a wild moment in it.
-    const parts = 4;
-    const isSteady = Array.from({ length: parts }, (_, n) => this.clicks.filter((time) => Math.floor(((now - time) / 1000) * parts) === n).length).every((n) => n >= MOST_CLICKS / parts);
-    if (!isSteady) return false;
+  /** One more click. Says whether only a program clicks like that. `heard` is when the game has noticed it, and `made`
+   *  is when the computer says that it was. Without that, nobody can tell how even they are. */
+  click(heard: number, made?: number) {
+    this.clicks = [...this.clicks.filter((click) => heard - click.heard < 3000), { heard, made: made ?? heard }];
+    const times = this.clicks.map((click) => click.made);
+    const isClockwork = () => isEven(isCoarse(times) ? this.clicks.map((click) => click.heard) : times);
+    if (!isEndless(times) && (made === undefined || isRounded(heard) || !isClockwork())) return false;
     this.clicks = [];
     return true;
   }
