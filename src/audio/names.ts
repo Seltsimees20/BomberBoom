@@ -53,6 +53,8 @@ export const SFX = [
   'keypad',
   'letGo',
   'planted',
+  'defusing',
+  'tools',
   'defused',
   't',
   'ct',

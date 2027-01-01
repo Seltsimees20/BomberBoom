@@ -46,12 +46,12 @@ export function Home() {
           How to play
         </Button>
         <div className={`grid gap-3 ${canFullscreen ? 'grid-cols-3' : 'grid-cols-2'}`}>
-          <Button className="!px-2" onClick={() => app.go('settings')}>
+          <Button className="!px-1 max-sm:!text-[10px]" onClick={() => app.go('settings')}>
             Settings
           </Button>
-          <SoundButton className="!px-2" />
+          <SoundButton className="!px-1 max-sm:!text-[10px]" />
           {canFullscreen && (
-            <Button className="!px-2" onClick={toggleFullscreen}>
+            <Button className="!px-1 max-sm:!text-[10px]" onClick={toggleFullscreen}>
               Full screen
             </Button>
           )}

@@ -76,6 +76,8 @@ export interface AppState {
   usesPad: boolean;
   /** The walk button of the thumb pads is on. */
   pacing: boolean;
+  /** Somebody moves the buttons on the screen of their phone. */
+  isArranging: boolean;
   /** Somebody holds Tab to see the score. Only in bomb plant mode. */
   isPeeking: boolean;
 }
@@ -116,6 +118,8 @@ const newHillRoom = (): HillRoom => ({ ...settings.get().hill });
 const SCROLL_SPEED = 900;
 /** How many teams there are in bomb plant mode. */
 const SIDES = 2;
+/** Of whoever plants or defuses. Both sides hear them, everywhere. */
+const WORK_SOUNDS: SfxName[] = ['planting', 'keypad', 'defusing', 'tools', 'letGo'];
 const QUIET_SOUNDS: SfxName[] = Object.values(GUNS).flatMap((gun) => (gun.isQuiet ? [gun.sound] : []));
 /** What bots are called, the first one first. */
 const BOT_NAMES = ['Bot Bolt', 'Bot Chip', 'Bot Zap', 'Bot Rust', 'Bot Cog', 'Bot Byte', 'Bot Nut', 'Bot Volt'];
@@ -214,6 +218,7 @@ class App {
       hands: [],
       usesPad: false,
       pacing: false,
+      isArranging: false,
       isPeeking: false,
     });
     this.mailbox = new Mailbox(
@@ -1432,6 +1437,9 @@ class App {
     if (frame.players.some((p) => p.mine && slots.has(p.slot))) audio.play('ringing');
   }
 
+  /** Who was the last to start on the C4. */
+  private defuser: number | null = null;
+
   /** On a big map everything sounds as far away as it is. */
   private hear(e: GameEvent, session: Session) {
     const now = performance.now();
@@ -1445,9 +1453,9 @@ class App {
         // For everything else there is a word of its own below.
         const p = player(e[2] < -1 ? punisherOf(e[2]) : e[2]);
         if (!p) break;
-        if (e[1] === 'letGo') audio.stop('planting');
-        const isPlanting = e[1] === 'planting' || e[1] === 'keypad' || e[1] === 'letGo';
-        if (isPlanting) audio.play(e[1], near(p, 45, 0.6)); // that is heard everywhere, by both sides
+        if (e[1] === 'letGo') audio.stop('planting', 'defusing');
+        if (e[1] === 'defusing') this.defuser = e[2];
+        if (WORK_SOUNDS.includes(e[1])) audio.play(e[1], near(p, 45, 0.6)); // that is heard everywhere, by both sides
         else from(e[1], p, QUIET_SOUNDS.includes(e[1]) ? QUIET_RANGE : 45);
         break;
       }
@@ -1486,6 +1494,7 @@ class App {
         from('hurt', { x: e[3], y: e[4] }, 30, player(e[1])?.mine ? 1 : 0);
         break;
       case 'die':
+        if (e[1] === this.defuser) audio.stop('defusing');
         if (player(e[2])?.mine && e[1] !== e[2]) audio.play('hit');
         audio.play('playerDie', near({ x: e[4], y: e[5] }, 60, 0.25));
         break;
@@ -1494,10 +1503,11 @@ class App {
         audio.play('planted');
         break;
       case 'defused':
+        audio.stop('defusing');
         audio.play('defused');
         break;
       case 'end': {
-        audio.stop('planting', 'planted');
+        audio.stop('planting', 'planted', 'defusing');
         // Whoever only practices as a terrorist can defuse it too.
         const winner = e[2] === 'defused' || (e[1] === COUNTER && e[2] !== 'exploded') ? 'ct' : 't';
         // After what has just been said, or after the bang.

@@ -50,6 +50,14 @@
   background-size: 28px 28px;
 }
 
+/* On a phone the walls are thinner, or nothing else would have space. */
+@media (max-width: 480px), (max-height: 480px) {
+  .arena {
+    border-width: 12px;
+    border-image-width: 12px;
+  }
+}
+
 /* A menu that is scaled to the window is always in view as a whole. */
 .fit .sticky {
   position: static;

@@ -35,7 +35,8 @@ import { addressOf, isValidName } from '../src/net/mailbox';
 import { Film, SCENES, type SceneName } from '../src/play/scenes';
 import type { FramePlayer } from '../src/play/session';
 import { blinded, clarityOf } from '../src/play/sight';
-import { arrange, type Situation } from '../src/ui/layout';
+import { DEFAULT_TOUCH, THUMB_BUTTONS, readTouch, type Place } from '../src/input/touch';
+import { arrange, fromEdges, placesOf, spaceBelow, usualPlaces, type Situation } from '../src/ui/layout';
 import { of, DOWN, LEFT, RIGHT, UP, place, run as playOn, world } from './helpers';
 
 // --- Bomb plant ----------------------------------------------------------------------------------
@@ -931,7 +932,7 @@ describe('the C4', () => {
     expect(of(run(w, 1, hold), 'planted')).toHaveLength(1);
   });
 
-  it('can be heard: a voice and the keys of the code while they plant, and for the other side only the defusing', () => {
+  it('can be heard: a voice and the keys of the code while they plant, and another voice and the tools while they defuse', () => {
     const { w } = ready();
     const sounds = (ticks: number, orders?: () => Partial<Orders>[]) => of(run(w, ticks, orders), 'sfx').map(([, name, slot]) => `${name} ${slot}`);
     expect(sounds(PLANT_TICKS - 1, hold)).toEqual(['planting 0', ...Array(8).fill('keypad 0')]);
@@ -942,7 +943,9 @@ describe('the C4', () => {
     put(w, 0, 5, 45);
     put(w, 1, w.plant!.x, w.plant!.y);
     run(w, 1);
-    expect(sounds(100, hold)).toEqual(['blockPlace 1']);
+    expect(sounds(100, hold)).toEqual(['defusing 1', ...Array(3).fill('tools 1')]);
+    expect(sounds(5)).toEqual(['letGo 1']);
+    expect(sounds(20, hold)).toEqual(['defusing 1']);
   });
 
   it('whoever already holds the button when they get there starts at once, but has to let go before the next thing', () => {
@@ -2117,6 +2120,85 @@ describe('fitting the game to the screen', () => {
       const { tile } = on(1300, 777, { density });
       expect(tile * density).toBeCloseTo(Math.round(tile * density), 6);
     }
+  });
+});
+
+describe('the buttons on a phone', () => {
+  const PHONES = [[360, 560], [360, 640], [375, 553], [375, 667], [390, 664], [390, 844], [412, 780], [430, 932], [768, 1024], [820, 1180], [568, 320], [667, 331], [667, 375], [740, 360], [844, 340], [844, 390], [932, 430], [1024, 768], [1180, 820]];
+  const phone = (width: number, height: number, more: Partial<Situation> = {}) => on(width, height, { touch: true, density: 2, ...more });
+  const boxOf = ({ x, y, size }: Place, trim = 0) => ({ left: x - size / 2 + trim, right: x + size / 2 - trim, top: y - size / 2 + trim, bottom: y + size / 2 - trim });
+  type Box = ReturnType<typeof boxOf>;
+  const meet = (a: Box, b: Box) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+
+  it.each(PHONES)('on a screen of %i x %i every button has a place of its own, and fire is in the corner on the right', (width, height) => {
+    for (const cells of [4, 7, 14]) {
+      const layout = phone(width, height, { cells });
+      const places = placesOf(layout, {});
+      const { fire, move, look, walk } = places;
+      for (const button of THUMB_BUTTONS) {
+        const { left, right, top, bottom } = boxOf(places[button]);
+        expect(left >= 0 && right <= width && top >= 0 && bottom <= height, `${button} is on the screen`).toBe(true);
+        expect(places[button].size, `${button} is big enough for a thumb`).toBeGreaterThanOrEqual(27);
+        for (const other of THUMB_BUTTONS) {
+          // The walk button is in the corner of the pad, on purpose.
+          if (other <= button || [button, other].every((b) => b === 'move' || b === 'walk')) continue;
+          expect(meet(boxOf(places[button], 0.5), boxOf(places[other], 0.5)), `${button} and ${other}, ${cells} cells`).toBe(false);
+        }
+      }
+      expect(width - boxOf(fire).right).toBeLessThan(50);
+      expect(fire.x).toBeGreaterThan(width * 0.7);
+      expect(fire.y).toBeGreaterThanOrEqual(look.y);
+      expect(Math.max(move.x, walk.x)).toBeLessThan(width * 0.35);
+      expect(fire.size).toBeGreaterThan(50);
+      // And nothing is on the board, or on what is written next to it.
+      const boardWidth = layout.tile * GRID_W + 8;
+      const lowest = height - spaceBelow(layout);
+      for (const button of THUMB_BUTTONS) {
+        const box = boxOf(places[button], 0.5);
+        if (layout.kind === 'stack') expect(box.top, `${button} is below the weapons`).toBeGreaterThanOrEqual(lowest - 1);
+        else expect(box.right <= (width - boardWidth) / 2 || box.left >= (width + boardWidth) / 2, `${button} is beside the board`).toBe(true);
+      }
+    }
+  });
+
+  it('go wherever somebody wants them, and stay as far from the edge when the screen changes', () => {
+    const layout = phone(390, 760);
+    const fire = fromEdges({ x: 200, y: 500, size: 120 }, layout);
+    expect(fire).toEqual({ x: -190, y: -260, size: 120 });
+    expect(fromEdges({ x: 100, y: 200, size: 50, isHidden: true }, layout)).toEqual({ x: 100, y: 200, size: 50, isHidden: true });
+    expect(placesOf(layout, { fire }).fire).toMatchObject({ x: 200, y: 500, size: 120 });
+    expect(placesOf(phone(390, 660), { fire }).fire).toMatchObject({ x: 200, y: 400 });
+    expect(placesOf(layout, { fire }).look).toEqual(placesOf(layout, {}).look);
+    // On a much smaller screen they are still there.
+    expect(placesOf(phone(360, 560), { fire: { x: 700, y: -900, size: 100 } }).fire).toMatchObject({ x: 310, y: 50 });
+  });
+
+  it('the walk button goes where the pad goes, until it is moved itself', () => {
+    const layout = phone(390, 760);
+    const usual = placesOf(layout, {});
+    const move = fromEdges({ ...usual.move, x: usual.move.x + 40, y: usual.move.y - 100 }, layout);
+    expect(placesOf(layout, { move }).walk.x - usual.walk.x).toBeCloseTo(40, 0);
+    expect(placesOf(layout, { move }).walk.y - usual.walk.y).toBeCloseTo(-100, 0);
+    expect(placesOf(layout, { move, walk: { x: 300, y: 300, size: 40 } }).walk).toMatchObject({ x: 300, y: 300 });
+  });
+
+  it('can be on the board, which is then bigger', () => {
+    for (const [width, height] of [[667, 375], [740, 360], [844, 390], [1024, 768]]) {
+      const over = phone(width, height, { isOver: true });
+      expect(over.kind).toBe('over');
+      expect(over.tile).toBeGreaterThan(phone(width, height).tile);
+      expect(usualPlaces(over).fire.x).toBeLessThan(0);
+    }
+    expect(phone(390, 760, { isOver: true })).toEqual(phone(390, 760));
+  });
+
+  it('what is saved is read again, and what is damaged is left out', () => {
+    expect(readTouch(undefined)).toEqual(DEFAULT_TOUCH);
+    const own = { upright: { fire: { x: -60, y: -80, size: 100 }, prev: { x: 20, y: 20, size: 40, isHidden: true } }, sideways: { look: { x: 300, y: 200, size: 150 } }, opacity: 0.5, isOver: true };
+    expect(readTouch(JSON.parse(JSON.stringify(own)))).toEqual(own);
+    expect(readSettings({ touch: own }).touch).toEqual(own);
+    const bad = { upright: { fire: { x: 'a', y: 1, size: 50 }, look: { x: 1, y: 1, size: 5000 }, move: { x: 90, y: 90, size: 90, isHidden: true }, jump: { x: 1, y: 1, size: 50 } }, sideways: 3, opacity: 0, isOver: 1 };
+    expect(readTouch(bad)).toEqual({ ...DEFAULT_TOUCH, upright: { move: { x: 90, y: 90, size: 90 } } });
   });
 });
 

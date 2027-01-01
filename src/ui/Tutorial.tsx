@@ -329,7 +329,7 @@ function Controls() {
         {isTouch ? <Table head={['', 'On the screen']} rows={touch} /> : <Table head={['', 'Keyboard and mouse', 'Controller']} rows={keyboard} />}
         <p className={TEXT}>
           {isTouch
-            ? 'You can also connect a controller.'
+            ? 'You can move every button to where your thumbs are, make it bigger or smaller, or hide it: in the settings, or when you pause the game. You can also connect a controller.'
             : 'The names are those on an Xbox controller. On other ones it is the button in the same place. When several people play at one computer, everybody has keys or a controller of their own.'}
         </p>
         <p className={TEXT}>Auto clickers do not pay off here. The game notices when a program clicks for you, and then you have to spin a wheel with nothing good on it.</p>
@@ -473,7 +473,7 @@ function BombPlant() {
         </Lesson>
         <Lesson show="defusing" title="Counter-terrorists">
           <p>If nothing is planted within 1:55, you win. Once it is planted you have to defuse it, even if all terrorists are out.</p>
-          <p>Everybody hears when somebody is planting it, when it is planted and when it is defused.</p>
+          <p>Everybody hears when somebody is planting or defusing it, when it is planted and when it is defused.</p>
           <p>There is no timer for that. The C4 beeps and blinks, and the less time there is, the faster it gets.</p>
         </Lesson>
       </Columns>

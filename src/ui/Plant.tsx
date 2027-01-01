@@ -16,7 +16,7 @@ import type { Hud, HudPlayer, Session } from '../play/session';
 import { paintMap } from '../render/renderer';
 import { ICONS, SPRITES, dataUrl, iconOf, spriteUrl, wideUrl } from '../render/sprites';
 import { takeName, useDevices } from './devices';
-import { isTouch } from './TouchPad';
+import { SettingsButtons, isTouch } from './TouchPad';
 import { useWindowScale } from './screen';
 import { Button, Face, FateNews, Icon, Panel, Speed, Switch } from './parts';
 
@@ -524,21 +524,21 @@ export function PlantOverlay({ session, hud }: { session: Session; hud: Hud }) {
         <Scoreboard hud={hud} match={match} />
         {rounds}
         {host ? (
-          <div className="grid w-64 gap-3 short:w-[420px] short:grid-cols-2">
-            <Button look="go" big className="short:col-span-2" data-main data-back onClick={() => app.pause(false)}>
+          <div className="grid w-64 gap-3 short:w-[600px] short:grid-cols-3">
+            <Button look="go" big className="short:col-span-3" data-main data-back onClick={() => app.pause(false)}>
               Continue
             </Button>
             <Button look="brick" onClick={() => app.play()}>
               New match
             </Button>
-            <Button onClick={() => app.go('settings')}>Settings</Button>
+            <SettingsButtons />
             <Button onClick={() => app.go('help')}>How to play</Button>
             <Button onClick={() => app.backToLobby()}>Lobby</Button>
           </div>
         ) : (
-          <div className="grid w-64 gap-3">
-            <p className="mb-2 text-xs text-gray-300">{room?.host} paused the game</p>
-            <Button onClick={() => app.go('settings')}>Settings</Button>
+          <div className="grid w-64 gap-3 short:w-[420px] short:grid-cols-2">
+            <p className="mb-2 text-xs text-gray-300 short:col-span-2">{room?.host} paused the game</p>
+            <SettingsButtons />
             <Button onClick={() => app.go('help')}>How to play</Button>
             <Button look="leave" onClick={() => app.leaveRoom()}>
               Leave game
@@ -554,11 +554,11 @@ export function PlantOverlay({ session, hud }: { session: Session; hud: Hud }) {
         <p className="text-xs leading-6 text-gray-300">The game goes on while this is open.</p>
         <Scoreboard hud={hud} match={match} />
         {rounds}
-        <div className="grid w-64 gap-3">
-          <Button look="go" big data-main data-back onClick={() => app.pause(false)}>
+        <div className="grid w-64 gap-3 short:w-[420px] short:grid-cols-2">
+          <Button look="go" big className="short:col-span-2" data-main data-back onClick={() => app.pause(false)}>
             Keep playing
           </Button>
-          <Button onClick={() => app.go('settings')}>Settings</Button>
+          <SettingsButtons />
           <Button onClick={() => app.go('help')}>How to play</Button>
           <Button look="leave" onClick={() => app.leaveRoom()}>
             Leave game
@@ -590,8 +590,8 @@ export function PlantOverlay({ session, hud }: { session: Session; hud: Hud }) {
 export function Cover({ children }: { children: ReactNode }) {
   const scale = useWindowScale();
   return (
-    <div data-layer className="fixed inset-0 z-30 grid cursor-default place-items-center bg-black/70">
-      <div className="flex flex-col items-center gap-7 p-4 text-center" style={{ transform: `scale(${scale})` }}>
+    <div data-layer className="fixed inset-0 z-30 grid cursor-default touch-pan-y grid-rows-[minmax(100%,auto)] place-items-center overflow-y-auto bg-black/70">
+      <div className="flex flex-col items-center gap-7 p-4 text-center short:gap-3" style={{ transform: `scale(${scale})` }}>
         {children}
       </div>
     </div>

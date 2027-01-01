@@ -60,6 +60,7 @@ export const DEFUSE_TICKS = 10 * TPS;
 export const KIT_TICKS = 5 * TPS;
 /** Whoever plants it types in a code, one key after the other. */
 const KEY_TICKS = 20;
+const TOOL_TICKS = 30;
 /** From planting until it goes off. */
 export const C4_TICKS = 40 * TPS;
 /** How long a round lasts at most, if nothing is planted. */
@@ -379,7 +380,7 @@ export function stepSoldier(arena: Arena, p: Player, btn: number, view: number, 
   if (s.wish > 0) s.wish--;
   p.moving = false;
   const letGo = () => {
-    if (s.work > 0 && arena.plant?.end === null) act.sfx('letGo');
+    if (s.work > 0) act.sfx('letGo');
     s.work = 0;
   };
   if (!orders) {
@@ -403,10 +404,12 @@ export function stepSoldier(arena: Arena, p: Player, btn: number, view: number, 
     s.work = 0;
     s.isDone = true;
     act.work(job);
-  } else if (job === 'defuse') {
-    if (s.work === 1) act.sfx('blockPlace'); // everybody close by hears that
-  } else if (s.work === 1) act.sfx('planting'); // and this everybody, wherever they are
-  else if (s.work % KEY_TICKS === 1) act.sfx('keypad');
+  } else {
+    // Everybody hears that, wherever they are: a voice, and then what the hands do.
+    const [voice, hands, pause] = job === 'plant' ? (['planting', 'keypad', KEY_TICKS] as const) : (['defusing', 'tools', TOOL_TICKS] as const);
+    if (s.work === 1) act.sfx(voice);
+    else if (s.work % pause === 1) act.sfx(hands);
+  }
   if (isNew && !job) act.take();
 
   const isBusy = s.work > 0 || curse.isStuck;

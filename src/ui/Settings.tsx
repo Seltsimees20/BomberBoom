@@ -13,7 +13,7 @@ import { useLoadouts } from './BuyMenu';
 import { Glyph, type GlyphName } from './Glyph';
 import { PadControls } from './PadControls';
 import { MIC_NEWS, isProblem } from './Players';
-import { isTouch } from './TouchPad';
+import { MoveButtons, isTouch } from './TouchPad';
 import { Button, Icon, Panel, PlayerTabs, Slider, SoundButton, Speed, Switch } from './parts';
 
 const ACTION_NAMES: Record<keyof PlayerKeys, string> = {
@@ -57,12 +57,13 @@ export function Settings() {
         <div className="grid gap-5">
           {(!isTouch || usesPad) && <Controls capture={capture} />}
           {isTouch && (
-            <Panel title="Right thumb">
+            <Panel title="Buttons on the screen" side={<MoveButtons look="main" />}>
+              <p className="mb-4 text-[10px] leading-5 text-gray-300">Put every button where your thumbs are, make it bigger or smaller, or hide it.</p>
               <KeyAim label="Aiming speed">How fast a crosshair moves while you hold the right pad. For the weapons that you can aim anywhere.</KeyAim>
             </Panel>
           )}
         </div>
-        <div className="grid items-start gap-5 @xl:grid-cols-2 @3xl:col-start-1 @7xl:col-start-3 @7xl:row-start-1 @7xl:grid-cols-1">
+        <div className="grid items-start gap-5 @xl:grid-cols-2 @3xl:col-start-1 @3xl:grid-cols-1 @5xl:grid-cols-2 @7xl:col-start-3 @7xl:row-start-1 @7xl:grid-cols-1">
           <Volume />
           <Connection />
         </div>
@@ -333,7 +334,7 @@ function Meter() {
 }
 
 const OWN_NAMES: Record<OwnSound, string> = {
-  planting: 'Planting', planted: 'Planted', defused: 'Defused', t: 'Terrorists win', ct: 'Counter-terrorists win',
+  planting: 'Planting', planted: 'Planted', defusing: 'Defusing', defused: 'Defused', t: 'Terrorists win', ct: 'Counter-terrorists win',
   pistol: 'Pistol', duals: 'Dual pistols', burstpistol: 'Burst pistol', autopistol: 'Auto pistol', revolver: 'Revolver',
   smg: 'Submachine gun', shotgun: 'Shotgun', silencedsmg: 'Silenced SMG', autoshotgun: 'Auto shotgun', rocket: 'Rocket launcher', machinegun: 'Machine gun',
   scout: 'Scout rifle', lightrifle: 'Light rifle', rifle: 'Rifle', silencedrifle: 'Silenced rifle', sniper: 'Sniper rifle', autosniper: 'Auto sniper',

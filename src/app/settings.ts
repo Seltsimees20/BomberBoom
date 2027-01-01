@@ -10,6 +10,7 @@ import { BIG_MAPS } from '../game/sites';
 import { DEFAULT_PAD, PAD_ACTIONS, type Pad, type PadAction, type PadMap } from '../input/gamepad';
 import type { ChosenPad } from '../input/hands';
 import type { PlayerKeys } from '../input/keyboard';
+import { DEFAULT_TOUCH, readTouch, type TouchSettings } from '../input/touch';
 import type { GameKind, HillRoom, VoiceRule } from '../play/messages';
 import { Store } from './store';
 
@@ -55,6 +56,8 @@ export interface Settings {
   /** Keyboard friendly: whoever has the keyboard to themselves looks where they walk, for as long as the
    *  mouse lies still. */
   friendly: boolean;
+  /** The buttons on the screen of a phone or tablet. */
+  touch: TouchSettings;
   /** For every player at this computer. */
   pads: PadSettings[];
   /** For every player at this keyboard all weapons, the ones they want most first. Their loadout is
@@ -129,6 +132,7 @@ const DEFAULTS: Settings = {
   controls: DEFAULT_CONTROLS,
   keyAim: 1,
   friendly: false,
+  touch: DEFAULT_TOUCH,
   pads: Array.from({ length: MAX_LOCAL }, () => DEFAULT_PAD_SETTINGS),
   orders: Array.from({ length: MAX_LOCAL }, () => DEFAULT_ORDER),
   limited: true,
@@ -251,6 +255,7 @@ export function readSettings(saved: Saved): Settings {
     controls: readControls(saved.controls),
     keyAim: isAimSpeed(saved.keyAim) ? saved.keyAim : DEFAULTS.keyAim,
     friendly: saved.friendly === true,
+    touch: readTouch(saved.touch),
     pads: readPads(saved),
     orders: readOrders(saved),
     limited: typeof saved.limited === 'boolean' ? saved.limited : DEFAULTS.limited,

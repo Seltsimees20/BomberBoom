@@ -19,23 +19,16 @@ import { Camera, isUnseen, sight, sightAlong, toBoard } from '../play/sight';
 import { Renderer } from '../render/renderer';
 import { ICONS, dataUrl, iconOf, turnOf, wheelOf } from '../render/sprites';
 import { C4Picture, Cover, Hints, PlantBar, PlantFeed, PlantNews, PlantOverlay, Radar, canShop, dollars } from './Plant';
-import { FireButtons, LookPad, WalkPad, isTouch } from './TouchPad';
+import { SettingsButtons, ThumbButtons, isTouch, screenStyle } from './TouchPad';
 import { Glyph, type GlyphName } from './Glyph';
 import { VoiceButton } from './Players';
 import { padButton, padStick, takeName, useDevices } from './devices';
-import { COLUMN, GAP, PAD, THUMB, useLayout, type Arrangement } from './layout';
+import { COLUMN, THUMB, useLayout } from './layout';
 import { canFullscreen, toggleFullscreen } from './screen';
 import { Button, Face, FateNews, FatePicture, Icon, Unlimited } from './parts';
 
 /** How long the last explosion stays in view before the result covers it. */
 const RESULT_DELAY = 1100;
-
-const AREAS: Record<Arrangement, string> = {
-  stack: '"top" "board" "bottom" "thumbs"',
-  side: '"left board"',
-  sides: '"left board right"',
-  thumbs: '"top top top" "left board right"',
-};
 
 // Everything around the board is sized in em, so that one font size scales all of it.
 export function Game({ session }: { session: Session }) {
@@ -56,21 +49,15 @@ export function Game({ session }: { session: Session }) {
   const hasThumbs = isTouch && mouseOwner !== null && !devices[mouseOwner]?.pad;
   const { plant } = hud;
   const cells = plant ? 4 : 1 + Math.max(0, ...mine.map((p) => p.loadout.length));
-  const { kind, tile, scale, rows } = useLayout({ locals: mine.length, rivals: others.length, cells, touch: hasThumbs, voice: app.canTalk });
+  const { isOver } = useStore(settings).touch;
+  const layout = useLayout({ locals: mine.length, rivals: others.length, cells, touch: hasThumbs, voice: app.canTalk, isOver });
+  const { kind, tile, scale, rows } = layout;
   const part = (area: string, className: string, children: ReactNode, style: CSSProperties = {}) => (
     <div key={area} className={`min-w-0 ${className}`} style={{ gridArea: area, ...style }}>
       {children}
     </div>
   );
   const column = { width: COLUMN * scale };
-  const fireButtons = (flat: boolean) => (
-    <FireButtons
-      flat={flat}
-      satchel={hasSatchel(pointing)}
-      offer={plant || (room && hasSwaps(room)) ? (pointing?.offer?.kind ?? null) : undefined}
-      job={plant ? (pointing?.job ?? null) : undefined}
-    />
-  );
   const radar = plant && <Radar session={session} />;
   // A big screen without a player of its own has nothing to wait for.
   const watching = mine.length === 0 && room?.seats.some((seat) => seat.computer === me) && (
@@ -82,9 +69,7 @@ export function Game({ session }: { session: Session }) {
       data-play
       className="grid h-dvh touch-none content-center justify-center overflow-hidden bg-soot select-none"
       style={{
-        gridTemplateAreas: AREAS[kind],
-        gap: GAP * scale,
-        padding: PAD,
+        ...screenStyle(layout, hasThumbs && mine.length > 0),
         fontSize: 10 * scale,
         cursor: pointing?.alive ? 'crosshair' : 'default',
       }}
@@ -95,9 +80,10 @@ export function Game({ session }: { session: Session }) {
           <Rivals players={others} look="row" />
           <Tools session={session} hud={hud} />
         </>)}
-      {kind === 'thumbs' &&
+      {(kind === 'thumbs' || kind === 'over') &&
         part('top', 'flex h-[3.4em] items-center gap-[.8em]', <>
           {mine.map((p) => <Weapons key={p.slot} player={p} look="strip" first />)}
+          {kind === 'over' && pointing?.soldier && <SoldierLine player={pointing} soldier={pointing.soldier} />}
           <Tools session={session} hud={hud} />
         </>)}
       {kind === 'side' &&
@@ -118,12 +104,9 @@ export function Game({ session }: { session: Session }) {
           {radar}
         </>, column)}
       {kind === 'thumbs' &&
-        part('left', 'flex flex-col justify-between gap-[.8em]', <>
-          <Rivals players={others} look="names" />
-          <WalkPad isFree={plant !== null} />
-        </>, { width: THUMB })}
+        part('left', '', <Rivals players={others} look="names" />, { width: THUMB })}
 
-      <Board key="board" session={session} hud={hud} tile={tile} hasRadar={plant !== null && (kind === 'stack' || kind === 'thumbs')} />
+      <Board key="board" session={session} hud={hud} tile={tile} hasRadar={plant !== null && kind !== 'side' && kind !== 'sides'} />
 
       {kind === 'sides' &&
         part('right', 'flex flex-col gap-[.8em]', <>
@@ -133,16 +116,12 @@ export function Game({ session }: { session: Session }) {
           <Tools session={session} hud={hud} inColumn />
         </>, column)}
       {kind === 'thumbs' &&
-        part('right', 'flex flex-col items-center justify-between gap-[.8em]', <>
+        part('right', '', (
           <p className="grid justify-items-center gap-[.5em] pt-[.4em] text-center text-yellow-200">
             {pointing?.alive ? inHand(pointing) : ''}
             {pointing?.soldier && <SoldierLine player={pointing} soldier={pointing.soldier} />}
           </p>
-          <div className="grid justify-items-center gap-2">
-            <LookPad isFree={plant !== null} />
-            {fireButtons(true)}
-          </div>
-        </>, { width: THUMB })}
+        ), { width: THUMB })}
       {kind === 'stack' &&
         part('bottom', `grid gap-x-[1em] gap-y-[.6em] ${mine.length > 1 ? 'min-[1000px]:grid-cols-2' : ''}`, <>
           {mine.length === 1
@@ -150,12 +129,19 @@ export function Game({ session }: { session: Session }) {
             : mine.map((p, i) => <Weapons key={p.slot} player={p} look="bar" first={i === first} onBuy={() => app.openBuyMenu(i)} />)}
           {watching}
         </>)}
-      {kind === 'stack' && hasThumbs && mine.length > 0 &&
-        part('thumbs', 'flex items-end justify-between px-2', <>
-          <WalkPad isFree={plant !== null} />
-          {fireButtons(false)}
-          <LookPad isFree={plant !== null} />
-        </>)}
+      {hasThumbs && mine.length > 0 && (
+        <ThumbButtons
+          key="thumbs"
+          layout={layout}
+          isFree={plant !== null}
+          now={{
+            weapon: pointing?.loadout.includes(pointing.weapon) && blocksToGo(pointing, pointing.weapon) === 0 ? pointing.weapon : null,
+            satchel: hasSatchel(pointing),
+            offer: plant || (room && hasSwaps(room)) ? (pointing?.offer?.kind ?? null) : undefined,
+            job: plant ? (pointing?.job ?? null) : undefined,
+          }}
+        />
+      )}
     </main>
   );
 }
@@ -890,7 +876,8 @@ function Tools({ session, hud: { buyTime, players, plant }, inColumn = false }: 
     </Button>
   );
   const tools = (
-    <div className={`flex shrink-0 gap-[.4em] self-center text-[1em] ${canTalk && !inColumn ? 'w-[13.6em]' : 'w-[10.8em]'}`}>
+    // Fingers need more space than a mouse, but with many others up there it has to do with less.
+    <div className={`flex shrink-0 gap-[.4em] self-center text-[1em] ${isTouch && players.length < 6 ? (canTalk ? 'w-[18em]' : 'w-[16em]') : canTalk && !inColumn ? 'w-[13.6em]' : 'w-[10.8em]'}`}>
       {canTalk && !inColumn && <MicButton />}
       {isPlaying && tool('cart', 'Buy menu', controls.buy, () => app.openBuyMenu(), isTimeToBuy)}
       {tool(muted ? 'soundOff' : 'soundOn', muted ? 'Sound on' : 'Sound off', controls.mute, () => settings.update({ muted: !muted }))}
@@ -1263,15 +1250,15 @@ function Overlay({ session, hud, tile }: { session: Session; hud: Hud; tile: num
             <Button look="brick" onClick={() => app.play()}>
               New round
             </Button>
-            <Button onClick={() => app.go('settings')}>Settings</Button>
+            <SettingsButtons />
             <Button onClick={() => app.go('modes')}>Mode and speeds</Button>
             <Button onClick={() => app.go('help')}>How to play</Button>
             <Button onClick={() => app.backToLobby()}>Lobby</Button>
           </div>
         ) : (
-          <div className="grid w-64 gap-3">
-            <p className="mb-2 text-xs text-gray-300">{room?.host} paused the game</p>
-            <Button onClick={() => app.go('settings')}>Settings</Button>
+          <div className="grid w-64 gap-3 short:w-[420px] short:grid-cols-2">
+            <p className="mb-2 text-xs text-gray-300 short:col-span-2">{room?.host} paused the game</p>
+            <SettingsButtons />
             <Button onClick={() => app.go('help')}>How to play</Button>
             <Button look="leave" onClick={() => app.leaveRoom()}>
               Leave game
@@ -1285,11 +1272,11 @@ function Overlay({ session, hud, tile }: { session: Session; hud: Hud; tile: num
     return (
       <Cover>
         <p className="text-xs leading-6 text-gray-300">The game goes on while this is open.</p>
-        <div className="grid w-64 gap-3">
-          <Button look="go" big data-main data-back onClick={() => app.pause(false)}>
+        <div className="grid w-64 gap-3 short:w-[420px] short:grid-cols-2">
+          <Button look="go" big className="short:col-span-2" data-main data-back onClick={() => app.pause(false)}>
             Keep playing
           </Button>
-          <Button onClick={() => app.go('settings')}>Settings</Button>
+          <SettingsButtons />
           <Button onClick={() => app.go('help')}>How to play</Button>
           <Button look="leave" onClick={() => app.leaveRoom()}>
             Leave game
@@ -1311,7 +1298,7 @@ function Overlay({ session, hud, tile }: { session: Session; hud: Hud; tile: num
   if (hud.winner === null && started && people.length > 0 && people.length < hud.players.length && people.every(isGone)) {
     // Nobody has to wait until the bots are done with each other.
     return (
-      <div data-layer className="absolute inset-x-0 bottom-[9%] flex justify-center">
+      <div data-layer className="absolute inset-x-0 bottom-[9%] z-20 flex justify-center">
         <div className="flex items-center gap-4 border-4 border-gray-700 bg-gray-950/90 py-2.5 pr-2.5 pl-5 text-xs text-gray-200">
           Only bots are left.
           {host ? (

@@ -196,7 +196,9 @@ The number keys pick a weapon at once: `1` to `6`, and `7` to `0` when the host 
 
 Pause is `P` or `Esc`. Sound is off at first: press `M` or click the button to switch it on. Use a current version of Chrome, Edge, Firefox or Safari.
 
-Phones and tablets get two pads on the screen: the left one moves you, the right one looks and aims, and there too moving does not turn you. The buttons between them fire, change the weapon, set off satchels and take what you stand on. The small figure in the corner of the left pad is the walk button: a tap switches it on or off.
+Phones and tablets get two pads on the screen: the left one moves you, the right one looks and aims, and there too moving does not turn you. The big red button in the corner under your right thumb fires, and shows with what. The small ones around it set off satchels, take what you stand on and change the weapon. The small figure in the corner of the left pad is the walk button: a tap switches it on or off.
+
+**Your own layout.** Tap **Move the buttons** in the settings, or in the menu when you pause the game. Drag every button to where you want it, and tap one to make it bigger or smaller, or to hide it. **Visible** sets how well you can see the buttons. Upright and sideways are two layouts: turn the phone to change the other one. Sideways you can also switch on **Bigger game**: the board then fills the height of the screen, and the buttons lie on it. The panel can be moved by its title if it is in the way. Everything is saved at once on this phone, and **Reset all** brings the usual layout back.
 
 ### Settings
 
@@ -204,7 +206,7 @@ All keys can be changed in **Settings**, and so can the order of your weapons, h
 
 You can also change them in the middle of a game: press `P` or `Esc` and click **Settings**. **Done** leads back into the game. The host finds **Mode and speeds** there as well.
 
-**Your own sounds.** Under **Sound** you can choose a file of your own for five sounds of Bomb plant: when somebody is planting, when it is planted, when it is defused, when the terrorists win a round, and when the counter-terrorists win one. A click on **Sounds of the guns** shows the guns too: listen to each of them there, or choose a file for its shot. WAV, MP3 and whatever else your browser plays will do, up to one minute and 20 MB. The game brings every file to about the same loudness. It stays on this computer, and only you hear it.
+**Your own sounds.** Under **Sound** you can choose a file of your own for six sounds of Bomb plant: when somebody is planting, when it is planted, when somebody is defusing, when it is defused, when the terrorists win a round, and when the counter-terrorists win one. A click on **Sounds of the guns** shows the guns too: listen to each of them there, or choose a file for its shot. WAV, MP3 and whatever else your browser plays will do, up to one minute and 20 MB. The game brings every file to about the same loudness. It stays on this computer, and only you hear it.
 
 If everybody should hear them, put the files into your repository:
 
@@ -215,6 +217,7 @@ If everybody should hear them, put the files into your repository:
    | --- | --- |
    | `planting` | Somebody is planting the C4 |
    | `planted` | The C4 is planted |
+   | `defusing` | Somebody is defusing the C4 |
    | `defused` | The C4 is defused |
    | `t` | The terrorists win a round |
    | `ct` | The counter-terrorists win a round |
@@ -493,7 +496,7 @@ The host picks one of six maps. You can get everywhere without breaking a single
 - If nothing is planted after 1:55, the counter-terrorists win.
 - If whoever has the C4 dies, it falls to the floor. Any terrorist can walk over it to pick it up.
 - If you are out, you watch the others on your side. A click changes to the next one.
-- With the sound on, a voice tells everybody when somebody is planting the C4, when it is planted, when it is defused, and which side wins. You can use sounds of your own for all of these, see [Settings](#settings).
+- With the sound on, a voice tells everybody when somebody is planting the C4, when it is planted, when somebody is defusing it, when it is defused, and which side wins. Until they are done, or let go, you also hear the tools. You can use sounds of your own for all of these, see [Settings](#settings).
 
 **The match**
 

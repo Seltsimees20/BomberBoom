@@ -2,19 +2,22 @@ import { useEffect } from 'react';
 import { app } from '../app/app';
 import { useStore } from '../app/store';
 import { audio } from '../audio/audio';
-import { BuyMenu } from './BuyMenu';
+import { BuyMenu, useLoadouts } from './BuyMenu';
 import { Game } from './Game';
 import { Home } from './Home';
-import { Lobby } from './Lobby';
+import { Lobby, MapPicture } from './Lobby';
 import { Modes } from './Modes';
+import { BigMapPicture } from './Plant';
 import { Popups } from './Popups';
 import { RoomBrowser } from './Search';
 import { Settings } from './Settings';
+import { ButtonEditor } from './TouchPad';
 import { Tutorial } from './Tutorial';
 import { Arena } from './screen';
 
 export function App() {
-  const { screen, session, room } = useStore(app.state);
+  const { screen, session, room, isArranging } = useStore(app.state);
+  const { loadouts } = useLoadouts();
   const playing = screen === 'game' && session;
   const isPlant = room?.game === 'plant' || session?.isPlant === true;
   useEffect(() => {
@@ -50,6 +53,13 @@ export function App() {
         </Arena>
       )}
       <BuyMenu />
+      {isArranging && (
+        <ButtonEditor
+          cells={isPlant ? 4 : 1 + loadouts[0].length}
+          isFree={isPlant}
+          picture={isPlant ? <BigMapPicture map={room?.plant?.map ?? 0} tile={8} /> : <MapPicture map={0} tile={16} />}
+        />
+      )}
       <Popups />
     </>
   );
